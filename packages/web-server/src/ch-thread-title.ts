@@ -1,5 +1,32 @@
 import { basename, win32 } from "node:path";
 
+export function threadPromptTitle(prompt: string | null | undefined): string | null {
+  const text = prompt?.trim();
+  if (!text) return null;
+  let content: string | undefined;
+  if (text.startsWith("<codexhost_group ")) {
+    const raw = /<messages>\s*<msg\b[^>]*>([^<]*)/u
+      .exec(text)?.[1]
+      ?.replace(
+        /&(amp|lt|gt|quot|apos);/gu,
+        (entity) =>
+          ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" })[entity] ??
+          entity,
+      );
+    const stripped = raw
+      ?.replace(/\[@([^\]]+)\]\(group-member:\/\/[^)]+\)/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    content = stripped || raw?.replace(/\[@([^\]]+)\]\(group-member:\/\/[^)]+\)/gu, "@$1");
+  } else {
+    content = text;
+  }
+  const preview = content?.replace(/\s+/gu, " ").trim();
+  if (!preview) return null;
+  const characters = Array.from(preview);
+  return characters.length > 80 ? `${characters.slice(0, 80).join("")}…` : preview;
+}
+
 /**
  * Display title for a CH thread row: the stored name, then the first prompt
  * (preview), then the project directory basename, then the thread id. Mirrors
@@ -14,11 +41,8 @@ export function threadListTitle(row: {
 }): string {
   const name = row.name?.trim();
   if (name) return name;
-  const preview = row.preview?.replace(/\s+/gu, " ").trim();
-  if (preview) {
-    const characters = Array.from(preview);
-    return characters.length > 80 ? `${characters.slice(0, 80).join("")}…` : preview;
-  }
+  const preview = threadPromptTitle(row.preview);
+  if (preview) return preview;
   const cwd = row.cwd ?? "";
   // Recognize drive/UNC paths even when rendering on a POSIX server. Do not
   // treat every backslash as a separator: it is valid in POSIX directory names.

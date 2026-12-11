@@ -64,7 +64,7 @@ import {
   projectGroupRoot,
 } from "./ch-project-groups.ts";
 import { projectRootTitles } from "./workspaces.ts";
-import { threadListTitle } from "./ch-thread-title.ts";
+import { threadListTitle, threadPromptTitle } from "./ch-thread-title.ts";
 import { threadRecencyMs } from "./ch-thread-time.ts";
 import { ChThreadHistory } from "./ch-thread-history.ts";
 import { WebThreadStates, type UsageLoad } from "./web-thread-state.ts";
@@ -1070,6 +1070,7 @@ export class ChSessions {
   private catalogKey(row: ChThread, descendantCounts?: ReadonlyMap<string, number>): string {
     return JSON.stringify([
       threadListTitle(row),
+      threadPromptTitle(row.preview),
       this.tree.continuation(row.id),
       row.cwd,
       threadRecencyMs(row),
@@ -1091,6 +1092,7 @@ export class ChSessions {
   private catalogProjections(row: ChThread, descendantCounts?: ReadonlyMap<string, number>) {
     return {
       title: threadListTitle(row),
+      threadPromptTitle: threadPromptTitle(row.preview),
       codexhostHandoffTarget: this.tree.continuation(row.id),
       threadTreeParent: this.tree.parent(row.id),
       threadTreeDescendantCount:
@@ -1406,6 +1408,7 @@ export class ChSessions {
       view.log.setProjection("threadReference", { hostId: "local" });
       view.log.setProjection("threadTreeParent", this.tree.parent(id));
       view.log.setProjection("codexhostHandoffTarget", this.tree.continuation(id));
+      view.log.setProjection("threadPromptTitle", threadPromptTitle(row.preview));
       view.log.setProjection(
         "threadTreeDescendantCount",
         this.computeDescendantCounts().get(id) ?? 0,
@@ -1707,6 +1710,7 @@ export class ChSessions {
       nativeDiscovery: !row.parentThreadId && row.canAcceptDirectInput !== false,
       threadReference: { hostId: "local" },
       title: threadListTitle(row),
+      threadPromptTitle: threadPromptTitle(row.preview),
       codexhostHandoffTarget: this.tree.continuation(row.id),
       codexhostImportSource: row.codexhostImportSource ?? null,
       roleSnapshot: this.roleSnapshotOf(row),

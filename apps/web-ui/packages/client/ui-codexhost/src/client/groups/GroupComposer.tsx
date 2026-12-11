@@ -1015,7 +1015,7 @@ export const GroupComposer = memo(function GroupComposer({
           },
           ...replyMenuMembers.map((member) => {
             const memberHost = resolveMemberHost(member, room, workspacesSnapshot, peersByHostId);
-            const showHostBadge = room.remote === undefined && memberHost.isRemote;
+            const memberHostLabel = memberHost.isRemote ? memberHost.displayName : t("host.local");
             return {
               id: `member:${member.memberId}`,
               label: (
@@ -1026,19 +1026,23 @@ export const GroupComposer = memo(function GroupComposer({
                       ? `${member.displayName} · ${t("member.status.muted")}`
                       : member.displayName}
                   </span>
-                  {showHostBadge && memberHost.hostId !== undefined && (
-                    <span
-                      className={clsx(
-                        css.remoteHostPill,
-                        css.memberHostTag,
-                        !memberHost.online && css.remoteHostPillOffline,
-                      )}
-                      data-color={resolveRemotePeerColor(memberHost.hostId, memberHost.color)}
-                    >
+                  <span
+                    className={clsx(
+                      css.remoteHostPill,
+                      css.memberHostTag,
+                      memberHost.isRemote && !memberHost.online && css.remoteHostPillOffline,
+                    )}
+                    data-color={
+                      memberHost.hostId === undefined
+                        ? undefined
+                        : resolveRemotePeerColor(memberHost.hostId, memberHost.color)
+                    }
+                  >
+                    {memberHost.isRemote && (
                       <span className={css.remoteHostPillDot} aria-hidden="true" />
-                      <span className={css.remoteHostPillName}>{memberHost.displayName}</span>
-                    </span>
-                  )}
+                    )}
+                    <span className={css.remoteHostPillName}>{memberHostLabel}</span>
+                  </span>
                   {effectiveLeaderMemberId === member.memberId && (
                     <span className={css.leaderBadge}>{t("member.leaderBadge")}</span>
                   )}
@@ -1206,10 +1210,10 @@ export const GroupComposer = memo(function GroupComposer({
                   workspacesSnapshot,
                   peersByHostId,
                 );
-                const showHostTag =
-                  room.remote === undefined &&
-                  memberHost.isRemote &&
-                  memberHost.hostId !== undefined;
+                const memberHostLabel = memberHost.isRemote
+                  ? memberHost.displayName
+                  : t("host.local");
+                const memberOffline = memberHost.isRemote && !memberHost.online;
                 return (
                   <button
                     key={member.memberId}
@@ -1217,7 +1221,7 @@ export const GroupComposer = memo(function GroupComposer({
                     className={clsx(
                       css.quickChip,
                       isLeader && css.quickChipLeader,
-                      showHostTag && !memberHost.online && css.memberPillOffline,
+                      memberOffline && css.memberPillOffline,
                     )}
                     disabled={sending}
                     data-group-quick-member={member.memberId}
@@ -1225,19 +1229,23 @@ export const GroupComposer = memo(function GroupComposer({
                   >
                     <MemberAvatar member={member} size={16} />
                     <span>{member.displayName}</span>
-                    {showHostTag && memberHost.hostId !== undefined && (
-                      <span
-                        className={clsx(
-                          css.remoteHostPill,
-                          css.memberHostTag,
-                          !memberHost.online && css.remoteHostPillOffline,
-                        )}
-                        data-color={resolveRemotePeerColor(memberHost.hostId, memberHost.color)}
-                      >
+                    <span
+                      className={clsx(
+                        css.remoteHostPill,
+                        css.memberHostTag,
+                        memberOffline && css.remoteHostPillOffline,
+                      )}
+                      data-color={
+                        memberHost.hostId === undefined
+                          ? undefined
+                          : resolveRemotePeerColor(memberHost.hostId, memberHost.color)
+                      }
+                    >
+                      {memberHost.isRemote && (
                         <span className={css.remoteHostPillDot} aria-hidden="true" />
-                        <span className={css.remoteHostPillName}>{memberHost.displayName}</span>
-                      </span>
-                    )}
+                      )}
+                      <span className={css.remoteHostPillName}>{memberHostLabel}</span>
+                    </span>
                     {isLeader && (
                       <span
                         className={css.leaderBadge}

@@ -1,5 +1,6 @@
 /** ID resolution remains visible and retryable without hiding the conversation shell. */
 import { useSyncExternalStore } from "react";
+import { IconCloseOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { UiWorkspace } from "@deepseek-ai/dsh-client-ui-workspace/client";
 import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import css from "./HostConnectionStatus.module.css";
@@ -8,7 +9,7 @@ export function SessionOpeningNotice({
   navigation,
   t,
 }: {
-  navigation: Pick<UiWorkspace, "opening" | "retryOpening">;
+  navigation: Pick<UiWorkspace, "opening" | "retryOpening" | "dismissOpening">;
 } & PropsLocale<"codexhostImport">) {
   const opening = useSyncExternalStore(
     navigation.opening.subscribe,
@@ -27,9 +28,21 @@ export function SessionOpeningNotice({
         {opening.state === "error" ? <span className={css.detail}>{opening.message}</span> : null}
       </div>
       {opening.state === "error" ? (
-        <button type="button" className={css.retry} onClick={() => navigation.retryOpening()}>
-          {t("connection.retry")}
-        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <button type="button" className={css.retry} onClick={() => navigation.retryOpening()}>
+            {t("connection.retry")}
+          </button>
+          {navigation.dismissOpening ? (
+            <button
+              type="button"
+              className={css.retry}
+              aria-label={t("close")}
+              onClick={() => navigation.dismissOpening?.()}
+            >
+              <IconCloseOutlineRegular size={13} />
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

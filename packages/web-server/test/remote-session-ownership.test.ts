@@ -129,6 +129,7 @@ async function peerFixture(
     probeGate?: Promise<undefined>;
     listGate?: Promise<undefined>;
     discoveryGate?: Promise<undefined>;
+    unlistedGroupThread?: string;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "remote-summary-"));
@@ -162,7 +163,34 @@ async function peerFixture(
     }
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    const { method } = JSON.parse(Buffer.concat(chunks).toString());
+    const { method, threadId: requestedThread } = JSON.parse(Buffer.concat(chunks).toString());
+    if (
+      request.url === "/api/ch/v1/snapshot" &&
+      options.unlistedGroupThread !== undefined &&
+      requestedThread === options.unlistedGroupThread
+    ) {
+      response.end(
+        JSON.stringify({
+          result: {
+            cursor: { epoch, sequence: 1 },
+            thread: {
+              id: requestedThread,
+              cwd: "/peer",
+              modelProvider: "openai",
+              createdAt: 1,
+              updatedAt: 2,
+              status: { type: "idle" },
+              turns: [],
+            },
+            turnsPage: { data: [], nextCursor: null },
+            configuration: {},
+            interactions: [],
+            queue: { items: [], pausedReason: null },
+          },
+        }),
+      );
+      return;
+    }
     if (method === "codexhost/thread/catalog/read") {
       listing.resolve(undefined);
       await options.listGate;
@@ -233,6 +261,13 @@ async function peerFixture(
     remote.hostsChanged(id);
   };
   const rpc = new RpcRegistry();
+  if (options.unlistedGroupThread) {
+    const id = remoteSessionId(hostId, options.unlistedGroupThread);
+    remote.setHiddenGroupVisibilityProvider(() => ({
+      hiddenIds: new Set([id]),
+      visibleIds: new Set(),
+    }));
+  }
   rpc.register("session/list", () => ({ items: [{ sessionId: "local" }] }));
   remote.install(rpc, new StreamRegistry());
   t.after(() => {
@@ -256,6 +291,17 @@ async function peerFixture(
     connected: discovered.promise,
   };
 }
+
+it("opens a confirmed group member Thread before its first Turn enters the Peer catalog", async (t) => {
+  const threadId = "unlisted-group-thread";
+  const peer = await peerFixture(t, { unlistedGroupThread: threadId });
+  const result = await peer.lookup(peer.hostId, threadId);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(
+    (result.value as { items: Array<{ sessionId: string }> }).items.map((row) => row.sessionId),
+    [remoteSessionId(peer.hostId, threadId)],
+  );
+});
 
 it(
   "waits for the first Peer connection and a targeted catalog refresh during a cold sidebar load",

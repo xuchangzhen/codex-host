@@ -38,11 +38,18 @@ import {
   deriveRoomActivity,
   deriveRoomDelegatedThreads,
   formatGroupRelativeTime,
+  resolveMemberHost,
   roomRemoteHostSummaries,
   visibleRoomMembers,
 } from "./derive.ts";
 import { GroupAvatarStack, MemberAvatar } from "./GroupAvatarStack.tsx";
 import css from "./GroupSidebar.module.css";
+
+declare module "@deepseek-ai/dsh-session-projection/types" {
+  interface SessionProjectionMap {
+    threadPromptTitle?: string | null;
+  }
+}
 
 export interface GroupSidebarRowFace {
   readonly groupStore: GroupStore;
@@ -443,20 +450,21 @@ export const GroupSidebarRowView = memo(function GroupSidebarRowView({
           data-group-member-threads={room.roomId}
         >
           {members.map((member) => {
-            const hostLabel = member.remote?.displayName ?? room.remote?.displayName;
+            const host = resolveMemberHost(member, room);
+            const hostLabel = host.isRemote ? host.displayName : t("host.local");
             const summary = list.byId[SessionId(member.threadId)];
             const title = summary?.displayTitle?.trim();
             const agentLabels = [member.displayName, member.roleSnapshot?.name, member.harnessId];
             const name =
               (title && !agentLabels.some((label) => label?.toLowerCase() === title.toLowerCase())
                 ? title
-                : undefined) ||
+                : summary?.projectionValues?.threadPromptTitle) ||
               member.displayName ||
               t("row.untitledConversation");
             const runtime = deriveMemberRuntimeStatus(member, list, statuses).status;
-            const status = runtime;
+            const status = !host.online ? "offline" : runtime;
             const showConversation =
-              room.remote !== undefined ||
+              host.isRemote ||
               !handoffSources.has(member.threadId) ||
               runtime === "running" ||
               runtime === "needs-you";

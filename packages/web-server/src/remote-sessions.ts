@@ -43,7 +43,7 @@ import { permissionCommand } from "./ch-harness-commands.ts";
 import type { ModelSelection } from "./ch-harness-catalog.ts";
 import { ChInteractions } from "./ch-interactions.ts";
 import { ChThreadHistory } from "./ch-thread-history.ts";
-import { threadListTitle } from "./ch-thread-title.ts";
+import { threadListTitle, threadPromptTitle } from "./ch-thread-title.ts";
 import { threadRecencyMs } from "./ch-thread-time.ts";
 import { tryGenerateThreadTitle } from "./ch-thread-titles.ts";
 import { ChThreadView, type ChThread } from "./ch-thread-view.ts";
@@ -2799,6 +2799,7 @@ export class RemoteSessions {
         asOfSeq: 0,
         values: {
           title: threadListTitle({ ...entry.row, id: entry.identity.threadId }),
+          threadPromptTitle: threadPromptTitle(entry.row.preview),
           remoteHost: {
             ...entry.identity,
             displayName: remoteHostDisplayName(host ?? { hostId: entry.identity.hostId }),

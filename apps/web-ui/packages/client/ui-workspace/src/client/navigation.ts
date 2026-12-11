@@ -144,6 +144,8 @@ export interface UiWorkspace {
   readonly opening: ObservableSnapshot<SessionOpeningState>;
   /** Retry only the current failed target; never resubmit a write. */
   retryOpening(): void;
+  /** Dismiss a failed open notice without navigating away from the current view. */
+  dismissOpening?(): void;
   /** Current New Session creation progress or failure on the Hero surface. */
   readonly creating: ObservableSnapshot<SessionCreationState>;
   /** Retry the current failed New Session creation while keeping the user's draft. */
@@ -780,6 +782,13 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   retryOpening(): void {
     this.retryOpen?.();
+  }
+
+  dismissOpening(): void {
+    this.openingLoad?.stop();
+    this.openingLoad = undefined;
+    this.retryOpen = undefined;
+    this.opening.set({ state: "idle" });
   }
 
   retryCreating(): void {
