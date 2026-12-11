@@ -195,7 +195,10 @@ export class RemoteProjectDraft {
     return mode;
   }
 
-  async startOperation(load: RemoteDraftCatalogLoader): Promise<RemoteSessionOperation> {
+  async startOperation(
+    load: RemoteDraftCatalogLoader,
+    projectlessPrompt?: string,
+  ): Promise<RemoteSessionOperation> {
     const selection: ModelSelection | undefined =
       this.selection ?? (await this.catalog(load)).default;
     if (!selection) {
@@ -211,7 +214,16 @@ export class RemoteProjectDraft {
             roleSlug: this.roleSlug,
             ...(!reasoningEffort ? { thinkingOptionId: null as null } : {}),
           };
-    const base = { kind: "startSelected" as const, ...this.target, harnessId: provider };
+    const promptHint =
+      this.target.cwd.trim() === "" && projectlessPrompt && projectlessPrompt.trim().length > 0
+        ? { projectlessPrompt: projectlessPrompt.trim().slice(0, 16_384) }
+        : {};
+    const base = {
+      kind: "startSelected" as const,
+      ...this.target,
+      ...promptHint,
+      harnessId: provider,
+    };
     if (provider !== "codex")
       return {
         ...base,

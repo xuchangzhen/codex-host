@@ -1386,6 +1386,13 @@ export class GroupRoomHost {
         delete room.leaderSyncedDefaultMember;
       }
       if (patch.title !== undefined) room.title = patch.title;
+      if (patch.defaultCwd !== undefined) {
+        const trimmedCwd = patch.defaultCwd.trim();
+        if (trimmedCwd.length > 0) {
+          room.defaultCwd = trimmedCwd;
+          delete room.projectlessWorkspace;
+        }
+      }
       if (patch.leaderMemberId !== undefined) {
         if (patch.leaderMemberId === null) {
           if (room.leaderMemberId !== undefined) {

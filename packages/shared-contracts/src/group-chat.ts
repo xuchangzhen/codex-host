@@ -276,6 +276,7 @@ const newThreadOptions = {
   thinkingOptionId: harnessThinkingOptionIdSchema.optional(),
   permissionModeId: harnessPermissionModeIdSchema.optional(),
   worktree: z.boolean().optional(),
+  includeRecentHistory: z.boolean().optional(),
 };
 
 export const groupCreateMemberInputSchema = z.discriminatedUnion("kind", [
@@ -336,6 +337,7 @@ export const groupsUpdateParamsSchema = z
   .strictObject({
     ...roomIdentity,
     ...roomEdits,
+    defaultCwd: nonblankString.optional(),
     unmentionedMemberId: groupMemberIdSchema.nullable().optional(),
     leaderMemberId: groupMemberIdSchema.nullable().optional(),
     pinned: z.boolean().optional(),

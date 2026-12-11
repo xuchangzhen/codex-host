@@ -508,7 +508,9 @@ export function ProjectRowItem({
             }
           />
         )}
-        {(!row.remote || (row.remote.state === "connected" && !isRemoteFallback)) && (
+        {(!row.remote ||
+          (row.remote.state === "connected" &&
+            (!isRemoteFallback || row.remote.hostId.startsWith("remote-peer:")))) && (
           <Tooltip
             label={t("actions.newSession")}
             shortcutKeys={newShortcut?.keys}

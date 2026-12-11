@@ -822,7 +822,7 @@ export class RemoteSessions {
     if (!peer) return undefined;
     return async (harnessId) => {
       const [inspection, saved] = await Promise.all([
-        peer.catalog.inspect(harnessId, draft.target.cwd).catch(() => undefined),
+        peer.catalog.inspect(harnessId, draft.target.cwd || undefined).catch(() => undefined),
         peer.preferences.configuration(harnessId).catch(() => undefined),
       ]);
       if (!inspection) return null;
@@ -1914,6 +1914,28 @@ export class RemoteSessions {
         target: { hostId: host.hostId, epoch: host.epoch, cwd: project.path },
       };
     }
+    for (const host of hosts) {
+      if (
+        !host.hostId.startsWith(REMOTE_PEER_HOST_ID_PREFIX) ||
+        remoteWorkspaceId(host.hostId, null) !== workspaceId
+      ) {
+        continue;
+      }
+      if (!host.online) {
+        throw new RpcError("remote/offline", "Reconnect this remote peer.");
+      }
+      if (!host.epoch) {
+        throw new RpcError(
+          "remote/unsupported",
+          "Update CodexHost Desktop to create remote Threads.",
+        );
+      }
+      return {
+        host,
+        project: { id: "", name: remoteHostDisplayName(host), path: "", threadIds: [] },
+        target: { hostId: host.hostId, epoch: host.epoch, cwd: "" },
+      };
+    }
     throw new RpcError(
       "workspace/not-found",
       "Select a registered remote project in Codex Desktop.",
@@ -2061,8 +2083,15 @@ export class RemoteSessions {
       throw new RpcError("session/busy", "The first message was already submitted.");
     }
     let dispatched = false;
+    const firstPromptText =
+      legacyPrompt?.text ??
+      peerPromptContent
+        ?.filter((part): part is { type: "text"; text: string } => part.type === "text")
+        .map((part) => part.text)
+        .join("\n")
+        .trim();
     const result = (async () => {
-      const operation = await draft.startOperation(this.draftCatalogLoader(draft));
+      const operation = await draft.startOperation(this.draftCatalogLoader(draft), firstPromptText);
       const { host, target, project } = await this.projectTarget(draft.workspaceId);
       if (
         target.hostId !== draft.target.hostId ||
@@ -2099,11 +2128,13 @@ export class RemoteSessions {
       }
       this.hosts.set(host.hostId, host);
       this.entries.set(id, entry);
-      try {
-        this.workspaces?.rememberRemoteProject(id, project.id);
-      } catch {
-        // The Host already created this Thread. Return its ID even if the local disk is full.
-        console.warn("[remote-sessions] Could not persist the remote project assignment.");
+      if (project.id) {
+        try {
+          this.workspaces?.rememberRemoteProject(id, project.id);
+        } catch {
+          // The Host already created this Thread. Return its ID even if the local disk is full.
+          console.warn("[remote-sessions] Could not persist the remote project assignment.");
+        }
       }
       draft.canonicalId = id;
       this.pendingFirstTurns.set(id, draft);
@@ -4223,7 +4254,7 @@ export class RemoteSessions {
       throw new RpcError("skills/unavailable", "Codex uses its native Skills.");
     }
     const peerSource = this.requireOnlinePeerSource(draft.target.hostId);
-    return peerSource.listSkills({ cwd: draft.target.cwd });
+    return peerSource.listSkills(draft.target.cwd ? { cwd: draft.target.cwd } : {});
   }
   private async listThreadSkills(id: string): Promise<SkillsListResult> {
     const identity = remoteSessionIdentity(id);
@@ -4255,7 +4286,7 @@ export class RemoteSessions {
       return { commands: [] };
     }
     const peerSource = this.requireOnlinePeerSource(draft.target.hostId);
-    return peerSource.inspectHarnessCommands("codex", draft.target.cwd);
+    return peerSource.inspectHarnessCommands("codex", draft.target.cwd || undefined);
   }
   private async peerCommandThread(id: string, hostId: string): Promise<PeerThreadSource> {
     let source = this.requireOnlinePeerSource(hostId);

@@ -679,6 +679,17 @@ export const en = {
   "sharedWorkspace.memberPathMissing": "No mapped path for {host} yet — configure above.",
   "sharedWorkspace.missingHostPathError":
     "Configure a shared folder mapping path for {host} before creating the group.",
+  "editor.inheritContext": "Inherit current group conversation context",
+  "editor.inheritContextDesc":
+    "Deliver prior group messages to newly added agents, harnesses, or conversations on their first reply.",
+  "editor.dispatchTaskLabel": "Dispatch task immediately (optional)",
+  "editor.dispatchTaskPlaceholder":
+    "Describe work for the newly added agent/harness — auto-@mentions them with group context…",
+  "editor.saveWorkspaceButton": "Save project",
+  "editor.addAndDispatchButton": "Add & dispatch ({count})",
+  "header.dispatchCrossHost": "Dispatch remote",
+  "header.dispatchCrossHostTooltip":
+    "Assign a remote machine's Agent or Harness to work on this group with inherited conversation context",
 } as const;
 
 export type GroupsLocaleKey = keyof typeof en;
@@ -1337,6 +1348,17 @@ export const zh: Record<GroupsLocaleKey, string> = {
   "sharedWorkspace.memberPathMissing": "尚未配置「{host}」的共享目录映射路径，请在上方填写或浏览。",
   "sharedWorkspace.missingHostPathError":
     "请先为「{host}」配置对应的共享目录映射路径后再创建群聊。",
+  "editor.inheritContext": "继承当前群聊上下文对话",
+  "editor.inheritContextDesc":
+    "新加入的本机或远端 Agent、Harness 及已有对话在首次响应时，将自动接收本群此前的对话上下文。",
+  "editor.dispatchTaskLabel": "加入后立即指派任务（可选）",
+  "editor.dispatchTaskPlaceholder":
+    "输入要指派给新成员干的活，确认后将自动 @新成员 并带上群聊上下文立即开始执行…",
+  "editor.saveWorkspaceButton": "保存项目工作区",
+  "editor.addAndDispatchButton": "加入并指派 ({count})",
+  "header.dispatchCrossHost": "指派其他主机",
+  "header.dispatchCrossHostTooltip":
+    "直接指派其他机器上的 Agent / Harness 干活，并自动继承当前群聊上下文对话",
 };
 
 export function groupMarkdownLabels(t: TranslateNS<"codexhostGroups">): MarkdownLabels {

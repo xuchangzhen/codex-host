@@ -1397,8 +1397,8 @@ export class PeerHostClient {
       case "create":
         return rpc("thread/start", { cwd: op.cwd, historyMode: "paginated" });
       case "startSelected": {
-        const result = (await rpc("thread/start", {
-          cwd: op.cwd,
+        const trimmedCwd = op.cwd.trim();
+        const sharedStartParams = {
           historyMode: "paginated",
           model: op.model,
           ...(op.roleSlug ? { roleSlug: op.roleSlug } : {}),
@@ -1406,7 +1406,30 @@ export class PeerHostClient {
           ...(op.permissionModeId ? { permissions: op.permissionModeId } : {}),
           ...(op.serviceTier ? { serviceTier: op.serviceTier } : {}),
           ...(op.reasoningEffort ? { config: { model_reasoning_effort: op.reasoningEffort } } : {}),
-        })) as { thread: { id: string } };
+        };
+        let result: { thread: { id: string } };
+        if (trimmedCwd.length > 0) {
+          result = (await rpc("thread/start", {
+            cwd: trimmedCwd,
+            ...sharedStartParams,
+          })) as { thread: { id: string } };
+        } else {
+          try {
+            result = (await rpc("thread/start", {
+              projectlessWorkspace: {
+                prompt: op.projectlessPrompt?.trim() || "New conversation",
+              },
+              ...sharedStartParams,
+            })) as { thread: { id: string } };
+          } catch (error) {
+            const fallbackCwd = this.manifest?.projects[0]?.path ?? this.manifest?.homeDir;
+            if (!fallbackCwd) throw error;
+            result = (await rpc("thread/start", {
+              cwd: fallbackCwd,
+              ...sharedStartParams,
+            })) as { thread: { id: string } };
+          }
+        }
         const owner = (await rpc("codexhost/thread/inspect", { threadId: result.thread.id })) as {
           owner?: string;
           harnessId?: string;

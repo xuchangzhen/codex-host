@@ -342,4 +342,199 @@ describe("GroupEditorModal dual workspace modes", () => {
       cwd: "/srv/share/demo",
     });
   });
+
+  it("supports updating room project, inheriting conversation context, and immediate remote dispatch in add-member mode", async () => {
+    const m73Catalog: ModelCatalog = {
+      groups: [
+        { id: "opencode", name: "OpenCode", models: [{ id: "claude-opus-4-6", name: "Opus" }] },
+      ],
+      routableProviders: ["opencode"],
+      failures: [],
+      notInstalled: [],
+    };
+    const localCatalog: ModelCatalog = {
+      groups: [{ id: "codex", name: "Codex", models: [{ id: "gpt-5.4", name: "GPT-5.4" }] }],
+      routableProviders: ["codex"],
+      failures: [],
+      notInstalled: [],
+    };
+    setGroupRpcTransport(async <TResult>(method: string, args: Record<string, unknown> = {}) => {
+      if (method === "codexhost/groups/cwd/inspect") {
+        return {
+          cwd: String(args.cwd ?? ""),
+          isGitRepo: true,
+          hasCommits: true,
+          hasHeadCommit: true,
+          autoInitGitSupported: true,
+        } as TResult;
+      }
+      if (method === "session/modelCatalog") {
+        return (args.hostId === M73_HOST ? m73Catalog : localCatalog) as TResult;
+      }
+      if (method === "codexhost/roles/list") return { roles: [] } as TResult;
+      if (method === "codexhost/harness/inspect") {
+        return {
+          status: "ready",
+          catalog: { defaultModel: { id: "claude-opus-4-6" }, models: [], thinkingOptions: [] },
+          permissionModes: {
+            modes: [{ id: "default", label: "Default" }],
+            defaultModeId: "default",
+          },
+          capabilities: {
+            configuration: {
+              selectModel: true,
+              selectThinkingOption: false,
+              selectPermissionMode: true,
+              permissionModeScope: "live",
+            },
+            history: { fork: false, forkAcrossCwd: false, rollbackLastTurn: false },
+          },
+        } as TResult;
+      }
+      return {} as TResult;
+    });
+
+    const rolesStore = createSnapshotStore<RolesPageStoreState>({
+      status: "ready",
+      roles: [],
+      error: null,
+    });
+    const harnessCatalog = createSnapshotStore<RolesPageCatalogState>({
+      status: "ready",
+      value: localCatalog,
+      error: null,
+    });
+    const workspacesList = createSnapshotStore<WorkspaceSnapshot>({
+      items: [
+        {
+          workspaceId: "ws-local-new" as WorkspaceId,
+          title: "New Project",
+          path: "/Users/me/new-project",
+          sessionIds: [],
+          createdAt: "",
+          updatedAt: "",
+        },
+        {
+          workspaceId: "ws-m73-1" as WorkspaceId,
+          title: "M73 Proj",
+          path: "/srv/m73/proj",
+          sessionIds: [],
+          createdAt: "",
+          updatedAt: "",
+          remote: { hostId: M73_HOST, displayName: "M73", state: "connected", color: "blue" },
+        },
+      ],
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      pinnedWorkspaceIds: [],
+      sections: [],
+      collapsedWorkspaceIds: [],
+    });
+    const sessionsList = createSnapshotStore<SessionListState>({
+      ids: [],
+      byId: {},
+      loading: false,
+      hasMore: false,
+    });
+    const onAddMembers = vi.fn(
+      async (
+        entries: ReadonlyArray<{ readonly key: string; readonly input: unknown }>,
+        onMemberAdded: (key: string) => void,
+      ) => {
+        for (const entry of entries) onMemberAdded(entry.key);
+      },
+    );
+
+    await act(async () => {
+      root.render(
+        createElement(GroupEditorModal, {
+          open: true,
+          mode: "add-member",
+          existingRoom: {
+            roomId: "grp_existing",
+            title: "Existing Group",
+            defaultCwd: "/Users/me/old-project",
+            unmentionedPolicy: "none",
+            allowAgentMentions: true,
+            maxAgentHops: 4,
+            rosterVersion: 1,
+            memoryVersion: 0,
+            lastSeq: 3,
+            members: [],
+            createdAt: "2026-12-11T00:00:00Z",
+            updatedAt: "2026-12-11T00:00:00Z",
+          },
+          initialHostScope: M73_HOST,
+          initialTab: "harnesses",
+          focusDispatchTask: true,
+          rolesStore,
+          loadRoles: async () => [],
+          harnessCatalog,
+          workspacesList,
+          sessionsList,
+          onAddMembers,
+          onClose: () => {},
+          t,
+        }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Context inheritance checkbox is checked by default in add-member mode
+    const inheritCheckbox = document.querySelector<HTMLInputElement>(
+      "[data-group-editor-inherit-context]",
+    );
+    expect(inheritCheckbox).not.toBeNull();
+    expect(inheritCheckbox!.checked).toBe(true);
+
+    // Pick M73 OpenCode (already pre-targeted on M73 + harnesses tab!)
+    const opencodeRow = Array.from(document.querySelectorAll<HTMLElement>('[role="button"]')).find(
+      (el) => el.textContent?.includes("OpenCode"),
+    );
+    expect(opencodeRow).toBeDefined();
+    await act(async () => {
+      opencodeRow!.click();
+    });
+
+    // Type immediate dispatch task
+    const dispatchInput = document.querySelector<HTMLInputElement>(
+      "[data-group-editor-dispatch-task]",
+    );
+    expect(dispatchInput).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(dispatchInput!, "Run deployment on M73 with full context");
+      dispatchInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const submitBtn = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
+      (el) =>
+        el.textContent?.includes(groupsEn["editor.addAndDispatchButton"].replace("{count}", "1")),
+    );
+    expect(submitBtn).toBeDefined();
+    await act(async () => {
+      submitBtn!.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(onAddMembers).toHaveBeenCalledTimes(1);
+    const [entries, , options] = onAddMembers.mock.calls[0]!;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.input).toMatchObject({
+      kind: "harness",
+      hostId: M73_HOST,
+      harnessId: "opencode",
+      cwd: "/srv/m73/proj",
+      includeRecentHistory: true,
+    });
+    expect(options).toEqual({
+      dispatchTask: "Run deployment on M73 with full context",
+    });
+  });
 });

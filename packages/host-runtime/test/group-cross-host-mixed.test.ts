@@ -1263,4 +1263,69 @@ describe("Cross-Host Mixed Group Chat (GroupRoomHost + RemoteGroupMemberCoordina
     expect(reset2.member.threadId).not.toBe(reset1.member.threadId);
     expect(h.peerA.threads.get(reset2.member.threadId)?.harnessId).toBe("antigravity");
   });
+
+  it("updates defaultCwd on an existing group and delivers prior conversation history to newly added remote harness when includeRecentHistory is true", async () => {
+    const h = await createHarness();
+    const { room } = await h.host.create({
+      title: "Dynamic Context Room",
+      defaultCwd: "/workspace/initial",
+      members: [
+        {
+          kind: "harness",
+          harnessId: harnessIdSchema.parse("codex"),
+          displayName: "Local Codex",
+        },
+      ],
+    });
+    const localMember = room.members[0]!;
+
+    // Post prior conversation before remote agent joins
+    await h.host.post({
+      roomId: room.roomId,
+      content: `${formatGroupMemberMentionLink("Local Codex", localMember.memberId)} Prior architecture decision: use SQLite WAL mode.`,
+    });
+    await waitFor(() => h.localTurns.length === 1);
+    h.completeLocalTurn(
+      localMember.threadId,
+      h.localTurns[0]!.turnId,
+      "Agreed, SQLite WAL mode is enabled.",
+    );
+    await waitFor(async () =>
+      (await h.messagesOf(room.roomId)).some((m) =>
+        m.content.includes("SQLite WAL mode is enabled"),
+      ),
+    );
+
+    // Update room project folder after creation
+    const updated = await h.host.update({
+      roomId: room.roomId,
+      defaultCwd: "/workspace/updated-project",
+    });
+    expect(updated.room.defaultCwd).toBe("/workspace/updated-project");
+
+    // Add a brand-new remote agent on Peer A with includeRecentHistory: true
+    const { member: remoteMember } = await h.host.addMember({
+      roomId: room.roomId,
+      member: {
+        kind: "harness",
+        hostId: PEER_A,
+        harnessId: harnessIdSchema.parse("antigravity"),
+        cwd: "/srv/studio/updated-project",
+        displayName: "Late Joiner",
+        includeRecentHistory: true,
+      },
+    });
+    expect(remoteMember.lastDeliveredSeq).toBe(0);
+
+    // Immediately dispatch a task to the newly added remote agent
+    await h.host.post({
+      roomId: room.roomId,
+      content: `@${remoteMember.handle} Implement the migration script now.`,
+      targetMemberIds: [remoteMember.memberId],
+    });
+    await waitFor(() => h.peerA.startTurnCalls.length === 1);
+    const deliveredText = h.peerA.startTurnCalls[0]!.prompt;
+    expect(deliveredText).toContain("SQLite WAL mode");
+    expect(deliveredText).toContain("Implement the migration script now.");
+  });
 });

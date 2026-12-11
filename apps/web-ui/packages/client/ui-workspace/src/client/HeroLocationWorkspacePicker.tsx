@@ -500,8 +500,23 @@ export function HeroLocationWorkspacePicker({
     [activeLocation.workspaces, projectQuery, titleOf],
   );
 
+  const activeRemoteFallbackWorkspace = useMemo(
+    () =>
+      activeLocation.key === "local" || activeLocation.hostId === undefined
+        ? undefined
+        : workspaces.find(
+            (item) =>
+              item.remote?.hostId === activeLocation.hostId && isRemoteFallbackWorkspace(item),
+          ),
+    [activeLocation.hostId, activeLocation.key, workspaces],
+  );
+
   const showNoProjectOption =
-    activeLocation.key === "local" && canStartProjectless && projectQuery.trim() === "";
+    projectQuery.trim() === "" &&
+    ((activeLocation.key === "local" && canStartProjectless) ||
+      (activeLocation.hostId?.startsWith("remote-peer:") === true &&
+        activeLocation.state === "connected" &&
+        activeRemoteFallbackWorkspace !== undefined));
 
   const projectRows = useMemo(
     () => [
@@ -531,7 +546,10 @@ export function HeroLocationWorkspacePicker({
       selectedId === undefined
         ? undefined
         : workspaces.find(
-            (item) => item.workspaceId === selectedId && !isRemoteFallbackWorkspace(item),
+            (item) =>
+              item.workspaceId === selectedId &&
+              (!isRemoteFallbackWorkspace(item) ||
+                item.remote?.hostId.startsWith("remote-peer:") === true),
           ),
     [selectedId, workspaces],
   );
@@ -542,6 +560,9 @@ export function HeroLocationWorkspacePicker({
 
   const projectTriggerLabel = (() => {
     if (selectedMatchesActiveHost && selectedWorkspace !== undefined) {
+      if (isRemoteFallbackWorkspace(selectedWorkspace)) {
+        return fallbackLabel ?? t("heroPicker.project.noProject");
+      }
       return titleOf(selectedWorkspace);
     }
     if (selectedId === undefined && activeLocation.key === "local" && fallbackLabel !== undefined) {
@@ -567,7 +588,11 @@ export function HeroLocationWorkspacePicker({
     awaitingRemoteHostRef.current = null;
     setProjectOpen(false, true);
     if (id === NO_PROJECT_ID) {
-      onPick(null);
+      if (activeLocation.key !== "local" && activeRemoteFallbackWorkspace !== undefined) {
+        onPick(activeRemoteFallbackWorkspace.workspaceId);
+      } else {
+        onPick(null);
+      }
       return;
     }
     onPick(id as WorkspaceId);
@@ -881,7 +906,12 @@ export function HeroLocationWorkspacePicker({
               ) : (
                 projectRows.map((entry, index) => {
                   const isNone = entry.workspace === undefined;
-                  const selected = isNone ? selectedId === undefined : entry.id === selectedId;
+                  const selected = isNone
+                    ? activeLocation.key === "local"
+                      ? selectedId === undefined
+                      : activeRemoteFallbackWorkspace !== undefined &&
+                        selectedId === activeRemoteFallbackWorkspace.workspaceId
+                    : entry.id === selectedId;
                   const label = isNone
                     ? t("heroPicker.project.noProject")
                     : titleOf(entry.workspace);
