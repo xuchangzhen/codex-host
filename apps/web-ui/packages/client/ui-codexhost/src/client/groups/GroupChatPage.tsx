@@ -126,6 +126,7 @@ export interface GroupChatPageFace {
     | undefined;
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
+  readonly startGroupConversation?: ((room: GroupRoom) => void) | undefined;
   readonly loadModelCatalog?: (() => Promise<ModelCatalog>) | undefined;
   readonly handoffMember?:
     ((input: GroupMemberHandoffSubmitInput) => Promise<GroupMemberHandoffSubmitResult>) | undefined;
@@ -200,6 +201,7 @@ export function GroupChatPage({
   loadSessionSummary,
   loadMoreSessions,
   loadModelCatalog,
+  startGroupConversation,
   handoffMember,
   supportsMemberSidebarVisibility,
   openFile,
@@ -1591,6 +1593,11 @@ export function GroupChatPage({
             reconnectingPeerIds={reconnectingPeerIds}
             onReconnectPeer={reconnectPeer}
             remotePeerOffline={remotePeerOffline}
+            onStartConversation={
+              room.remote === undefined && startGroupConversation !== undefined
+                ? () => startGroupConversation(room)
+                : undefined
+            }
             onOpenAddMember={handleOpenAddMember}
             loadModelCatalog={loadModelCatalog}
             onHandoffMember={handoffMember}
