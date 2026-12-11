@@ -485,7 +485,7 @@ const assetOptions: WebAssetOptions =
   PACKED && devWebUi === undefined
     ? {
         packedRoot: PACKED_WEB,
-        plugins: [],
+        plugins: CLIENT_PLUGINS,
         diskBackedBuiltins: true,
         globals: CLIENT_GLOBALS,
         title: "CodexHost",
@@ -545,9 +545,6 @@ if (!values["safe-mode"]) {
           "/favicon-dark.svg",
           "/manifest.webmanifest",
           "/apple-touch-icon.png",
-          "/apple-touch-icon-precomposed.png",
-          "/apple-touch-icon-180x180.png",
-          "/apple-touch-icon-180x180-precomposed.png",
           "/icon-192.png",
           "/icon-512.png",
           "/sw.js",
@@ -1450,13 +1447,7 @@ const server = createWebServer((request, response) => {
         response.setHeader("X-CodexHost-Icon-Stale", "1");
       }
       response.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
-      await send(
-        request,
-        response,
-        asset,
-        asset.stale ? "no-store" : HARNESS_ICON_CACHE,
-        !asset.stale,
-      );
+      await send(request, response, asset, asset.stale ? "no-store" : HARNESS_ICON_CACHE);
       return;
     }
     if (pathname === "/harness-icons/presentation.json") {
@@ -1469,7 +1460,6 @@ const server = createWebServer((request, response) => {
           body: Buffer.from(JSON.stringify(harnessIconStyles(plugins))),
         },
         HARNESS_ICON_CACHE,
-        true,
       );
       return;
     }
@@ -1480,7 +1470,6 @@ const server = createWebServer((request, response) => {
         response,
         id === "codex" ? assets.dist("/codex.png") : await sessions.catalog.icon(id),
         HARNESS_ICON_CACHE,
-        true,
       );
       return;
     }
