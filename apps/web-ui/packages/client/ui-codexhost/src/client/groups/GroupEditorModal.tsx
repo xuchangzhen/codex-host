@@ -27,7 +27,11 @@ import {
   type RoleAccentColor,
   type RoleAvatar as RoleAvatarRef,
 } from "@codexhost/shared-contracts";
-import type { ModelCatalog, ModelProviderGroup } from "@deepseek-ai/dsh-api-remotes/client";
+import type {
+  DirectoryListing,
+  ModelCatalog,
+  ModelProviderGroup,
+} from "@deepseek-ai/dsh-api-remotes/client";
 import type { SessionId, SessionListState } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { WorkspaceSnapshot } from "@deepseek-ai/dsh-api-workspace-controller/client";
 import type { HostObservable, TranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
@@ -69,7 +73,20 @@ import {
   type GroupMemberPermissionTarget,
 } from "./use-group-member-permission-modes.ts";
 import { useRemotePeers, type RemotePeerOption } from "./use-remote-peers.ts";
+import { GroupFolderBrowserModal } from "./GroupFolderBrowserModal.tsx";
+import { SharedWorkspacePanel, type GroupWorkspaceMode } from "./SharedWorkspacePanel.tsx";
+import {
+  findMatchingSharedMapping,
+  joinHostPath,
+  loadSharedWorkspaceMappings,
+  LOCAL_WORKSPACE_HOST_KEY,
+  normalizeHostPath,
+  saveSharedWorkspaceMappings,
+  subscribeSharedWorkspaceMappings,
+  type SharedWorkspaceMapping,
+} from "./shared-workspace-mappings.ts";
 import css from "./GroupEditorModal.module.css";
+import sharedCss from "./SharedWorkspacePanel.module.css";
 
 type PickerTab = "roles" | "harnesses" | "existing";
 type HostScope = "local" | "all" | string;
@@ -155,6 +172,10 @@ export interface GroupEditorModalProps {
     | undefined;
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
+  readonly listLocalDirectory?:
+    ((path?: string, signal?: AbortSignal) => Promise<DirectoryListing>) | undefined;
+  readonly createLocalDirectory?:
+    ((parentPath: string, name: string) => Promise<string>) | undefined;
   readonly onCreateRoom?:
     | ((input: {
         title?: string;
@@ -270,6 +291,8 @@ function GroupEditorModalContent({
   searchSessions,
   loadSessionSummary,
   loadMoreSessions,
+  listLocalDirectory,
+  createLocalDirectory,
   onCreateRoom,
   onAddMembers,
   onClose,
@@ -329,6 +352,17 @@ function GroupEditorModalContent({
 
   const [title, setTitle] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
+  const [workspaceMode, setWorkspaceMode] = useState<GroupWorkspaceMode>("per-host");
+  const [sharedPrimaryHost, setSharedPrimaryHost] = useState<string>(LOCAL_WORKSPACE_HOST_KEY);
+  const [sharedPathsByHost, setSharedPathsByHost] = useState<Readonly<Record<string, string>>>({});
+  const [savedSharedMappings, setSavedSharedMappings] = useState<readonly SharedWorkspaceMapping[]>(
+    () => loadSharedWorkspaceMappings(),
+  );
+  const [folderBrowserTarget, setFolderBrowserTarget] = useState<{
+    readonly purpose: "local-default" | "remote-per-host" | "shared-host";
+    readonly hostKey: string;
+    readonly initialPath: string;
+  } | null>(null);
   const [selectedHostScope, setSelectedHostScope] = useState<HostScope>("local");
   const [remoteCwdByHost, setRemoteCwdByHost] = useState<Readonly<Record<string, string>>>({});
   const [cwdInspectionByKey, setCwdInspectionByKey] = useState<
@@ -370,8 +404,20 @@ function GroupEditorModalContent({
     ? remoteHostDisplayName
     : (activeRemotePeer?.displayName ?? "");
 
-  const effectiveLocalCwd =
-    (mode === "add-member" ? existingRoom?.defaultCwd : defaultCwd)?.trim() ?? "";
+  useEffect(
+    () =>
+      subscribeSharedWorkspaceMappings(() => {
+        setSavedSharedMappings(loadSharedWorkspaceMappings());
+      }),
+    [],
+  );
+
+  const isSharedWorkspaceMode =
+    mode === "create" && supportsCrossHost && workspaceMode === "shared";
+
+  const effectiveLocalCwd = isSharedWorkspaceMode
+    ? (sharedPathsByHost[LOCAL_WORKSPACE_HOST_KEY] ?? "").trim()
+    : ((mode === "add-member" ? existingRoom?.defaultCwd : defaultCwd)?.trim() ?? "");
 
   const remoteWorkspacesForHost = useCallback(
     (hostId: string) =>
@@ -389,11 +435,22 @@ function GroupEditorModalContent({
   const activeRemoteCwd = useMemo(() => {
     if (isRemoteRoom) return effectiveLocalCwd;
     if (!activeRemoteHostId) return "";
+    if (isSharedWorkspaceMode) {
+      return (sharedPathsByHost[activeRemoteHostId] ?? "").trim();
+    }
     if (Object.prototype.hasOwnProperty.call(remoteCwdByHost, activeRemoteHostId)) {
       return remoteCwdByHost[activeRemoteHostId] ?? "";
     }
     return activeHostWorkspaces[0]?.path ?? "";
-  }, [isRemoteRoom, effectiveLocalCwd, activeRemoteHostId, remoteCwdByHost, activeHostWorkspaces]);
+  }, [
+    isRemoteRoom,
+    effectiveLocalCwd,
+    activeRemoteHostId,
+    isSharedWorkspaceMode,
+    sharedPathsByHost,
+    remoteCwdByHost,
+    activeHostWorkspaces,
+  ]);
 
   const effectiveCwd = activeRemoteHostId !== undefined ? activeRemoteCwd : effectiveLocalCwd;
 
@@ -405,10 +462,14 @@ function GroupEditorModalContent({
   const draftCwdFor = useCallback(
     (item: Pick<DraftMember, "hostId" | "cwd">): string => {
       if (isRemoteRoom) return effectiveLocalCwd;
+      if (isSharedWorkspaceMode) {
+        const key = item.hostId ?? LOCAL_WORKSPACE_HOST_KEY;
+        return (sharedPathsByHost[key] ?? "").trim();
+      }
       if (item.hostId !== undefined) return (item.cwd ?? "").trim();
       return effectiveLocalCwd;
     },
-    [isRemoteRoom, effectiveLocalCwd],
+    [isRemoteRoom, isSharedWorkspaceMode, sharedPathsByHost, effectiveLocalCwd],
   );
 
   const permissionTargets = useMemo<readonly GroupMemberPermissionTarget[]>(() => {
@@ -1329,9 +1390,7 @@ function GroupEditorModalContent({
         !isRemoteRoom && item.hostId !== undefined
           ? {
               hostId: item.hostId,
-              ...(item.kind !== "existing" && item.cwd && item.cwd.trim().length > 0
-                ? { cwd: item.cwd.trim() }
-                : {}),
+              ...(item.kind !== "existing" && itemCwd.length > 0 ? { cwd: itemCwd } : {}),
             }
           : {};
 
@@ -1418,6 +1477,23 @@ function GroupEditorModalContent({
       return;
     }
 
+    if (isSharedWorkspaceMode) {
+      const missingHostDraft = selected.find((item) => {
+        if (item.kind === "existing") return false;
+        return draftCwdFor(item).length === 0;
+      });
+      if (missingHostDraft !== undefined) {
+        const missingHostName =
+          missingHostDraft.hostId === undefined
+            ? t("host.local")
+            : (remotePeersByHostId.get(missingHostDraft.hostId)?.displayName ??
+              missingHostDraft.hostDisplayName ??
+              missingHostDraft.hostId);
+        setError(t("sharedWorkspace.missingHostPathError", { host: missingHostName }));
+        return;
+      }
+    }
+
     const invalidMember = selected.find((item) => {
       if (item.kind === "existing" || item.permissionModeId === undefined) return false;
       const permKey = groupMemberPermissionKey(
@@ -1442,7 +1518,7 @@ function GroupEditorModalContent({
       const memberInputs = buildInputs();
       if (mode === "create" && onCreateRoom) {
         const trimmedTitle = title.trim();
-        const trimmedCwd = defaultCwd.trim();
+        const trimmedCwd = effectiveLocalCwd.trim();
         const leaderIndex =
           effectiveLeaderKey !== null
             ? selected.findIndex((item) => item.key === effectiveLeaderKey)
@@ -1579,37 +1655,199 @@ function GroupEditorModalContent({
           </label>
 
           <div className={css.field}>
-            <span className={css.fieldLabel}>
-              {t("editor.workspace")}
-              <span className={css.optionalTag}>{t("editor.workspaceOptional")}</span>
-            </span>
-            <SelectField
-              className={css.workspaceSelect}
-              value={defaultCwd}
-              ariaLabel={t("editor.workspace")}
-              disabled={submitting}
-              options={[
-                {
-                  value: "",
-                  label: t("editor.workspaceNone"),
-                  description: t("editor.workspaceNoneDesc"),
-                },
-                ...localWorkspaces.map((ws) => {
-                  const cwd = ws.path ?? "";
-                  const label = ws.title || workspaceTitleOf(cwd) || cwd;
-                  return {
-                    value: cwd,
-                    label,
-                    ...(cwd && cwd !== label ? { description: cwd } : {}),
-                  };
-                }),
-              ]}
-              onChange={(nextCwd) => {
-                userTouchedWorkspaceRef.current = true;
-                setDefaultCwd(nextCwd);
-              }}
-            />
+            <div className={sharedCss.modeHeader}>
+              <span className={css.fieldLabel}>
+                {t("editor.workspace")}
+                <span className={css.optionalTag}>{t("editor.workspaceOptional")}</span>
+              </span>
+              {supportsCrossHost && (
+                <div
+                  className={sharedCss.modeSegmented}
+                  role="group"
+                  aria-label={t("workspaceMode.label")}
+                  data-group-workspace-mode-toggle=""
+                >
+                  <button
+                    type="button"
+                    className={clsx(
+                      sharedCss.modeBtn,
+                      workspaceMode === "per-host" && sharedCss.modeBtnActive,
+                    )}
+                    aria-pressed={workspaceMode === "per-host"}
+                    data-group-workspace-mode="per-host"
+                    disabled={submitting}
+                    onClick={() => setWorkspaceMode("per-host")}
+                  >
+                    {t("workspaceMode.perHost")}
+                  </button>
+                  <button
+                    type="button"
+                    className={clsx(
+                      sharedCss.modeBtn,
+                      workspaceMode === "shared" && sharedCss.modeBtnActive,
+                    )}
+                    aria-pressed={workspaceMode === "shared"}
+                    data-group-workspace-mode="shared"
+                    disabled={submitting}
+                    onClick={() => {
+                      setWorkspaceMode("shared");
+                      setSharedPathsByHost((prev) => {
+                        const next: Record<string, string> = { ...prev };
+                        if (!next[LOCAL_WORKSPACE_HOST_KEY] && defaultCwd.trim()) {
+                          next[LOCAL_WORKSPACE_HOST_KEY] = defaultCwd.trim();
+                        }
+                        const primaryVal = (next[sharedPrimaryHost] ?? "").trim();
+                        if (primaryVal) {
+                          const matched = findMatchingSharedMapping(
+                            savedSharedMappings,
+                            sharedPrimaryHost,
+                            primaryVal,
+                          );
+                          if (matched) {
+                            for (const peer of remotePeers) {
+                              if (!next[peer.hostId] && matched.mapping.rootsByHost[peer.hostId]) {
+                                next[peer.hostId] = joinHostPath(
+                                  matched.mapping.rootsByHost[peer.hostId]!,
+                                  matched.relativeSegments,
+                                );
+                              }
+                            }
+                            if (
+                              !next[LOCAL_WORKSPACE_HOST_KEY] &&
+                              matched.mapping.rootsByHost[LOCAL_WORKSPACE_HOST_KEY]
+                            ) {
+                              next[LOCAL_WORKSPACE_HOST_KEY] = joinHostPath(
+                                matched.mapping.rootsByHost[LOCAL_WORKSPACE_HOST_KEY]!,
+                                matched.relativeSegments,
+                              );
+                            }
+                          }
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    {t("workspaceMode.shared")}
+                  </button>
+                </div>
+              )}
+            </div>
+            {!isSharedWorkspaceMode && (
+              <div className={sharedCss.browseActionRow}>
+                <SelectField
+                  className={css.workspaceSelect}
+                  value={defaultCwd}
+                  ariaLabel={t("editor.workspace")}
+                  disabled={submitting}
+                  options={[
+                    {
+                      value: "",
+                      label: t("editor.workspaceNone"),
+                      description: t("editor.workspaceNoneDesc"),
+                    },
+                    ...(defaultCwd.trim() &&
+                    !localWorkspaces.some((ws) => (ws.path ?? "") === defaultCwd.trim())
+                      ? [
+                          {
+                            value: defaultCwd.trim(),
+                            label: workspaceTitleOf(defaultCwd.trim()) || defaultCwd.trim(),
+                            description: defaultCwd.trim(),
+                          },
+                        ]
+                      : []),
+                    ...localWorkspaces.map((ws) => {
+                      const cwd = ws.path ?? "";
+                      const label = ws.title || workspaceTitleOf(cwd) || cwd;
+                      return {
+                        value: cwd,
+                        label,
+                        ...(cwd && cwd !== label ? { description: cwd } : {}),
+                      };
+                    }),
+                  ]}
+                  onChange={(nextCwd) => {
+                    userTouchedWorkspaceRef.current = true;
+                    setDefaultCwd(nextCwd);
+                  }}
+                />
+                {listLocalDirectory !== undefined && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={submitting}
+                    data-group-editor-browse-local=""
+                    onClick={() =>
+                      setFolderBrowserTarget({
+                        purpose: "local-default",
+                        hostKey: LOCAL_WORKSPACE_HOST_KEY,
+                        initialPath: defaultCwd.trim(),
+                      })
+                    }
+                  >
+                    {t("folderBrowser.browse")}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
+
+          {isSharedWorkspaceMode && (
+            <div className={sharedCss.modeRow}>
+              <SharedWorkspacePanel
+                primaryHostKey={sharedPrimaryHost}
+                onChangePrimaryHost={(nextHostKey) => setSharedPrimaryHost(nextHostKey)}
+                pathsByHost={sharedPathsByHost}
+                onChangeHostPath={(hostKey, nextPath) => {
+                  setSharedPathsByHost((prev) => ({ ...prev, [hostKey]: nextPath }));
+                  if (hostKey === LOCAL_WORKSPACE_HOST_KEY) {
+                    userTouchedWorkspaceRef.current = true;
+                    setDefaultCwd(nextPath);
+                  }
+                }}
+                onApplyMappedPaths={(nextPaths) => {
+                  setSharedPathsByHost(nextPaths);
+                  const nextLocal = nextPaths[LOCAL_WORKSPACE_HOST_KEY];
+                  if (nextLocal !== undefined) {
+                    userTouchedWorkspaceRef.current = true;
+                    setDefaultCwd(nextLocal);
+                  }
+                }}
+                localWorkspaces={localWorkspaces}
+                remotePeers={remotePeers}
+                remoteWorkspacesForHost={remoteWorkspacesForHost}
+                savedMappings={savedSharedMappings}
+                onSaveMapping={(name, rootsByHost) => {
+                  const nextMapping: SharedWorkspaceMapping = {
+                    id: `swm-${String(Date.now())}-${Math.random().toString(36).slice(2, 7)}`,
+                    name,
+                    rootsByHost,
+                    updatedAt: new Date().toISOString(),
+                  };
+                  const nextList = [
+                    nextMapping,
+                    ...savedSharedMappings.filter((m) => m.name !== name),
+                  ];
+                  setSavedSharedMappings(nextList);
+                  saveSharedWorkspaceMappings(nextList);
+                }}
+                onDeleteMapping={(id) => {
+                  const nextList = savedSharedMappings.filter((m) => m.id !== id);
+                  setSavedSharedMappings(nextList);
+                  saveSharedWorkspaceMappings(nextList);
+                }}
+                onOpenBrowse={(hostKey, currentPath) => {
+                  setFolderBrowserTarget({
+                    purpose: "shared-host",
+                    hostKey,
+                    initialPath: currentPath,
+                  });
+                }}
+                listLocalDirectory={listLocalDirectory}
+                disabled={submitting}
+                t={t}
+              />
+            </div>
+          )}
 
           <div
             className={clsx(css.leaderModeBar, leaderModeEnabled && css.leaderModeBarActive)}
@@ -1782,44 +2020,90 @@ function GroupEditorModalContent({
                 )}
               </div>
             ) : tab !== "existing" ? (
-              <div className={css.remoteWorkspaceBar} data-group-editor-remote-workspace="">
-                <span className={css.remoteWorkspaceLabel}>
-                  {t("editor.remoteWorkspace", { host: activeRemotePeer.displayName })}
-                </span>
-                <SelectField
-                  size="sm"
-                  className={css.remoteWorkspaceSelect}
-                  value={activeRemoteCwd}
-                  ariaLabel={t("editor.remoteWorkspace", { host: activeRemotePeer.displayName })}
-                  disabled={submitting}
-                  options={[
-                    {
-                      value: "",
-                      label: t("editor.remoteWorkspaceAuto", {
+              isSharedWorkspaceMode ? (
+                <div
+                  className={sharedCss.sharedMemberBanner}
+                  data-group-editor-shared-remote-path=""
+                >
+                  {activeRemoteCwd ? (
+                    <span className={sharedCss.sharedMemberPath} title={activeRemoteCwd}>
+                      {t("sharedWorkspace.memberPath", { path: activeRemoteCwd })}
+                    </span>
+                  ) : (
+                    <span className={sharedCss.sharedMemberMissing}>
+                      {t("sharedWorkspace.memberPathMissing", {
                         host: activeRemotePeer.displayName,
+                      })}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className={css.remoteWorkspaceBar} data-group-editor-remote-workspace="">
+                  <span className={css.remoteWorkspaceLabel}>
+                    {t("editor.remoteWorkspace", { host: activeRemotePeer.displayName })}
+                  </span>
+                  <SelectField
+                    size="sm"
+                    className={css.remoteWorkspaceSelect}
+                    value={activeRemoteCwd}
+                    ariaLabel={t("editor.remoteWorkspace", { host: activeRemotePeer.displayName })}
+                    disabled={submitting}
+                    options={[
+                      {
+                        value: "",
+                        label: t("editor.remoteWorkspaceAuto", {
+                          host: activeRemotePeer.displayName,
+                        }),
+                        description: t("editor.remoteWorkspaceAutoDesc", {
+                          host: activeRemotePeer.displayName,
+                        }),
+                      },
+                      ...(activeRemoteCwd &&
+                      !activeHostWorkspaces.some((ws) => (ws.path ?? "") === activeRemoteCwd)
+                        ? [
+                            {
+                              value: activeRemoteCwd,
+                              label: workspaceTitleOf(activeRemoteCwd) || activeRemoteCwd,
+                              description: activeRemoteCwd,
+                            },
+                          ]
+                        : []),
+                      ...activeHostWorkspaces.map((ws) => {
+                        const cwd = ws.path ?? "";
+                        const label = ws.title || workspaceTitleOf(cwd) || cwd;
+                        return {
+                          value: cwd,
+                          label,
+                          ...(cwd && cwd !== label ? { description: cwd } : {}),
+                        };
                       }),
-                      description: t("editor.remoteWorkspaceAutoDesc", {
-                        host: activeRemotePeer.displayName,
-                      }),
-                    },
-                    ...activeHostWorkspaces.map((ws) => {
-                      const cwd = ws.path ?? "";
-                      const label = ws.title || workspaceTitleOf(cwd) || cwd;
-                      return {
-                        value: cwd,
-                        label,
-                        ...(cwd && cwd !== label ? { description: cwd } : {}),
-                      };
-                    }),
-                  ]}
-                  onChange={(nextCwd) => {
-                    setRemoteCwdByHost((prev) => ({
-                      ...prev,
-                      [activeRemoteHostId]: nextCwd,
-                    }));
-                  }}
-                />
-              </div>
+                    ]}
+                    onChange={(nextCwd) => {
+                      setRemoteCwdByHost((prev) => ({
+                        ...prev,
+                        [activeRemoteHostId]: nextCwd,
+                      }));
+                    }}
+                  />
+                  {activeRemotePeer.peerId !== undefined && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={submitting}
+                      data-group-editor-browse-remote={activeRemoteHostId}
+                      onClick={() =>
+                        setFolderBrowserTarget({
+                          purpose: "remote-per-host",
+                          hostKey: activeRemoteHostId,
+                          initialPath: activeRemoteCwd,
+                        })
+                      }
+                    >
+                      {t("folderBrowser.browse")}
+                    </Button>
+                  )}
+                </div>
+              )
             ) : null)}
 
           <div className={css.pickerToolbar}>
@@ -2578,6 +2862,84 @@ function GroupEditorModalContent({
           </button>
         </div>
       </div>
+
+      {folderBrowserTarget !== null && (
+        <GroupFolderBrowserModal
+          open
+          hostKey={folderBrowserTarget.hostKey}
+          peerId={
+            folderBrowserTarget.hostKey === LOCAL_WORKSPACE_HOST_KEY
+              ? undefined
+              : remotePeersByHostId.get(folderBrowserTarget.hostKey)?.peerId
+          }
+          hostDisplayName={
+            folderBrowserTarget.hostKey === LOCAL_WORKSPACE_HOST_KEY
+              ? t("host.local")
+              : (remotePeersByHostId.get(folderBrowserTarget.hostKey)?.displayName ??
+                folderBrowserTarget.hostKey)
+          }
+          hostColor={
+            folderBrowserTarget.hostKey === LOCAL_WORKSPACE_HOST_KEY
+              ? undefined
+              : remotePeersByHostId.get(folderBrowserTarget.hostKey)?.color
+          }
+          initialPath={folderBrowserTarget.initialPath || undefined}
+          listLocalDirectory={listLocalDirectory}
+          createLocalDirectory={createLocalDirectory}
+          onSelect={(chosenPath) => {
+            const normalized = normalizeHostPath(chosenPath);
+            if (folderBrowserTarget.purpose === "local-default") {
+              userTouchedWorkspaceRef.current = true;
+              setDefaultCwd(normalized);
+            } else if (folderBrowserTarget.purpose === "remote-per-host") {
+              setRemoteCwdByHost((prev) => ({
+                ...prev,
+                [folderBrowserTarget.hostKey]: normalized,
+              }));
+            } else {
+              const targetHostKey = folderBrowserTarget.hostKey;
+              setSharedPathsByHost((prev) => {
+                const next: Record<string, string> = {
+                  ...prev,
+                  [targetHostKey]: normalized,
+                };
+                if (targetHostKey === sharedPrimaryHost && normalized) {
+                  const matched = findMatchingSharedMapping(
+                    savedSharedMappings,
+                    targetHostKey,
+                    normalized,
+                  );
+                  if (matched) {
+                    if (
+                      targetHostKey !== LOCAL_WORKSPACE_HOST_KEY &&
+                      matched.mapping.rootsByHost[LOCAL_WORKSPACE_HOST_KEY]
+                    ) {
+                      next[LOCAL_WORKSPACE_HOST_KEY] = joinHostPath(
+                        matched.mapping.rootsByHost[LOCAL_WORKSPACE_HOST_KEY]!,
+                        matched.relativeSegments,
+                      );
+                    }
+                    for (const peer of remotePeers) {
+                      if (peer.hostId === targetHostKey) continue;
+                      const root = matched.mapping.rootsByHost[peer.hostId];
+                      if (root) {
+                        next[peer.hostId] = joinHostPath(root, matched.relativeSegments);
+                      }
+                    }
+                  }
+                }
+                return next;
+              });
+              if (targetHostKey === LOCAL_WORKSPACE_HOST_KEY) {
+                userTouchedWorkspaceRef.current = true;
+                setDefaultCwd(normalized);
+              }
+            }
+          }}
+          onClose={() => setFolderBrowserTarget(null)}
+          t={t}
+        />
+      )}
     </Modal>
   );
 }

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AgentRole, GroupCreateMemberInput, GroupRoom } from "@codexhost/shared-contracts";
+import type { DirectoryListing } from "@deepseek-ai/dsh-api-remotes/client";
 import type { SessionListState } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type { WorkspaceSnapshot } from "@deepseek-ai/dsh-api-workspace-controller/client";
@@ -47,6 +48,10 @@ export interface GroupOverlaysFace {
     | undefined;
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
+  readonly listLocalDirectory?:
+    ((path?: string, signal?: AbortSignal) => Promise<DirectoryListing>) | undefined;
+  readonly createLocalDirectory?:
+    ((parentPath: string, name: string) => Promise<string>) | undefined;
 }
 
 export function GroupOverlays({
@@ -59,6 +64,8 @@ export function GroupOverlays({
   searchSessions,
   loadSessionSummary,
   loadMoreSessions,
+  listLocalDirectory,
+  createLocalDirectory,
   t,
 }: GroupOverlaysFace & PropsLocale<"codexhostGroups">): ReactNode {
   const subscribeGroupStore = useCallback(
@@ -208,6 +215,8 @@ export function GroupOverlays({
         searchSessions={searchSessions}
         loadSessionSummary={loadSessionSummary}
         loadMoreSessions={loadMoreSessions}
+        listLocalDirectory={listLocalDirectory}
+        createLocalDirectory={createLocalDirectory}
         onCreateRoom={(input) => groupStore.createRoom(input)}
         onClose={() => groupStore.closeCreateModal()}
         t={t}

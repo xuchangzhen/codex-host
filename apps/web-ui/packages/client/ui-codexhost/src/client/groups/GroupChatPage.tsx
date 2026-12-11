@@ -21,7 +21,7 @@ import type {
   GroupRoom,
   GroupsUpdateParams,
 } from "@codexhost/shared-contracts";
-import type { ModelCatalog } from "@deepseek-ai/dsh-api-remotes/client";
+import type { DirectoryListing, ModelCatalog } from "@deepseek-ai/dsh-api-remotes/client";
 import type {
   ISessions,
   SessionId,
@@ -127,6 +127,10 @@ export interface GroupChatPageFace {
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
   readonly startGroupConversation?: ((room: GroupRoom) => void) | undefined;
+  readonly listLocalDirectory?:
+    ((path?: string, signal?: AbortSignal) => Promise<DirectoryListing>) | undefined;
+  readonly createLocalDirectory?:
+    ((parentPath: string, name: string) => Promise<string>) | undefined;
   readonly loadModelCatalog?: (() => Promise<ModelCatalog>) | undefined;
   readonly handoffMember?:
     ((input: GroupMemberHandoffSubmitInput) => Promise<GroupMemberHandoffSubmitResult>) | undefined;
@@ -200,6 +204,8 @@ export function GroupChatPage({
   searchSessions,
   loadSessionSummary,
   loadMoreSessions,
+  listLocalDirectory,
+  createLocalDirectory,
   loadModelCatalog,
   startGroupConversation,
   handoffMember,
@@ -1838,6 +1844,8 @@ export function GroupChatPage({
         searchSessions={searchSessions}
         loadSessionSummary={loadSessionSummary}
         loadMoreSessions={loadMoreSessions}
+        listLocalDirectory={listLocalDirectory}
+        createLocalDirectory={createLocalDirectory}
         onAddMembers={handleAddMembers}
         onClose={handleCloseAddMember}
         t={t}

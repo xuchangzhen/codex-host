@@ -1462,6 +1462,18 @@ export function apply(ctx: ClientContext): void {
             searchSessions: searchLocalSessions,
             loadSessionSummary,
             loadMoreSessions,
+            ...(typeof scope.uiWorkspace.listDirectory === "function"
+              ? {
+                  listLocalDirectory: (path?: string, signal?: AbortSignal) =>
+                    scope.uiWorkspace.listDirectory(path, signal),
+                }
+              : {}),
+            ...(typeof scope.uiWorkspace.createDirectory === "function"
+              ? {
+                  createLocalDirectory: (parentPath: string, name: string) =>
+                    scope.uiWorkspace.createDirectory(parentPath, name),
+                }
+              : {}),
             loadModelCatalog: loadGroupModelCatalog,
             startGroupConversation,
             handoffMember: handoffGroupMember,
@@ -1510,6 +1522,18 @@ export function apply(ctx: ClientContext): void {
             searchSessions: searchLocalSessions,
             loadSessionSummary,
             loadMoreSessions,
+            ...(typeof scope.uiWorkspace.listDirectory === "function"
+              ? {
+                  listLocalDirectory: (path?: string, signal?: AbortSignal) =>
+                    scope.uiWorkspace.listDirectory(path, signal),
+                }
+              : {}),
+            ...(typeof scope.uiWorkspace.createDirectory === "function"
+              ? {
+                  createLocalDirectory: (parentPath: string, name: string) =>
+                    scope.uiWorkspace.createDirectory(parentPath, name),
+                }
+              : {}),
           }),
         },
         LazyGroupOverlays,
