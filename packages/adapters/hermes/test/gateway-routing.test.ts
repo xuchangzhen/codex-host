@@ -636,12 +636,24 @@ describe("Hermes Gateway-only chat routing", () => {
         support: {
           sources: new Set(["acp", "cli", "gui", "tui"]),
           parameters: new Set(["client", "cwd", "model", "source"]),
-          capabilities: new Set(["session-client-v1"]),
+          capabilities: new Set(["session-client-v1", "client-identity-v1"]),
         },
         expected: {
           cwd,
           source: "tui",
           client: { name: "codexhost", kind: "desktop" },
+        },
+      },
+      {
+        support: {
+          sources: new Set(["acp", "cli", "gui", "tui"]),
+          parameters: new Set(["client", "cwd", "model", "source"]),
+          capabilities: new Set(["session-client-v1"]),
+        },
+        expected: {
+          cwd,
+          source: "tui",
+          client: { name: "codexhost" },
         },
       },
       {

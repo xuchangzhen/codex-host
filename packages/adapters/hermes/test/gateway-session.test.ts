@@ -903,4 +903,60 @@ describe("delegation and host surface guidance via api_text", () => {
     expect(submitCalls[1]?.api_text).toBeUndefined();
     expect(submitCalls[1]?.text).toBe("follow up");
   });
+
+  it("retains first-turn guidance until prompt.submit is accepted", async () => {
+    const f = fixture();
+    const submitCalls: Array<{ api_text?: string; text: string }> = [];
+    let attempt = 0;
+    f.request.mockImplementation(async (method, params) => {
+      if (method === "prompt.submit") {
+        submitCalls.push(params as { api_text?: string; text: string });
+        attempt += 1;
+        if (attempt === 1) throw new Error("transient gateway refusal");
+        return { status: "started", admission_id: `a${attempt}` };
+      }
+      return {};
+    });
+
+    await expect(
+      f.bridge.runTurn(
+        "first try",
+        () => {},
+        async () => null,
+      ),
+    ).rejects.toThrow("transient gateway refusal");
+
+    const retry = f.bridge.runTurn(
+      "second try",
+      () => {},
+      async () => null,
+    );
+    await pause();
+    f.raw.onEvent({
+      type: "message.complete",
+      session_id: "runtime",
+      admission_id: "a2",
+      payload: { text: "ok", status: "complete" },
+    });
+    await expect(retry).resolves.toMatchObject({ stopReason: "end_turn" });
+
+    const later = f.bridge.runTurn(
+      "third try",
+      () => {},
+      async () => null,
+    );
+    await pause();
+    f.raw.onEvent({
+      type: "message.complete",
+      session_id: "runtime",
+      admission_id: "a3",
+      payload: { text: "ok2", status: "complete" },
+    });
+    await expect(later).resolves.toMatchObject({ stopReason: "end_turn" });
+
+    expect(submitCalls).toHaveLength(3);
+    expect(submitCalls[0]?.api_text).toBe(`${HERMES_SURFACE_GUIDANCE}\n\nfirst try`);
+    expect(submitCalls[1]?.api_text).toBe(`${HERMES_SURFACE_GUIDANCE}\n\nsecond try`);
+    expect(submitCalls[2]?.api_text).toBeUndefined();
+  });
 });

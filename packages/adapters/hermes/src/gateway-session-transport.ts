@@ -482,8 +482,6 @@ export class HermesGatewaySessionTransport implements HermesSessionTransport {
           this.#surfaceGuidance,
           this.#delegationGuidance,
         );
-        this.#surfaceGuidance = null;
-        this.#delegationGuidance = null;
         const submitted = await this.transport.request("prompt.submit", {
           session_id: this.sessionId,
           text,
@@ -493,8 +491,12 @@ export class HermesGatewaySessionTransport implements HermesSessionTransport {
         });
         if (submitted.status !== "queued" && submitted.status !== "started")
           this.#fault(new Error(`Hermes did not accept the turn (${String(submitted.status)})`));
-        else if (active.admissionId === null && typeof submitted.admission_id === "string")
-          active.admissionId = submitted.admission_id;
+        else {
+          this.#surfaceGuidance = null;
+          this.#delegationGuidance = null;
+          if (active.admissionId === null && typeof submitted.admission_id === "string")
+            active.admissionId = submitted.admission_id;
+        }
       }
     } catch (error) {
       active.reject(error instanceof Error ? error : new Error(String(error)));

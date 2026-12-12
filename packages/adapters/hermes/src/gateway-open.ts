@@ -20,14 +20,16 @@ import { HermesGatewaySessionTransport } from "./gateway-session-transport.js";
 import { HermesSession } from "./hermes-session.js";
 import type { HermesGatewayModelResolver } from "./hermes-inventory.js";
 
+const CODEXHOST_CLIENT_NAME = { name: "codexhost" } as const;
 const CODEXHOST_CLIENT_IDENTITY = { name: "codexhost", kind: "desktop" } as const;
 
 function gatewayCreateSurfaceParams(support: GatewaySessionCreateSupport): GatewayRecord {
   const params: GatewayRecord = {};
   const supportsSource = support.parameters.size === 0 || support.parameters.has("source");
   if (supportsSource && support.sources.has("tui")) params.source = "tui";
-  if (support.parameters.has("client") || support.capabilities.has("session-client-v1"))
-    params.client = CODEXHOST_CLIENT_IDENTITY;
+  if (support.capabilities.has("client-identity-v1")) params.client = CODEXHOST_CLIENT_IDENTITY;
+  else if (support.parameters.has("client") || support.capabilities.has("session-client-v1"))
+    params.client = CODEXHOST_CLIENT_NAME;
   return params;
 }
 
