@@ -152,6 +152,47 @@ for (const mode of ["source", "packed"] as const) {
   });
 }
 
+it("validates external plugin built-in dependencies in packed unified-builtins distributions", (t) => {
+  const { root, directory, options } = fixture(t);
+  write(join(root, "apps/web/dist/asset-integrity.json"), "{}\n");
+  const packedRoot = join(root, "distribution/web");
+  mkdirSync(packedRoot, { recursive: true });
+  const exported = new WebAssets(options).exportPlugins(packedRoot);
+  assert.deepEqual(exported, []);
+  write(join(packedRoot, "index.html"), SHELL);
+  write(join(packedRoot, "asset-integrity.json"), "{}\n");
+
+  // With empty plugins list, packed unified-builtins has no built-in ids to satisfy inject/external.
+  assert.throws(
+    () =>
+      new WebAssets({
+        packedRoot,
+        plugins: [],
+        globals: {},
+        title: "T",
+        externalPlugins: [{ id: ADDON, directory }],
+      }),
+    /requires unavailable browser module @fixture\/builtin/u,
+  );
+
+  // With the built-in roster provided (as main.ts does with CLIENT_PLUGINS), validation succeeds
+  // and only the external bundle is emitted into the dynamic boot graph.
+  const assets = new WebAssets({
+    packedRoot,
+    plugins: [BUILTIN],
+    globals: {},
+    title: "T",
+    externalPlugins: [{ id: ADDON, directory }],
+  });
+  assert.deepEqual(
+    assets.graph.entries.map(({ id }) => id),
+    [ADDON],
+  );
+  const entry = assets.graph.entries[0];
+  assert.ok(entry);
+  assert.equal(script(assets, `/${entry.url}`), BUNDLE);
+});
+
 it("keeps installed artifacts immutable until restart and revisions include package chunks", (t) => {
   const { directory, options } = fixture(t);
   const selected = { ...options, externalPlugins: [{ id: ADDON, directory }] };

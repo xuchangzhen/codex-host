@@ -501,7 +501,7 @@ const assetOptions: WebAssetOptions =
   PACKED && devWebUi === undefined
     ? {
         packedRoot: PACKED_WEB,
-        plugins: [],
+        plugins: CLIENT_PLUGINS,
         diskBackedBuiltins: true,
         globals: CLIENT_GLOBALS,
         title: "CodexHost",
