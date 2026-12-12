@@ -169,12 +169,16 @@ function hydrateRecord(
   return { ...rest, turnMappings, createdAt, updatedAt } as StoredThreadRecordV1;
 }
 
-function isAbandonedProvisionalThread(record: StoredThreadRecordV1): boolean {
+function isAbandonedProvisionalThread(
+  record: StoredThreadRecordV1,
+  activeGroupMemberThreadIds?: { has(threadId: string): boolean },
+): boolean {
   return (
     record.state === "creating" &&
     !record.nativeSessionRef &&
     !record.importSourceRef &&
-    (record.pendingInjectedText?.length ?? 0) === 0
+    (record.pendingInjectedText?.length ?? 0) === 0 &&
+    !activeGroupMemberThreadIds?.has(record.hostThreadId)
   );
 }
 
@@ -376,6 +380,8 @@ export class MappingStore {
   readonly #sectionsDirectory: string;
   readonly #threadsDirectory: string;
   readonly #records = new Map<HostThreadId, StoredThreadSummaryV1>();
+  readonly #activeGroupMemberThreadsByRoom = new Map<string, Set<string>>();
+  readonly #activeGroupMemberRefCount = new Map<string, number>();
   #summariesSnapshot: StoredThreadSummaryV1[] | null = null;
   readonly #hasTurnMappings = new Set<HostThreadId>();
   readonly #turnMappingsCache = new Map<HostThreadId, StoredTurnMappingV1[]>();
@@ -433,11 +439,28 @@ export class MappingStore {
     try {
       await this.#cleanupResidue();
       await this.#groupRooms.initialize();
+      this.#activeGroupMemberThreadsByRoom.clear();
+      this.#activeGroupMemberRefCount.clear();
+      let skipProvisionalCleanup = false;
+      try {
+        for (const room of await this.#groupRooms.list()) {
+          this.#indexGroupRoom(room);
+        }
+      } catch (error) {
+        // Conservatively skip abandoned-provisional cleanup when group room metadata cannot be read
+        // so an isolated filesystem error never deletes healthy deferred group member mappings.
+        skipProvisionalCleanup = true;
+        this.#diagnose?.(
+          `skipping provisional thread cleanup after group room listing error: ${String(error)}`,
+        );
+      }
       const names = (await readdir(this.#threadsDirectory)).filter((name) =>
         name.endsWith(".json"),
       );
       const pendingQuarantines = new Set<string>();
-      const threadReads = readStartupBatches(names, (name) => this.#readStartupThread(name));
+      const threadReads = readStartupBatches(names, (name) =>
+        this.#readStartupThread(name, skipProvisionalCleanup),
+      );
       for await (const { name, record: primaryRecord, metadataText } of threadReads) {
         const primary = path.join(this.#threadsDirectory, name);
         const backup = path.join(this.#backupsDirectory, name);
@@ -474,7 +497,10 @@ export class MappingStore {
             continue;
           }
         }
-        if (isAbandonedProvisionalThread(record)) {
+        if (
+          !skipProvisionalCleanup &&
+          isAbandonedProvisionalThread(record, this.#activeGroupMemberRefCount)
+        ) {
           await rm(primary, { force: true });
           await rm(backup, { force: true });
           await rm(this.#metadataPath(record.hostThreadId), { force: true });
@@ -1582,14 +1608,27 @@ export class MappingStore {
     return this.#groupRooms.get(roomId);
   }
 
+  hasActiveGroupMemberThread(hostThreadId: HostThreadId): boolean {
+    this.#requireInitialized();
+    return this.#activeGroupMemberRefCount.has(hostThreadId);
+  }
+
   async saveGroupRoom(room: GroupRoom): Promise<GroupRoom> {
     this.#requireInitialized();
-    return this.#enqueue(() => this.#groupRooms.save(room));
+    return this.#enqueue(async () => {
+      const saved = await this.#groupRooms.save(room);
+      this.#indexGroupRoom(saved);
+      return saved;
+    });
   }
 
   async deleteGroupRoom(roomId: string): Promise<boolean> {
     this.#requireInitialized();
-    return this.#enqueue(() => this.#groupRooms.delete(roomId));
+    return this.#enqueue(async () => {
+      const deleted = await this.#groupRooms.delete(roomId);
+      if (deleted) this.#unindexGroupRoom(roomId);
+      return deleted;
+    });
   }
 
   /** Appends a caller-assigned sequence. Room metadata is written separately via saveGroupRoom. */
@@ -2053,11 +2092,45 @@ export class MappingStore {
     return parsed.data as StoredThreadRecordV1;
   }
 
-  async #readStartupThread(name: string) {
+  #indexGroupRoom(room: GroupRoom): void {
+    this.#unindexGroupRoom(room.roomId);
+    const next = new Set<string>();
+    for (const member of room.members) {
+      if (member.status === "removed" || member.hostId !== undefined) continue;
+      if (!member.threadId) continue;
+      next.add(member.threadId);
+    }
+    if (next.size === 0) return;
+    this.#activeGroupMemberThreadsByRoom.set(room.roomId, next);
+    for (const threadId of next) {
+      this.#activeGroupMemberRefCount.set(
+        threadId,
+        (this.#activeGroupMemberRefCount.get(threadId) ?? 0) + 1,
+      );
+    }
+  }
+
+  #unindexGroupRoom(roomId: string): void {
+    const previous = this.#activeGroupMemberThreadsByRoom.get(roomId);
+    if (!previous) return;
+    this.#activeGroupMemberThreadsByRoom.delete(roomId);
+    for (const threadId of previous) {
+      const remaining = (this.#activeGroupMemberRefCount.get(threadId) ?? 0) - 1;
+      if (remaining > 0) {
+        this.#activeGroupMemberRefCount.set(threadId, remaining);
+      } else {
+        this.#activeGroupMemberRefCount.delete(threadId);
+      }
+    }
+  }
+
+  async #readStartupThread(name: string, skipProvisionalCleanup: boolean) {
     const primary = path.join(this.#threadsDirectory, name);
     const record = await this.#readRecord(primary, name).catch(() => null);
     const metadataText =
-      record && !isAbandonedProvisionalThread(record)
+      record &&
+      (skipProvisionalCleanup ||
+        !isAbandonedProvisionalThread(record, this.#activeGroupMemberRefCount))
         ? await this.#readMetadataText(record.hostThreadId)
         : null;
     return { name, record, metadataText };

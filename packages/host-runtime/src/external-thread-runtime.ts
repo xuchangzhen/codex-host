@@ -945,7 +945,7 @@ export class ExternalThreadRuntime {
     if (!record) return { kind: "official" };
     if (
       (record.state !== "ready" || !record.nativeSessionRef) &&
-      !isDeferredPendingRecord(record)
+      !this.#isDeferredPendingRecord(record)
     ) {
       return {
         kind: "error",
@@ -1739,7 +1739,7 @@ export class ExternalThreadRuntime {
     thread.sessionUnavailable = true;
     const harnessId = thread.record.harnessId as ExternalHarnessId;
     const adapter = this.#adapters.get(harnessId);
-    const isDeferredCreate = isDeferredPendingRecord(thread.record);
+    const isDeferredCreate = this.#isDeferredPendingRecord(thread.record);
     if (!adapter || (!thread.record.nativeSessionRef && !isDeferredCreate)) {
       await this.#dropIdleSession(thread);
       return { code: -32077, message: "External Harness is unavailable" };
@@ -2210,6 +2210,15 @@ export class ExternalThreadRuntime {
     }
   }
 
+  #isDeferredPendingRecord(record: StoredThreadRecordV1): boolean {
+    return (
+      isDeferredPendingRecord(record) ||
+      (record.state === "creating" &&
+        !record.nativeSessionRef &&
+        this.#repository.hasActiveGroupMemberThread(record.hostThreadId))
+    );
+  }
+
   async #restore(
     record: StoredThreadRecordV1,
     preparedSession?: HarnessSession,
@@ -2217,7 +2226,7 @@ export class ExternalThreadRuntime {
   ): Promise<ExternalThread> {
     const harnessId = record.harnessId as ExternalHarnessId;
     const adapter = this.#adapters.get(harnessId);
-    const isDeferredCreate = isDeferredPendingRecord(record);
+    const isDeferredCreate = this.#isDeferredPendingRecord(record);
     if (!adapter || (!record.nativeSessionRef && !isDeferredCreate)) {
       throw new ExternalThreadOpenError({
         code: -32077,

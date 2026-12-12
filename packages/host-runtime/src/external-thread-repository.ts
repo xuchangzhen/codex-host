@@ -61,6 +61,7 @@ export interface ExternalThreadStore extends GroupRoomStore {
   ): StoredThreadSummaryV1 | null;
   listThreads(): Promise<StoredThreadRecordV1[]>;
   listThreadSummaries(options?: { readonly?: boolean }): Promise<StoredThreadSummaryV1[]>;
+  hasActiveGroupMemberThread?(hostThreadId: HostThreadId): boolean;
   findSubagentThread?(
     parentHostThreadId: HostThreadId,
     nativeSubagentId: string,
@@ -315,6 +316,10 @@ export class ExternalThreadRepository {
   readGroupMemory: GroupRoomStore["readGroupMemory"] = (id) => this.store.readGroupMemory(id);
   writeGroupMemory: GroupRoomStore["writeGroupMemory"] = (id, content) =>
     this.store.writeGroupMemory(id, content);
+
+  hasActiveGroupMemberThread(hostThreadId: HostThreadId): boolean {
+    return this.store.hasActiveGroupMemberThread?.(hostThreadId) ?? false;
+  }
 
   async getOfficialRoleSnapshot(threadId: string): Promise<ThreadRoleSnapshot | null> {
     return (await this.store.getOfficialRoleSnapshot?.(threadId)) ?? null;
