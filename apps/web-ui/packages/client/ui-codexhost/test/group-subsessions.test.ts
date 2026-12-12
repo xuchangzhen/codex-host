@@ -38,6 +38,7 @@ function makeRoom(
     readonly displayName?: string;
     readonly status?: "active" | "muted" | "removed";
     readonly showInSidebar?: boolean;
+    readonly hostId?: `remote-peer:${string}`;
   }>,
   overrides: Partial<GroupRoom> = {},
 ): GroupRoom {
@@ -59,6 +60,7 @@ function makeRoom(
     members: members.map((member) => ({
       memberId: member.memberId,
       threadId: member.threadId,
+      ...(member.hostId !== undefined ? { hostId: member.hostId } : {}),
       ...(member.formerThreadIds !== undefined ? { formerThreadIds: member.formerThreadIds } : {}),
       handle: member.memberId,
       displayName: member.displayName ?? member.memberId,
@@ -132,6 +134,22 @@ function makeStatuses(
 }
 
 describe("group delegated subsession derivation", () => {
+  it("keeps a remote member's delegated conversations under the local mixed room", () => {
+    const hostId = "remote-peer:studio";
+    const room = makeRoom("mixed", "Mixed room", [
+      { memberId: "remote", threadId: "web-remote:thread", hostId, showInSidebar: false },
+    ]);
+    const list = makeList([
+      makeSummary("web-remote:thread", { hostId }),
+      makeSummary("web-remote:child", { hostId, parent: "web-remote:thread", running: true }),
+      makeSummary("local-child", { parent: "web-remote:thread" }),
+    ]);
+    const delegated = deriveRoomDelegatedThreads(room, list, makeStatuses([]));
+    expect(delegated.items.map((item) => item.threadId)).toEqual(["web-remote:child"]);
+    expect(collectHiddenGroupThreadIds([room], list)).toContain("web-remote:child");
+    expect(resolveThreadGroupOrigin([room], SessionId("web-remote:child"), list)?.room).toBe(room);
+  });
+
   it("resolves single-level and multi-level descendants, sorts active-first, and counts per member", () => {
     const room = makeRoom("room-1", "Core Team", [
       { memberId: "m-alice", threadId: "t-alice", displayName: "Alice", showInSidebar: false },

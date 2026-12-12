@@ -1422,6 +1422,7 @@ export class PeerHostClient {
               ...sharedStartParams,
             })) as { thread: { id: string } };
           } catch (error) {
+            if (!peerRejectedProjectlessStart(error)) throw error;
             const fallbackCwd = this.manifest?.projects[0]?.path ?? this.manifest?.homeDir;
             if (!fallbackCwd) throw error;
             result = (await rpc("thread/start", {
