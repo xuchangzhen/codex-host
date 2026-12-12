@@ -332,6 +332,85 @@
   color: var(--dsw-alias-state-warn-primary);
 }
 
+.addMemberContextBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--dsw-alias-line-primary);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent);
+}
+
+.inheritRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.inheritLabel {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+
+.inheritCheckbox {
+  margin-top: 2px;
+  accent-color: var(--dsw-alias-state-business-primary);
+  cursor: pointer;
+}
+
+.inheritCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inheritTitle {
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.inheritDesc {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+  line-height: 1.35;
+}
+
+.dispatchRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dispatchLabel {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dispatchInput {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--dsw-alias-line-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.dispatchInput:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
 @media (max-width: 767px), (pointer: coarse) {
   .primaryRow {
     grid-template-columns: minmax(0, 1fr);
@@ -342,7 +421,8 @@
   }
 
   .pathInput,
-  .saveNameInput {
+  .saveNameInput,
+  .dispatchInput {
     min-height: 44px;
     font-size: 16px;
   }

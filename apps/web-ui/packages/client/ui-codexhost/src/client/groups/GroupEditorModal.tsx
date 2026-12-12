@@ -159,6 +159,9 @@ export interface GroupEditorModalProps {
   readonly existingRoom?: GroupRoom | undefined;
   readonly initialDefaultCwd?: string | undefined;
   readonly initialSessionId?: SessionId | undefined;
+  readonly initialHostScope?: string | undefined;
+  readonly initialTab?: "roles" | "harnesses" | "existing" | undefined;
+  readonly focusDispatchTask?: boolean | undefined;
   readonly rolesStore: HostObservable<RolesPageStoreState>;
   readonly loadRoles: () => Promise<readonly AgentRole[]>;
   readonly harnessCatalog: HostObservable<RolesPageCatalogState>;
@@ -192,6 +195,10 @@ export interface GroupEditorModalProps {
     | ((
         entries: ReadonlyArray<{ readonly key: string; readonly input: GroupCreateMemberInput }>,
         onMemberAdded: (key: string) => void,
+        options?: {
+          readonly updatedDefaultCwd?: string | undefined;
+          readonly dispatchTask?: string | undefined;
+        },
       ) => Promise<unknown>)
     | undefined;
   readonly onClose: () => void;
@@ -284,6 +291,9 @@ function GroupEditorModalContent({
   existingRoom,
   initialDefaultCwd,
   initialSessionId,
+  initialHostScope,
+  initialTab,
+  focusDispatchTask,
   rolesStore,
   loadRoles,
   harnessCatalog,
@@ -364,14 +374,19 @@ function GroupEditorModalContent({
     readonly hostKey: string;
     readonly initialPath: string;
   } | null>(null);
-  const [selectedHostScope, setSelectedHostScope] = useState<HostScope>("local");
+  const [selectedHostScope, setSelectedHostScope] = useState<HostScope>(() =>
+    !isRemoteRoom && initialHostScope && initialHostScope.length > 0 ? initialHostScope : "local",
+  );
   const [remoteCwdByHost, setRemoteCwdByHost] = useState<Readonly<Record<string, string>>>({});
   const [cwdInspectionByKey, setCwdInspectionByKey] = useState<
     Readonly<Record<string, GroupEditorCwdInspection>>
   >({});
-  const [tab, setTab] = useState<PickerTab>("roles");
+  const [tab, setTab] = useState<PickerTab>(() => initialTab ?? "roles");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<DraftMember[]>([]);
+  const [inheritContext, setInheritContext] = useState(true);
+  const [dispatchTask, setDispatchTask] = useState("");
+  const dispatchInputRef = useRef<HTMLInputElement | null>(null);
   const [remoteCatalogByHost, setRemoteCatalogByHost] = useState<
     Readonly<Record<string, RemoteCatalogCacheEntry>>
   >({});
@@ -413,12 +428,11 @@ function GroupEditorModalContent({
     [],
   );
 
-  const isSharedWorkspaceMode =
-    mode === "create" && supportsCrossHost && workspaceMode === "shared";
+  const isSharedWorkspaceMode = !isRemoteRoom && supportsCrossHost && workspaceMode === "shared";
 
   const effectiveLocalCwd = isSharedWorkspaceMode
     ? (sharedPathsByHost[LOCAL_WORKSPACE_HOST_KEY] ?? "").trim()
-    : ((mode === "add-member" ? existingRoom?.defaultCwd : defaultCwd)?.trim() ?? "");
+    : defaultCwd.trim();
 
   const remoteWorkspacesForHost = useCallback(
     (hostId: string) =>
@@ -531,8 +545,13 @@ function GroupEditorModalContent({
     fetchedCatalogKeysRef.current.clear();
     fetchedRolesKeysRef.current.clear();
     fetchedCwdKeysRef.current.clear();
-    setSelectedHostScope("local");
+    setSelectedHostScope(
+      !isRemoteRoom && initialHostScope && initialHostScope.length > 0 ? initialHostScope : "local",
+    );
     setRemoteCwdByHost({});
+    setWorkspaceMode("per-host");
+    setSharedPrimaryHost(LOCAL_WORKSPACE_HOST_KEY);
+    setSharedPathsByHost({});
     setCwdInspectionByKey({});
     setRemoteCatalogByHost({});
     setRemoteRolesByHost({});
@@ -543,10 +562,14 @@ function GroupEditorModalContent({
     setTitle("");
     setDefaultCwd(
       mode === "add-member" && existingRoom
-        ? existingRoom.defaultCwd
+        ? existingRoom.projectlessWorkspace
+          ? ""
+          : existingRoom.defaultCwd
         : (initialDefaultCwd ?? defaultLocalCwd(workspacesSnapshot, sessionsSnapshot)),
     );
-    setTab(isRemoteRoom ? "roles" : roleState.roles.length > 0 ? "roles" : "harnesses");
+    setTab(
+      initialTab ?? (isRemoteRoom ? "roles" : roleState.roles.length > 0 ? "roles" : "harnesses"),
+    );
     setSearch("");
     const initial =
       initialSessionId === undefined ? undefined : sessionsSnapshot.byId[initialSessionId];
@@ -573,6 +596,8 @@ function GroupEditorModalContent({
           ]
         : [],
     );
+    setInheritContext(true);
+    setDispatchTask("");
     setLeaderModeEnabled(false);
     setLeaderDraftKey(null);
     setSubmitting(false);
@@ -1404,7 +1429,19 @@ function GroupEditorModalContent({
               hostId: item.hostId,
               ...(item.kind !== "existing" && itemCwd.length > 0 ? { cwd: itemCwd } : {}),
             }
+          : !isRemoteRoom &&
+              mode === "add-member" &&
+              item.kind !== "existing" &&
+              itemCwd.length > 0 &&
+              itemCwd !== (existingRoom?.defaultCwd ?? "").trim()
+            ? { cwd: itemCwd }
+            : {};
+      const inheritNewThreadField =
+        mode === "add-member" && !isRemoteRoom && inheritContext
+          ? { includeRecentHistory: true }
           : {};
+      const inheritExistingField =
+        mode === "add-member" && !inheritContext ? { includeRecentHistory: false } : {};
 
       if (item.kind === "role" && item.roleSlug !== undefined) {
         return {
@@ -1412,6 +1449,7 @@ function GroupEditorModalContent({
           roleSlug: item.roleSlug,
           displayName,
           ...mixedRemoteFields,
+          ...inheritNewThreadField,
           ...(item.permissionModeId ? { permissionModeId: item.permissionModeId } : {}),
           ...(itemWorktreeAllowed && item.worktree ? { worktree: true } : {}),
         };
@@ -1422,6 +1460,7 @@ function GroupEditorModalContent({
           threadId: item.threadId,
           displayName,
           ...(!isRemoteRoom && item.hostId !== undefined ? { hostId: item.hostId } : {}),
+          ...inheritExistingField,
         };
       }
       const trimmedModel = (item.model ?? "").trim();
@@ -1437,6 +1476,7 @@ function GroupEditorModalContent({
         harnessId: item.harnessId ?? "codex",
         displayName,
         ...mixedRemoteFields,
+        ...inheritNewThreadField,
         ...(item.permissionModeId ? { permissionModeId: item.permissionModeId } : {}),
         ...(trimmedModel.length > 0 ? { model: selectionKeyToRoleModel(trimmedModel) } : {}),
         ...(trimmedThinking.length > 0
@@ -1472,9 +1512,16 @@ function GroupEditorModalContent({
     });
   }, [isRemoteRoom, selected, remotePeersByHostId, remotePeersLoaded]);
 
+  const localWorkspaceChanged =
+    mode === "add-member" &&
+    !isRemoteRoom &&
+    effectiveLocalCwd.length > 0 &&
+    (existingRoom?.projectlessWorkspace === true ||
+      effectiveLocalCwd !== (existingRoom?.defaultCwd ?? "").trim());
+
   const handleSubmit = async (): Promise<void> => {
     if (submitting || remotePeerOffline) return;
-    if (selected.length === 0) {
+    if (selected.length === 0 && !localWorkspaceChanged) {
       setError(t("editor.membersRequired"));
       return;
     }
@@ -1549,9 +1596,17 @@ function GroupEditorModalContent({
           key: item.key,
           input: memberInputs[idx]!,
         }));
-        await onAddMembers(entries, (addedKey) => {
-          setSelected((prev) => prev.filter((item) => item.key !== addedKey));
-        });
+        const trimmedDispatch = dispatchTask.trim();
+        await onAddMembers(
+          entries,
+          (addedKey) => {
+            setSelected((prev) => prev.filter((item) => item.key !== addedKey));
+          },
+          {
+            ...(localWorkspaceChanged ? { updatedDefaultCwd: effectiveLocalCwd } : {}),
+            ...(trimmedDispatch.length > 0 ? { dispatchTask: trimmedDispatch } : {}),
+          },
+        );
       }
       onClose();
     } catch (err: unknown) {
@@ -1563,7 +1618,8 @@ function GroupEditorModalContent({
   };
 
   const modalTitle = mode === "create" ? t("editor.createTitle") : t("editor.addTitle");
-  const canSubmit = !submitting && selected.length > 0 && !remotePeerOffline;
+  const canSubmit =
+    !submitting && !remotePeerOffline && (selected.length > 0 || localWorkspaceChanged);
   const worktreeNotice = useMemo(() => {
     switch (worktreeState.noticeKind) {
       case "projectless":
@@ -1599,8 +1655,12 @@ function GroupEditorModalContent({
       : submitting
         ? t("editor.addingButton")
         : selected.length > 0
-          ? t("editor.addButton", { count: String(selected.length) })
-          : t("editor.addButtonEmpty");
+          ? dispatchTask.trim().length > 0
+            ? t("editor.addAndDispatchButton", { count: String(selected.length) })
+            : t("editor.addButton", { count: String(selected.length) })
+          : localWorkspaceChanged
+            ? t("editor.saveWorkspaceButton")
+            : t("editor.addButtonEmpty");
 
   return (
     <Modal
@@ -1644,27 +1704,29 @@ function GroupEditorModalContent({
         </button>
       </div>
 
-      {/* Flat Top Metadata Strip (Create mode only) */}
-      {mode === "create" && (
+      {/* Flat Top Metadata Strip (Create mode + Add-member workspace/project configuration) */}
+      {!isRemoteRoom && (
         <div className={css.topStrip}>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>
-              {t("editor.name")}
-              <span className={css.optionalTag}>{t("editor.nameOptional")}</span>
-            </span>
-            <input
-              type="text"
-              className={css.textInput}
-              data-modal-autofocus
-              placeholder={t("editor.namePlaceholder")}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onCompositionStart={ime.onCompositionStart}
-              onCompositionEnd={ime.onCompositionEnd}
-              onBlur={ime.onBlur}
-              disabled={submitting}
-            />
-          </label>
+          {mode === "create" && (
+            <label className={css.field}>
+              <span className={css.fieldLabel}>
+                {t("editor.name")}
+                <span className={css.optionalTag}>{t("editor.nameOptional")}</span>
+              </span>
+              <input
+                type="text"
+                className={css.textInput}
+                data-modal-autofocus
+                placeholder={t("editor.namePlaceholder")}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onCompositionStart={ime.onCompositionStart}
+                onCompositionEnd={ime.onCompositionEnd}
+                onBlur={ime.onBlur}
+                disabled={submitting}
+              />
+            </label>
+          )}
 
           <div className={css.field}>
             <div className={sharedCss.modeHeader}>
@@ -1861,48 +1923,50 @@ function GroupEditorModalContent({
             </div>
           )}
 
-          <div
-            className={clsx(css.leaderModeBar, leaderModeEnabled && css.leaderModeBarActive)}
-            data-group-leader-bar=""
-          >
-            <div className={css.leaderModeCopy}>
-              <div className={css.leaderModeTitleRow}>
-                <span className={css.leaderModeTitle}>{t("editor.leaderMode")}</span>
-                <span className={css.optionalTag}>{t("editor.nameOptional")}</span>
+          {mode === "create" && (
+            <div
+              className={clsx(css.leaderModeBar, leaderModeEnabled && css.leaderModeBarActive)}
+              data-group-leader-bar=""
+            >
+              <div className={css.leaderModeCopy}>
+                <div className={css.leaderModeTitleRow}>
+                  <span className={css.leaderModeTitle}>{t("editor.leaderMode")}</span>
+                  <span className={css.optionalTag}>{t("editor.nameOptional")}</span>
+                </div>
+                <span className={css.leaderModeDesc}>{t("editor.leaderModeDesc")}</span>
               </div>
-              <span className={css.leaderModeDesc}>{t("editor.leaderModeDesc")}</span>
-            </div>
-            <div className={css.leaderModeControls}>
-              {leaderModeEnabled && (
-                <span
-                  className={clsx(
-                    css.leaderModeStatus,
-                    effectiveLeaderDraft === undefined && css.leaderModeStatusMuted,
-                  )}
-                  data-group-leader-current=""
-                >
-                  {effectiveLeaderDraft !== undefined
-                    ? t("editor.leaderCurrent", {
-                        name:
-                          effectiveLeaderDraft.displayName.trim() ||
-                          effectiveLeaderDraft.defaultName,
-                      })
-                    : t("editor.leaderPickHint")}
+              <div className={css.leaderModeControls}>
+                {leaderModeEnabled && (
+                  <span
+                    className={clsx(
+                      css.leaderModeStatus,
+                      effectiveLeaderDraft === undefined && css.leaderModeStatusMuted,
+                    )}
+                    data-group-leader-current=""
+                  >
+                    {effectiveLeaderDraft !== undefined
+                      ? t("editor.leaderCurrent", {
+                          name:
+                            effectiveLeaderDraft.displayName.trim() ||
+                            effectiveLeaderDraft.defaultName,
+                        })
+                      : t("editor.leaderPickHint")}
+                  </span>
+                )}
+                <span data-group-leader-toggle="">
+                  <Switch
+                    checked={leaderModeEnabled}
+                    label={t("editor.leaderMode")}
+                    disabled={submitting}
+                    onChange={(checked) => {
+                      setLeaderModeEnabled(checked);
+                      if (!checked) setLeaderDraftKey(null);
+                    }}
+                  />
                 </span>
-              )}
-              <span data-group-leader-toggle="">
-                <Switch
-                  checked={leaderModeEnabled}
-                  label={t("editor.leaderMode")}
-                  disabled={submitting}
-                  onChange={(checked) => {
-                    setLeaderModeEnabled(checked);
-                    if (!checked) setLeaderDraftKey(null);
-                  }}
-                />
-              </span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -2867,6 +2931,46 @@ function GroupEditorModalContent({
           )}
         </aside>
       </div>
+
+      {/* Add-member context inheritance & immediate cross-host dispatch bar */}
+      {mode === "add-member" && (
+        <div className={sharedCss.addMemberContextBar} data-group-editor-context-bar="">
+          <div className={sharedCss.inheritRow}>
+            <label className={sharedCss.inheritLabel}>
+              <input
+                type="checkbox"
+                className={sharedCss.inheritCheckbox}
+                checked={inheritContext}
+                disabled={submitting}
+                data-group-editor-inherit-context=""
+                onChange={(e) => setInheritContext(e.target.checked)}
+              />
+              <span className={sharedCss.inheritCopy}>
+                <span className={sharedCss.inheritTitle}>{t("editor.inheritContext")}</span>
+                <span className={sharedCss.inheritDesc}>{t("editor.inheritContextDesc")}</span>
+              </span>
+            </label>
+          </div>
+          {(selected.length > 0 || focusDispatchTask === true) && (
+            <label className={sharedCss.dispatchRow}>
+              <span className={sharedCss.dispatchLabel}>{t("editor.dispatchTaskLabel")}</span>
+              <input
+                ref={dispatchInputRef}
+                type="text"
+                className={sharedCss.dispatchInput}
+                placeholder={t("editor.dispatchTaskPlaceholder")}
+                value={dispatchTask}
+                disabled={submitting}
+                data-group-editor-dispatch-task=""
+                onChange={(e) => setDispatchTask(e.target.value)}
+                onCompositionStart={ime.onCompositionStart}
+                onCompositionEnd={ime.onCompositionEnd}
+                onBlur={ime.onBlur}
+              />
+            </label>
+          )}
+        </div>
+      )}
 
       {/* Footer */}
       <div className={css.footer}>
