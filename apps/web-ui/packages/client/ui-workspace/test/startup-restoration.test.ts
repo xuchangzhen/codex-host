@@ -1433,4 +1433,146 @@ it("re-checks handoff continuation after async summary loads and restores source
   resolveRestoreSelectionB?.();
   await flushMicrotasks();
   assert.equal(restoreSelectionRace.retainedMain.at(-1), source);
+
+  // 8. restoreSelection cold continuation transient failure restores A with retryable opening error,
+  //    then retries to B (or follows changed condition B -> C / invalidated pendingInteraction).
+  let failRestoreSelectionB = true;
+  const restoreSelectionRetry = createHarness({
+    savedSessionId: source,
+    initialWorkspacesPhase: "loading",
+    initialSessions: {
+      [source]: { ...summary(source, targetB), blank: true },
+    },
+    loadSummary: async (id, listStore) => {
+      if (id === targetB) {
+        if (failRestoreSelectionB) {
+          throw remoteError("host/rejected", "Shared Thread Host is disconnected");
+        }
+        listStore.update((draft) => {
+          draft.byId[targetB] = summary(targetB);
+          if (!draft.ids.includes(targetB)) draft.ids.push(targetB);
+        });
+      }
+    },
+  });
+  await flushMicrotasks(2);
+  restoreSelectionRetry.listStore.update((draft) => {
+    draft.byId[source] = summary(source, targetB);
+  });
+  restoreSelectionRetry.workspacesStore.update((draft) => {
+    draft.phase = "ready";
+  });
+  await flushMicrotasks();
+  assert.equal(restoreSelectionRetry.retainedMain.at(-1), source);
+  assert.deepEqual(
+    restoreSelectionRetry.service.recentVisits.entries
+      .getSnapshot()
+      .map((entry) => entry.sessionId),
+    [source],
+  );
+  assert.equal(restoreSelectionRetry.service.opening.getSnapshot().state, "error");
+  assert.equal(
+    restoreSelectionRetry.service.opening.getSnapshot().state === "error"
+      ? restoreSelectionRetry.service.opening.getSnapshot().sessionId
+      : undefined,
+    targetB,
+  );
+  failRestoreSelectionB = false;
+  restoreSelectionRetry.service.retryOpening();
+  await flushMicrotasks();
+  assert.equal(restoreSelectionRetry.retainedMain.at(-1), targetB);
+  assert.deepEqual(
+    restoreSelectionRetry.service.recentVisits.entries
+      .getSnapshot()
+      .map((entry) => entry.sessionId),
+    [targetB],
+  );
+  assert.deepEqual(restoreSelectionRetry.service.opening.getSnapshot(), { state: "idle" });
+
+  // 8b. restoreSelection retry after condition changes (A -> C retarget, or A gains pendingInteraction):
+  let failRestoreSelectionRetarget = true;
+  const restoreSelectionChanged = createHarness({
+    savedSessionId: source,
+    initialWorkspacesPhase: "loading",
+    initialSessions: {
+      [source]: { ...summary(source, targetB), blank: true },
+    },
+    loadSummary: async (id, listStore) => {
+      if (id === targetB && failRestoreSelectionRetarget) {
+        throw remoteError("host/rejected", "Shared Thread Host is disconnected");
+      }
+      if (id === targetC) {
+        listStore.update((draft) => {
+          draft.byId[targetC] = summary(targetC);
+          if (!draft.ids.includes(targetC)) draft.ids.push(targetC);
+        });
+      }
+    },
+  });
+  await flushMicrotasks(2);
+  restoreSelectionChanged.listStore.update((draft) => {
+    draft.byId[source] = summary(source, targetB);
+  });
+  restoreSelectionChanged.workspacesStore.update((draft) => {
+    draft.phase = "ready";
+  });
+  await flushMicrotasks();
+  assert.equal(restoreSelectionChanged.retainedMain.at(-1), source);
+  assert.equal(restoreSelectionChanged.service.opening.getSnapshot().state, "error");
+  failRestoreSelectionRetarget = false;
+  restoreSelectionChanged.listStore.update((draft) => {
+    draft.byId[source] = summary(source, targetC);
+  });
+  restoreSelectionChanged.service.retryOpening();
+  await flushMicrotasks();
+  assert.equal(restoreSelectionChanged.retainedMain.at(-1), targetC);
+  assert.deepEqual(restoreSelectionChanged.service.opening.getSnapshot(), { state: "idle" });
+
+  // 8c. restoreSelection retry after A gains pendingInteraction keeps A open and clears opening banner.
+  let failRestoreSelectionInvalidated = true;
+  const restoreSelectionInvalidated = createHarness({
+    savedSessionId: source,
+    initialWorkspacesPhase: "loading",
+    initialSessions: {
+      [source]: { ...summary(source, targetB), blank: true },
+    },
+    loadSummary: async (id, listStore) => {
+      if (id === targetB) {
+        if (failRestoreSelectionInvalidated) {
+          throw remoteError("host/rejected", "Shared Thread Host is disconnected");
+        }
+        listStore.update((draft) => {
+          draft.byId[targetB] = summary(targetB);
+          if (!draft.ids.includes(targetB)) draft.ids.push(targetB);
+        });
+      }
+    },
+  });
+  await flushMicrotasks(2);
+  restoreSelectionInvalidated.listStore.update((draft) => {
+    draft.byId[source] = summary(source, targetB);
+  });
+  restoreSelectionInvalidated.workspacesStore.update((draft) => {
+    draft.phase = "ready";
+  });
+  await flushMicrotasks();
+  assert.equal(restoreSelectionInvalidated.retainedMain.at(-1), source);
+  assert.equal(restoreSelectionInvalidated.service.opening.getSnapshot().state, "error");
+  failRestoreSelectionInvalidated = false;
+  restoreSelectionInvalidated.statusStore.set(
+    new Map([
+      [
+        source,
+        {
+          running: false,
+          completionUnread: false,
+          pendingInteraction: { kind: "question" },
+        },
+      ],
+    ]),
+  );
+  restoreSelectionInvalidated.service.retryOpening();
+  await flushMicrotasks();
+  assert.equal(restoreSelectionInvalidated.retainedMain.at(-1), source);
+  assert.deepEqual(restoreSelectionInvalidated.service.opening.getSnapshot(), { state: "idle" });
 });
