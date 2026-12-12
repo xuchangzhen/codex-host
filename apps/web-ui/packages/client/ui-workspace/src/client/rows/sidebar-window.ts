@@ -143,8 +143,9 @@ export function recentSidebarWindow<T extends RecentSidebarRow, R extends Recent
   limit: number,
   currentId?: string,
   revealId?: string,
+  hiddenRooms: readonly R[] = rooms,
 ): { entries: readonly RecentWindowEntry<T, R>[]; hiddenCount: number; ordinaryCount: number } {
-  const hiddenMemberIds = collectHiddenGroupMemberIds(rooms);
+  const hiddenMemberIds = collectHiddenGroupMemberIds(hiddenRooms);
   const roomIdBySessionId = new Map<string, string>();
   for (const room of rooms) {
     for (const threadId of room.memberThreadIds ?? []) {

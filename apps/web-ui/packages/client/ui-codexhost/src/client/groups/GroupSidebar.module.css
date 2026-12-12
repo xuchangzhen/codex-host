@@ -230,6 +230,10 @@
   color: color-mix(in oklab, var(--ch-sidebar-text-primary) 85%, transparent);
 }
 
+.rowProject {
+  padding-inline-start: calc(8px + var(--dsh-workspace-indent, 0px));
+}
+
 :global(body[data-ds-dark-theme]) .row {
   --ch-sidebar-text-primary: #ffffff;
 }
@@ -305,6 +309,71 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.memberDisclosure {
+  flex: none;
+  width: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.memberThreads {
+  margin-inline-start: 25px;
+}
+
+.memberThreadsProject {
+  margin-inline-start: calc(25px + var(--dsh-workspace-indent, 0px));
+}
+
+.memberThread {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.memberThread:hover,
+.memberThreadSelected {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.memberThreadHost {
+  flex: 0 1 auto;
+  max-width: 35%;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delegatedMemberThread {
+  padding-inline-start: 26px;
+}
+
+@media (pointer: coarse) {
+  .memberDisclosure {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .memberThread {
+    min-height: 44px;
+  }
 }
 
 .remoteHostBadge {
@@ -458,7 +527,7 @@
 .trailing {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
   flex-shrink: 0;
   margin-inline-start: auto;
 }
@@ -542,6 +611,10 @@
     height: 34px;
   }
 
+  .desktopOnlyTrigger {
+    display: none !important;
+  }
+
   .row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen) .metaCluster,
   .row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen) .remoteHostBadge {
     display: inline-flex;
@@ -577,6 +650,10 @@
   display: grid;
   width: 34px;
   height: 34px;
+}
+
+:global([data-phone-drawer]) .desktopOnlyTrigger {
+  display: none !important;
 }
 
 :global([data-phone-drawer])

@@ -461,3 +461,29 @@ it("prunes nested hidden group members and promotes visible non-member descendan
   assert.equal(promotedEntry.node.tree?.depth, 0);
   assert.equal(promotedEntry.node.tree?.parentId, null);
 });
+
+it("recentSidebarWindow filters hidden group members via hiddenRooms even when no rooms are interleaved", () => {
+  const hiddenMember = { id: "g-hidden", updatedAt: 900, pinned: false, running: false };
+  const pinnedHidden = { id: "g-pinned", updatedAt: 850, pinned: true, running: false };
+  const standalone = { id: "solo", updatedAt: 800, pinned: false, running: false };
+  const allRooms = [
+    {
+      roomId: "project-room",
+      updatedAt: 900,
+      memberThreadIds: ["g-hidden", "g-pinned"],
+      hiddenMemberThreadIds: ["g-hidden", "g-pinned"],
+    },
+  ];
+  const result = recentSidebarWindow(
+    [hiddenMember, pinnedHidden, standalone],
+    [],
+    GROUP_INITIAL_ROWS,
+    undefined,
+    undefined,
+    allRooms,
+  );
+  assert.deepEqual(
+    result.entries.map((entry) => (entry.kind === "session" ? entry.node.id : entry.room.roomId)),
+    ["g-pinned", "solo"],
+  );
+});
