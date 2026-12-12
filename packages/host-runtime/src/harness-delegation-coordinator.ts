@@ -8,6 +8,7 @@ import type {
   HarnessSessionState,
   HarnessThinkingOptionId,
 } from "@codexhost/harness-adapter";
+import { ownTurns } from "./external-thread-side-chat.js";
 import type { StoredDelegationRecordV1, StoredThreadRecordV1 } from "@codexhost/mapping-store";
 import {
   encodeExternalTransportSelection,
@@ -707,13 +708,23 @@ export class HarnessDelegationCoordinator {
     return { threadId: thread.id, turnId, harnessId: thread.harnessId, cancelled: true };
   }
 
-  async read(input: ThreadReadInput): Promise<DelegationThreadSnapshot> {
-    return this.#externalRuntime.idleRelease.runOperation(input.threadId, () => this.#read(input), {
-      touch: false,
-    });
+  async read(
+    input: ThreadReadInput,
+    options?: { ownTurnsOnly?: boolean },
+  ): Promise<DelegationThreadSnapshot> {
+    return this.#externalRuntime.idleRelease.runOperation(
+      input.threadId,
+      () => this.#read(input, options),
+      {
+        touch: false,
+      },
+    );
   }
 
-  async #read(input: ThreadReadInput): Promise<DelegationThreadSnapshot> {
+  async #read(
+    input: ThreadReadInput,
+    options?: { ownTurnsOnly?: boolean },
+  ): Promise<DelegationThreadSnapshot> {
     validateReadOptions(input);
     const location = await this.#externalRuntime.locate(input.threadId);
     if (location.kind === "official") {
@@ -728,6 +739,14 @@ export class HarnessDelegationCoordinator {
       return { kind: "retained" as const, ...retained };
     });
     if (source.kind === "cold" || source.kind === "retained") {
+      const turns = options?.ownTurnsOnly
+        ? ownTurns(
+            source.record,
+            (source.turns as ReadonlyArray<JsonObject | undefined>).filter(
+              (turn): turn is JsonObject => turn !== undefined,
+            ),
+          )
+        : source.turns;
       const snapshot = projectDelegationThreadSnapshot({
         ...input,
         thread:
@@ -739,7 +758,7 @@ export class HarnessDelegationCoordinator {
                 preview: source.record.preview ?? "",
               },
         harnessId: source.record.harnessId as RoutedHarnessId,
-        turns: source.turns,
+        turns,
         running: false,
       });
       if (source.kind === "cold") {
@@ -751,7 +770,8 @@ export class HarnessDelegationCoordinator {
       }
       return this.#withPendingQuestions(snapshot, input.threadId);
     }
-    const { thread, turns, busy } = source;
+    const { thread, turns: loadedTurns, busy } = source;
+    const turns = options?.ownTurnsOnly ? ownTurns(thread.record, loadedTurns) : loadedTurns;
     const snapshot = projectDelegationThreadSnapshot({
       ...input,
       threadId: thread.id,

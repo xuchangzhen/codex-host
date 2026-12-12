@@ -27,6 +27,76 @@ import type { WorkspacePreferences } from "../src/client/workspace-preferences.t
 const MINUTE_MS = 60_000;
 const CACHE_KEY = "codexhost.web.session-tabs.v2:local";
 
+it("replaces a handed-off tab in place without changing the other tab order", async () => {
+  const before = SessionId("before");
+  const source = SessionId("source");
+  const after = SessionId("after");
+  const target = SessionId("target");
+  const ids = [before, source, after, target];
+  const h = await createHarness({
+    initialList: {
+      ids,
+      byId: Object.fromEntries(ids.map((id) => [id, makeSummary(id)])),
+      phase: "ready",
+      projectionsBySession: {},
+    },
+    cachedTabs: ids.slice(0, 3).map((sessionId) => ({
+      sessionId,
+      target: sessionId,
+      lastVisitedAt: Date.now(),
+    })),
+    currentId: source,
+  });
+  try {
+    h.recentVisits.replace(source, target);
+    expect(h.tabIds()).toEqual([before, target, after]);
+    expect(
+      JSON.parse(localStorage.getItem(CACHE_KEY)!).entries.map(
+        (entry: { sessionId: string }) => entry.sessionId,
+      ),
+    ).toEqual([before, target, after]);
+  } finally {
+    await h.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("refreshes the departed active tab timestamp when replacing a different handed-off tab", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-26T12:00:00.000Z"));
+  const active = SessionId("active");
+  const source = SessionId("source");
+  const target = SessionId("target");
+  const ids = [active, source, target];
+  const initialNow = Date.now();
+  const h = await createHarness({
+    initialList: {
+      ids,
+      byId: Object.fromEntries(ids.map((id) => [id, makeSummary(id, { updatedAt: initialNow })])),
+      phase: "ready",
+      projectionsBySession: {},
+    },
+    initialPreferences: { showRecentVisits: true, tabIdleTimeoutMinutes: 15 },
+    cachedTabs: [
+      { sessionId: active, target: active, lastVisitedAt: initialNow },
+      { sessionId: source, target: source, lastVisitedAt: initialNow },
+    ],
+    currentId: active,
+  });
+  try {
+    vi.advanceTimersByTime(20 * MINUTE_MS);
+    h.recentVisits.replace(source, target);
+    const activeEntry = h.recentVisits.entries
+      .getSnapshot()
+      .find((entry) => entry.sessionId === active);
+    expect(activeEntry?.lastVisitedAt).toBe(Date.now());
+  } finally {
+    await h.dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 interface FakeBrowser {
   visibilityState: "visible" | "hidden";
   setVisibility(state: "visible" | "hidden"): void;
