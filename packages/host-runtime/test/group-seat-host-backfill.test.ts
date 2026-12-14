@@ -400,3 +400,31 @@ describe("GroupRoomHost integration", () => {
     }
   });
 });
+
+it("clears the completed history marker so a restored seat is rescanned", async () => {
+  const room = await strippedRoom([peerA]);
+  // The room already finished the former-seat pass while the seat still looked local.
+  await store.saveGroupRoom({
+    ...room,
+    formerSeatHistoryVersion: 1,
+    seatHostBackfillVersion: undefined,
+  });
+  {
+    const changed = vi.fn();
+    const abort = new AbortController();
+    await backfillSeatHosts({
+      store,
+      lock: (_roomId, work) => work(),
+      signal: abort.signal,
+      changed,
+      diagnose: () => {},
+      readRemoteThread: async () => ({ threadId }),
+      readLocalThread: async () => null,
+      readSeatHosts: (roster, signal) => store.readGroupSeatHostIds(roster, signal),
+    });
+    const saved = (await store.getGroupRoom(room.roomId))!;
+    expect(saved.members[0]!.hostId).toBe(peerA);
+    // Without this the former-seat pass would skip the room and never attribute old Threads.
+    expect(saved.formerSeatHistoryVersion).toBeUndefined();
+  }
+});

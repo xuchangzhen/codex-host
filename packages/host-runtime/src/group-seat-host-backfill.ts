@@ -164,6 +164,9 @@ export async function backfillSeatHosts(deps: SeatHostBackfillDeps): Promise<voi
           member.hostId = attempt.verdict.hostId;
           restored = true;
         }
+        // A restored seat may now own earlier Threads that the history pass skipped because the
+        // seat looked local when it ran. Clearing its version makes the next pass rescan this room.
+        if (restored) delete room.formerSeatHistoryVersion;
         // A transient Peer failure must leave the room eligible for the next pass.
         if (!pendingRetry) room.seatHostBackfillVersion = SEAT_HOST_BACKFILL_VERSION;
         // A repair is not room activity and must not move any delivery cursor.
