@@ -70,7 +70,8 @@ async function strippedRoom(senderHostIds: readonly string[]): Promise<GroupRoom
       senderType: "agent",
       senderMemberId: memberId,
       senderThreadId: threadId,
-      senderHostId,
+      // A `local` entry models a message this Host sent, which carries no senderHostId.
+      ...(senderHostId === "local" ? {} : { senderHostId }),
       content: "Reply",
       mentionedMemberIds: [],
       hopCount: 0,
@@ -174,6 +175,48 @@ it("skips a seat that was rebound to another Thread while the scan ran", async (
   expect(saved.members[0]!.threadId).toBe(moved);
   expect(saved.members[0]!.hostId).toBeUndefined();
   expect(changed).not.toHaveBeenCalled();
+});
+
+it("treats a local reply plus a remote reply as conflicting evidence", async () => {
+  const room = await strippedRoom(["local", peerA]);
+  const { changed, diagnosed } = run();
+  await vi.waitFor(() => expect(diagnosed.length).toBeGreaterThan(0));
+  expect(diagnosed.join(" ")).toContain("several Hosts");
+  expect(changed).not.toHaveBeenCalled();
+  expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
+});
+
+it("retries in the same process once a Peer recovers", async () => {
+  const room = await strippedRoom([peerA]);
+  const changed = vi.fn();
+  const abort = new AbortController();
+  let online = false;
+  let retries = 0;
+  const work = () =>
+    backfillSeatHosts({
+      store,
+      lock: (_roomId, run) => run(),
+      signal: abort.signal,
+      changed,
+      diagnose: () => {},
+      readRemoteThread: async () => {
+        if (!online) throw new Error("peer offline");
+        return { threadId };
+      },
+      readLocalThread: async () => null,
+      readSeatHosts: (roster, signal) => store.readGroupSeatHostIds(roster, signal),
+      scheduleRetry: () => {
+        retries += 1;
+      },
+    });
+  await work();
+  expect(retries).toBe(1);
+  expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
+  // The Peer comes back; a retry in the same process must still apply.
+  online = true;
+  await work();
+  expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBe(peerA);
+  expect(changed).toHaveBeenCalledWith(room.roomId);
 });
 
 it("leaves a seat alone when its messages name several Hosts", async () => {

@@ -2720,9 +2720,10 @@ export class AppServerHost {
       this.#options.sharedThreads?.options.delegateCreates !== true &&
       this.#options.remoteControlGroupRooms?.primary !== false
         ? this.#groups
-            .backfillFormerSeatThreads()
-            // Runs after the former-seat pass so a seat restored here also gets its history.
-            .then(() => this.#groups.backfillSeatHosts())
+            // Restoring the seat's Host comes first: the former-seat pass marks a room done, so it
+            // must see the restored binding to attribute the seat's earlier Threads.
+            .backfillSeatHosts()
+            .then(() => this.#groups.backfillFormerSeatThreads())
             .catch((error) => this.#diagnose(error))
         : undefined;
     if (!this.#closeRequested && !this.#options.hostExtensions) void this.hostExtensions?.start();

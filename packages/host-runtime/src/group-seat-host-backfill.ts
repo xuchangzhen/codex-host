@@ -22,6 +22,9 @@ import type { GroupRoomStore } from "./group-room-host.js";
  */
 export const SEAT_HOST_BACKFILL_VERSION = 1;
 
+/** Delay before repeating a pass that a transient Peer failure left unfinished. */
+export const SEAT_HOST_RETRY_DELAY_MS = 60_000;
+
 export interface SeatHostBackfillDeps {
   readonly store: GroupRoomStore;
   readonly lock: <T>(roomId: string, work: () => Promise<T>) => Promise<T>;
@@ -41,6 +44,8 @@ export interface SeatHostBackfillDeps {
     room: GroupRoom,
     signal: AbortSignal,
   ) => Promise<ReadonlyMap<string, readonly string[]>>;
+  /** Called when a seat was left for a later pass, so a recovered Peer triggers one. */
+  readonly scheduleRetry?: () => void;
 }
 
 type Verdict =
@@ -152,6 +157,7 @@ export async function backfillSeatHosts(deps: SeatHostBackfillDeps): Promise<voi
         // A repair is not room activity and must not move any delivery cursor.
         await store.saveGroupRoom(room);
         if (restored && !signal.aborted) changed(roomId);
+        if (pendingRetry && !signal.aborted) deps.scheduleRetry?.();
       });
     } catch (error) {
       if (signal.aborted) return;

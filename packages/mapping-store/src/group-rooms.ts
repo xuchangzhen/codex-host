@@ -27,6 +27,9 @@ export interface GroupRoomsCacheOptions {
   maxCachedTotalMessages?: number;
 }
 
+/** Evidence marker for a message this Host sent, which carries no `senderHostId`. */
+export const LOCAL_SEAT_HOST = "local";
+
 interface FileSignature {
   readonly size: bigint;
   readonly mtimeNs: bigint;
@@ -396,8 +399,11 @@ export class GroupRooms {
    * Every Host that a seat's messages named as their sender, keyed by member ID.
    *
    * Only messages sent from the seat's current Thread count: an older Thread may have lived on
-   * another Host, and mixing those in would make a moved seat look ambiguous. Callers restore a
-   * missing owner from this evidence and must treat a multi-Host answer as unresolvable.
+   * another Host, and mixing those in would make a moved seat look ambiguous.
+   *
+   * A message without `senderHostId` was sent by the local Host, so it is reported as
+   * `LOCAL_SEAT_HOST`. That entry matters: a seat with both local and remote messages has no
+   * single owner, and callers must not read the remote one as unambiguous.
    */
   async readSeatHostIds(
     room: GroupRoom,
@@ -411,10 +417,10 @@ export class GroupRooms {
       const message = parse(line);
       if (message?.senderType !== "agent" || !message.senderMemberId || !message.senderThreadId)
         return;
-      if (message.senderHostId === undefined) return;
       if (currentThreadBySeat.get(message.senderMemberId) !== message.senderThreadId) return;
+      const senderHostId = message.senderHostId ?? LOCAL_SEAT_HOST;
       const seen = hosts.get(message.senderMemberId) ?? [];
-      if (!seen.includes(message.senderHostId)) seen.push(message.senderHostId);
+      if (!seen.includes(senderHostId)) seen.push(senderHostId);
       hosts.set(message.senderMemberId, seen);
     });
     signal.throwIfAborted();
