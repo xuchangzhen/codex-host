@@ -18,7 +18,7 @@ import {
   type JsonObject,
   type RemotePeerHostId,
 } from "@codexhost/shared-contracts";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createFixture,
   readJsonLine,
@@ -131,6 +131,29 @@ function serveOfficial(
   return { stop: () => (stopped = true), reads: () => reads };
 }
 
+/** Waits until the room carries a repair verdict, i.e. the startup pass reached it. */
+async function settleRepair(roomId: string, sawRead: () => boolean): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      expect(sawRead()).toBe(true);
+      const saved = await store.getGroupRoom(roomId);
+      const decided =
+        saved?.seatHostBackfillVersion !== undefined || saved?.members[0]?.hostId !== undefined;
+      expect(decided).toBe(true);
+    },
+    { timeout: 5000 },
+  );
+}
+
+/**
+ * A transient failure leaves no trace on the room, so wait for the probe and give the pass a
+ * moment to finish rather than looking for a stored verdict.
+ */
+async function settleUnavailable(sawRead: () => boolean): Promise<void> {
+  await vi.waitFor(() => expect(sawRead()).toBe(true), { timeout: 5000 });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
 it("keeps the seat unset when the runtime reports a transient failure", async () => {
   const room = await strippedRoom();
   const fixture = createFixture({
@@ -145,11 +168,12 @@ it("keeps the seat unset when the runtime reports a transient failure", async ()
   });
   let serving: ReturnType<typeof serveOfficial> | undefined;
   try {
-    await fixture.ready;
+    // The startup repair runs on its own; answering its reads is what drives it.
     serving = serveOfficial(fixture, () => ({
       error: { code: -32603, message: "runtime is restarting" },
     }));
-    await fixture.host.groups.backfillSeatHosts();
+    await fixture.ready;
+    await settleUnavailable(() => serving!.reads() > 0);
     const saved = (await store.getGroupRoom(room.roomId))!;
     expect(serving.reads()).toBeGreaterThan(0);
     expect(saved.members[0]!.hostId).toBeUndefined();
@@ -174,11 +198,11 @@ it("restores the seat when this Host explicitly does not hold the Thread", async
   });
   let serving: ReturnType<typeof serveOfficial> | undefined;
   try {
-    await fixture.ready;
     serving = serveOfficial(fixture, () => ({
       error: { code: -32600, message: `no rollout found for thread id ${threadId}` },
     }));
-    await fixture.host.groups.backfillSeatHosts();
+    await fixture.ready;
+    await settleRepair(room.roomId, () => serving!.reads() > 0);
     const saved = (await store.getGroupRoom(room.roomId))!;
     expect(serving.reads()).toBeGreaterThan(0);
     // Absence is a conclusion: this Host proved it does not hold the Thread, so the seat is
@@ -191,7 +215,7 @@ it("restores the seat when this Host explicitly does not hold the Thread", async
   }
 });
 
-it("restores the seat once the runtime answers normally", async () => {
+it("keeps the seat unset when this Host still holds the Thread", async () => {
   const room = await strippedRoom();
   const fixture = createFixture({
     mappingStore: store,
@@ -204,11 +228,11 @@ it("restores the seat once the runtime answers normally", async () => {
   });
   let serving: ReturnType<typeof serveOfficial> | undefined;
   try {
-    await fixture.ready;
     // A Thread that exists on this Host makes the owner ambiguous, so the seat must stay unset:
     // the repair only moves a seat to a Peer when this Host proves it does not hold the Thread.
     serving = serveOfficial(fixture, () => ({ result: { thread: { id: threadId } } }));
-    await fixture.host.groups.backfillSeatHosts();
+    await fixture.ready;
+    await settleRepair(room.roomId, () => serving!.reads() > 0);
     const saved = (await store.getGroupRoom(room.roomId))!;
     expect(serving.reads()).toBeGreaterThan(0);
     expect(saved.members[0]!.hostId).toBeUndefined();
