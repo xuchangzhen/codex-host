@@ -262,6 +262,22 @@ it("does not pick a Host when the same Thread ID also exists locally", async () 
   expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
 });
 
+it("stays retryable when the local Thread lookup itself fails", async () => {
+  const room = await strippedRoom([peerA]);
+  const { changed, diagnosed } = run({
+    readLocalThread: async () => {
+      throw new Error("local store unavailable");
+    },
+  });
+  await vi.waitFor(() => expect(diagnosed.length).toBeGreaterThan(0));
+  // A failed lookup proves nothing about a collision, so the repair must not proceed.
+  expect(diagnosed.join(" ")).toContain("local Thread lookup failed");
+  expect(changed).not.toHaveBeenCalled();
+  const saved = (await store.getGroupRoom(room.roomId))!;
+  expect(saved.members[0]!.hostId).toBeUndefined();
+  expect(saved.seatHostBackfillVersion).toBeUndefined();
+});
+
 it("does not treat another Thread's Host as evidence for the current seat", async () => {
   const room = await strippedRoom([]);
   await store.appendGroupMessage({

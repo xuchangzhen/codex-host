@@ -91,7 +91,14 @@ async function evaluateSeat(
   if (readable.threadId !== member.threadId)
     return { kind: "conflict", reason: `Host ${hostId} returned a different Thread` };
   // A Thread with this ID on both sides makes "which Host owns it" genuinely ambiguous.
-  const local = await deps.readLocalThread(member.threadId).catch(() => null);
+  // A failed local lookup proves nothing, so it must stay retryable instead of reading as
+  // "the Thread is not here" and letting the repair through.
+  let local: { readonly threadId: HostThreadId } | null;
+  try {
+    local = await deps.readLocalThread(member.threadId);
+  } catch {
+    return { kind: "retry", reason: "the local Thread lookup failed" };
+  }
   if (local?.threadId === member.threadId)
     return { kind: "conflict", reason: `Thread ${member.threadId} also exists on this Host` };
   return { kind: "restore", hostId };
