@@ -94,7 +94,8 @@ function run(overrides: Partial<SeatHostBackfillDeps> = {}): {
     signal: abort.signal,
     changed,
     diagnose: (error) => diagnosed.push(String(error)),
-    probeRemoteThread: async () => ({ threadId }),
+    readRemoteThread: async () => ({ threadId }),
+    readLocalThread: async () => null,
     readSeatHosts: (room, signal) => store.readGroupSeatHostIds(room, signal),
     ...overrides,
   });
@@ -114,6 +115,65 @@ it("restores the owning Host from a single unambiguous sender and keeps every cu
   expect(saved.lastSeq).toBe(room.lastSeq);
   expect(saved.rosterVersion).toBe(room.rosterVersion);
   expect(saved.seatHostBackfillVersion).toBe(1);
+  // A repair is not room activity: the update timestamp and every other seat stay as they were.
+  expect(saved.updatedAt).toBe(room.updatedAt);
+  expect(saved.members).toHaveLength(room.members.length);
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it("restores the seat even when the roster moved on but the same Thread stayed bound", async () => {
+  const room = await strippedRoom([peerA]);
+  const changed = vi.fn();
+  const diagnosed: string[] = [];
+  const abort = new AbortController();
+  // Another write bumps the roster between the scan and the locked save; the seat itself is
+  // unchanged, so the repair must still apply and must not need a second pass.
+  await backfillSeatHosts({
+    store,
+    lock: async (roomId, work) => {
+      const fresh = (await store.getGroupRoom(roomId))!;
+      await store.saveGroupRoom({ ...fresh, rosterVersion: fresh.rosterVersion + 1 });
+      return work();
+    },
+    signal: abort.signal,
+    changed,
+    diagnose: (error) => diagnosed.push(String(error)),
+    readRemoteThread: async () => ({ threadId }),
+    readLocalThread: async () => null,
+    readSeatHosts: (roster, signal) => store.readGroupSeatHostIds(roster, signal),
+  });
+  const saved = (await store.getGroupRoom(room.roomId))!;
+  expect(saved.members[0]!.hostId).toBe(peerA);
+  expect(saved.rosterVersion).toBe(room.rosterVersion + 1);
+});
+
+it("skips a seat that was rebound to another Thread while the scan ran", async () => {
+  const room = await strippedRoom([peerA]);
+  const moved = hostThreadIdSchema.parse("b013e2de-f0fd-471e-aea2-41436dfd9512");
+  const changed = vi.fn();
+  const abort = new AbortController();
+  await backfillSeatHosts({
+    store,
+    lock: async (roomId, work) => {
+      const fresh = (await store.getGroupRoom(roomId))!;
+      await store.saveGroupRoom({
+        ...fresh,
+        members: [{ ...fresh.members[0]!, threadId: moved }],
+      });
+      return work();
+    },
+    signal: abort.signal,
+    changed,
+    diagnose: () => {},
+    readRemoteThread: async () => ({ threadId }),
+    readLocalThread: async () => null,
+    readSeatHosts: (roster, signal) => store.readGroupSeatHostIds(roster, signal),
+  });
+  const saved = (await store.getGroupRoom(room.roomId))!;
+  // The evidence belonged to the previous Thread, so nothing is written for the new binding.
+  expect(saved.members[0]!.threadId).toBe(moved);
+  expect(saved.members[0]!.hostId).toBeUndefined();
+  expect(changed).not.toHaveBeenCalled();
 });
 
 it("leaves a seat alone when its messages name several Hosts", async () => {
@@ -127,9 +187,34 @@ it("leaves a seat alone when its messages name several Hosts", async () => {
 
 it("leaves a seat alone when the named Host cannot read its Thread", async () => {
   const room = await strippedRoom([peerA]);
-  const { changed, diagnosed } = run({ probeRemoteThread: async () => null });
+  const { changed, diagnosed } = run({ readRemoteThread: async () => null });
   await vi.waitFor(() => expect(diagnosed.length).toBeGreaterThan(0));
-  expect(diagnosed.join(" ")).toContain("cannot read its Thread");
+  expect(diagnosed.join(" ")).toContain("could not read the Thread");
+  expect(changed).not.toHaveBeenCalled();
+  expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
+});
+
+it("retries a seat whose Host was unreachable instead of recording completion", async () => {
+  const room = await strippedRoom([peerA]);
+  const { changed, diagnosed } = run({
+    readRemoteThread: async () => {
+      throw new Error("peer offline");
+    },
+  });
+  await vi.waitFor(() => expect(diagnosed.length).toBeGreaterThan(0));
+  expect(diagnosed.join(" ")).toContain("will retry");
+  expect(changed).not.toHaveBeenCalled();
+  const saved = (await store.getGroupRoom(room.roomId))!;
+  expect(saved.members[0]!.hostId).toBeUndefined();
+  // The version stays unset so the next startup repeats the attempt.
+  expect(saved.seatHostBackfillVersion).toBeUndefined();
+});
+
+it("does not pick a Host when the same Thread ID also exists locally", async () => {
+  const room = await strippedRoom([peerA]);
+  const { changed, diagnosed } = run({ readLocalThread: async () => ({ threadId }) });
+  await vi.waitFor(() => expect(diagnosed.length).toBeGreaterThan(0));
+  expect(diagnosed.join(" ")).toContain("also exists on this Host");
   expect(changed).not.toHaveBeenCalled();
   expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
 });

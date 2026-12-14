@@ -430,11 +430,12 @@ export class GroupRoomHost {
       signal: this.#backfillAbort.signal,
       changed: this.options.changed,
       diagnose: (error) => this.options.diagnose(error),
-      probeRemoteThread: async (hostId, threadId) => {
+      readRemoteThread: async (hostId, threadId) => {
         const getRemoteThread = this.options.getRemoteThread;
         if (!getRemoteThread) return null;
         return getRemoteThread(hostId, threadId);
       },
+      readLocalThread: (threadId) => this.options.getThread(threadId),
       readSeatHosts: (room, signal) => this.options.store.readGroupSeatHostIds(room, signal),
     });
   }
