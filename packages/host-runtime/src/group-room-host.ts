@@ -453,7 +453,11 @@ export class GroupRoomHost {
     this.#seatHostRetry = setTimeout(() => {
       this.#seatHostRetry = undefined;
       if (this.#closed) return;
-      void this.backfillSeatHosts().catch((error) => this.options.diagnose(error));
+      // Re-run the former-seat pass too: the startup pass already marked rooms done, so a seat
+      // restored now would otherwise never get its earlier Threads attributed.
+      void this.backfillSeatHosts()
+        .then(() => this.backfillFormerSeatThreads())
+        .catch((error) => this.options.diagnose(error));
     }, delay);
     this.#seatHostRetry.unref?.();
   }
@@ -461,6 +465,10 @@ export class GroupRoomHost {
   close(): void {
     this.#closed = true;
     this.#backfillAbort.abort();
+    if (this.#seatHostRetry !== undefined) {
+      clearTimeout(this.#seatHostRetry);
+      this.#seatHostRetry = undefined;
+    }
     this.#clearAllRetries();
     this.#pending.clear();
     this.#flights.clear();

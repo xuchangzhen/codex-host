@@ -4,6 +4,7 @@ import type {
   HostThreadId,
   RemotePeerHostId,
 } from "@codexhost/shared-contracts";
+import { LOCAL_SEAT_HOST } from "@codexhost/mapping-store";
 import type { GroupRoomStore } from "./group-room-host.js";
 
 /**
@@ -79,6 +80,10 @@ async function evaluateSeat(
   const unique = [...new Set(named)];
   if (unique.length !== 1)
     return { kind: "conflict", reason: `names several Hosts (${unique.join(", ")})` };
+  // A seat whose only evidence is its own Host's messages is a local seat. It needs no remote
+  // probe, and treating "local" as a Peer ID would strand it in a retry loop forever.
+  if (unique[0] === LOCAL_SEAT_HOST)
+    return { kind: "conflict", reason: "only local replies, so it belongs to this Host" };
   const hostId = unique[0]! as RemotePeerHostId;
   let readable: { readonly threadId: HostThreadId } | null;
   try {

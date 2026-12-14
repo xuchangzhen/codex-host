@@ -9,7 +9,8 @@ import {
   type GroupRoom,
   type RemotePeerHostId,
 } from "@codexhost/shared-contracts";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GroupRoomHost } from "../src/group-room-host.js";
 import { backfillSeatHosts, type SeatHostBackfillDeps } from "../src/group-seat-host-backfill.js";
 
 const timestamp = "2026-01-01T00:00:00.000Z";
@@ -309,4 +310,93 @@ it("skips a room that already recorded the migration", async () => {
   await vi.waitFor(() => expect(readSeatHosts).not.toHaveBeenCalled());
   expect(changed).not.toHaveBeenCalled();
   expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
+});
+
+describe("GroupRoomHost integration", () => {
+  function realHost(overrides: {
+    getRemoteThread?: (hostId: string, threadId: string) => Promise<{ threadId: string } | null>;
+    delayMs?: number;
+  }) {
+    return new GroupRoomHost({
+      store,
+      getRole: async () => null,
+      getThread: async () => null,
+      getRemoteThread: overrides.getRemoteThread,
+      createThread: async () => {
+        throw new Error("unexpected thread creation");
+      },
+      startTurn: async () => {
+        throw new Error("unexpected wake");
+      },
+      activeTurn: () => undefined,
+      changed: () => {},
+      diagnose: () => {},
+      ...(overrides.delayMs === undefined ? {} : { seatHostRetryDelayMs: overrides.delayMs }),
+    });
+  }
+
+  it("treats a seat whose replies are all local as belonging to this Host", async () => {
+    const room = await strippedRoom(["local", "local"]);
+    const probe = vi.fn(async () => ({ threadId }));
+    const host = realHost({ getRemoteThread: probe });
+    try {
+      await host.backfillSeatHosts();
+      // A local-only seat must not be probed on a Peer or left retrying forever.
+      expect(probe).not.toHaveBeenCalled();
+      const saved = (await store.getGroupRoom(room.roomId))!;
+      expect(saved.members[0]!.hostId).toBeUndefined();
+      expect(saved.seatHostBackfillVersion).toBe(1);
+    } finally {
+      host.close();
+    }
+  });
+
+  it("arms the real timer and resolves the seat once the Peer recovers, then runs the former-seat pass", async () => {
+    const room = await strippedRoom([peerA]);
+    let online = false;
+    const host = realHost({
+      delayMs: 10,
+      getRemoteThread: async () => {
+        if (!online) throw new Error("peer offline");
+        return { threadId };
+      },
+    });
+    const former = vi.spyOn(host, "backfillFormerSeatThreads");
+    try {
+      await host.backfillSeatHosts();
+      expect((await store.getGroupRoom(room.roomId))!.seatHostBackfillVersion).toBeUndefined();
+      // The Peer comes back before the retry fires.
+      online = true;
+      await vi.waitFor(
+        async () => expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBe(peerA),
+        { timeout: 2000 },
+      );
+      // The retry must also re-run the former-seat pass, or the restored seat keeps no history.
+      expect(former).toHaveBeenCalled();
+    } finally {
+      host.close();
+    }
+  });
+
+  it("cancels a pending retry when the Host closes", async () => {
+    const room = await strippedRoom([peerA]);
+    let calls = 0;
+    const host = realHost({
+      delayMs: 20,
+      getRemoteThread: async () => {
+        calls += 1;
+        throw new Error("peer offline");
+      },
+    });
+    try {
+      await host.backfillSeatHosts();
+      const afterFirst = calls;
+      host.close();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      expect(calls).toBe(afterFirst);
+      expect((await store.getGroupRoom(room.roomId))!.members[0]!.hostId).toBeUndefined();
+    } finally {
+      host.close();
+    }
+  });
 });

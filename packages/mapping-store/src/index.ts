@@ -8,6 +8,7 @@ export type {
   UpsertTurnMappingsMetadataBatch,
 } from "./mapping-store.js";
 export type { ReadGroupMessagesOptions } from "./group-rooms.js";
+export { LOCAL_SEAT_HOST } from "./group-rooms.js";
 export {
   delegationStatusSchema,
   storedDelegationRecordV1Schema,
