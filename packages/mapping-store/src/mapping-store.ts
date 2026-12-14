@@ -1654,6 +1654,15 @@ export class MappingStore {
     return this.#groupRooms.readFormerSeatThreads(room, signal);
   }
 
+  /** Hosts that a seat's messages from its current Thread named, keyed by member ID. */
+  async readGroupSeatHostIds(
+    room: GroupRoom,
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
+    this.#requireInitialized();
+    return this.#groupRooms.readSeatHostIds(room, signal);
+  }
+
   async readGroupMemory(roomId: string): Promise<string> {
     this.#requireInitialized();
     return this.#groupRooms.readMemory(roomId);

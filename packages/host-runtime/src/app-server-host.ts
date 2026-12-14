@@ -2719,7 +2719,11 @@ export class AppServerHost {
       !this.#closeRequested &&
       this.#options.sharedThreads?.options.delegateCreates !== true &&
       this.#options.remoteControlGroupRooms?.primary !== false
-        ? this.#groups.backfillFormerSeatThreads().catch((error) => this.#diagnose(error))
+        ? this.#groups
+            .backfillFormerSeatThreads()
+            // Runs after the former-seat pass so a seat restored here also gets its history.
+            .then(() => this.#groups.backfillSeatHosts())
+            .catch((error) => this.#diagnose(error))
         : undefined;
     if (!this.#closeRequested && !this.#options.hostExtensions) void this.hostExtensions?.start();
     // Load statistics plugins before native subscription negotiation; Session plugins continue

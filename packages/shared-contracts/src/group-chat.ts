@@ -188,6 +188,7 @@ const groupRoomObjectSchema = z
     lastSpeakerMemberId: groupMemberIdSchema.optional(),
     rosterVersion: nonnegativeInteger,
     formerSeatHistoryVersion: nonnegativeInteger.optional(),
+    seatHostBackfillVersion: nonnegativeInteger.optional(),
     memoryVersion: nonnegativeInteger.default(0),
     memorySha256: z
       .string()

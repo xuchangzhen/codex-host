@@ -374,7 +374,7 @@ export class GroupRooms {
       room.members.map((m) => [m.memberId, new Set([m.threadId, ...(m.formerThreadIds ?? [])])]),
     );
     const candidates = new Map<string, HostThreadId[]>();
-    const collect = (line: string) => {
+    await this.scanMessages(room.roomId, signal, (line) => {
       const message = parse(line);
       if (message?.senderType !== "agent" || !message.senderMemberId || !message.senderThreadId)
         return;
@@ -388,24 +388,65 @@ export class GroupRooms {
       ids.push(senderThreadId);
       if (ids.length > MAX_FORMER_THREAD_IDS_PER_SEAT) ids.shift();
       candidates.set(senderMemberId, ids);
-    };
+    });
+    return candidates;
+  }
 
+  /**
+   * Every Host that a seat's messages named as their sender, keyed by member ID.
+   *
+   * Only messages sent from the seat's current Thread count: an older Thread may have lived on
+   * another Host, and mixing those in would make a moved seat look ambiguous. Callers restore a
+   * missing owner from this evidence and must treat a multi-Host answer as unresolvable.
+   */
+  async readSeatHostIds(
+    room: GroupRoom,
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
+    signal.throwIfAborted();
+    const parse = this.messageLineParser(room.roomId, this.messageFile(room.roomId));
+    const currentThreadBySeat = new Map(room.members.map((m) => [m.memberId, m.threadId]));
+    const hosts = new Map<string, string[]>();
+    await this.scanMessages(room.roomId, signal, (line) => {
+      const message = parse(line);
+      if (message?.senderType !== "agent" || !message.senderMemberId || !message.senderThreadId)
+        return;
+      if (message.senderHostId === undefined) return;
+      if (currentThreadBySeat.get(message.senderMemberId) !== message.senderThreadId) return;
+      const seen = hosts.get(message.senderMemberId) ?? [];
+      if (!seen.includes(message.senderHostId)) seen.push(message.senderHostId);
+      hosts.set(message.senderMemberId, seen);
+    });
+    signal.throwIfAborted();
+    return hosts;
+  }
+
+  /**
+   * Streams the retained message log once. The scan is bounded to the file size observed at
+   * open, so appends made while it runs are picked up by the next pass instead of half-read.
+   */
+  private async scanMessages(
+    roomId: string,
+    signal: AbortSignal,
+    collect: (line: string) => void,
+  ): Promise<void> {
+    signal.throwIfAborted();
+    const file = this.messageFile(roomId);
     let handle;
     try {
       handle = await open(file, "r");
     } catch (error) {
       signal.throwIfAborted();
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return candidates;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
       throw error;
     }
     try {
       let pending = "";
-      // Bound this pass to the retained log even while new messages are being appended.
       const stats = await handle.stat();
       if (!stats.isFile()) throw new Error("Expected a regular group message log");
       if (stats.size === 0) {
         signal.throwIfAborted();
-        return candidates;
+        return;
       }
       const stream = handle.createReadStream({
         encoding: "utf8",
@@ -423,7 +464,6 @@ export class GroupRooms {
       await handle.close();
     }
     signal.throwIfAborted();
-    return candidates;
   }
 
   private async getCachedRoom(roomId: string): Promise<GroupRoom | null> {

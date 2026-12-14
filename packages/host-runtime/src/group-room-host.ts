@@ -75,6 +75,7 @@ import {
   backfillFormerSeatThreads,
   FORMER_SEAT_HISTORY_VERSION,
 } from "./group-former-seat-backfill.js";
+import { backfillSeatHosts } from "./group-seat-host-backfill.js";
 import {
   inspectGroupMembersConfig,
   updateGroupMemberConfig,
@@ -106,6 +107,7 @@ export type GroupRoomStore = Pick<
   | "appendGroupMessage"
   | "readGroupMessages"
   | "readFormerGroupSeatThreads"
+  | "readGroupSeatHostIds"
   | "readGroupMemory"
   | "writeGroupMemory"
 >;
@@ -418,6 +420,23 @@ export class GroupRoomHost {
       this.options.changed,
       this.options.diagnose,
     );
+  }
+
+  /** Restores a Group seat whose owning Host was stripped by an older build's schema. */
+  backfillSeatHosts(): Promise<void> {
+    return backfillSeatHosts({
+      store: this.options.store,
+      lock: (roomId, work) => this.#lock(roomId, work),
+      signal: this.#backfillAbort.signal,
+      changed: this.options.changed,
+      diagnose: (error) => this.options.diagnose(error),
+      probeRemoteThread: async (hostId, threadId) => {
+        const getRemoteThread = this.options.getRemoteThread;
+        if (!getRemoteThread) return null;
+        return getRemoteThread(hostId, threadId);
+      },
+      readSeatHosts: (room, signal) => this.options.store.readGroupSeatHostIds(room, signal),
+    });
   }
 
   close(): void {
