@@ -40,7 +40,11 @@ import type { OfficialCodexRuntimeControl } from "./native-account-host.js";
 import type { RuntimeMaintenance } from "./runtime-maintenance.js";
 import { readThreadCatalog } from "./thread-catalog.js";
 import { readOfficialImportTimes, type OfficialImportTimes } from "./official-import-duplicates.js";
-import { isOfficialThreadMissing } from "./official-thread-read.js";
+import {
+  classifyLocalThreadRead,
+  isOfficialThreadMissing,
+  type LocalThreadProbe,
+} from "./official-thread-read.js";
 import { confirmNativeThreadArchived } from "./native-thread-archive-confirm.js";
 import { recoverZeroTurnOfficialHandoffArchive } from "./native-handoff-zero-turn-archive.js";
 import { readThreadHandoffHistoryPage } from "./thread-handoff.js";
@@ -4712,12 +4716,21 @@ export class AppServerHost {
   }
 
   async #readLocalNativeThread(threadId: string): Promise<Record<string, unknown> | null> {
+    const probe = await this.#probeLocalNativeThread(threadId);
+    return probe.kind === "found" ? probe.thread : null;
+  }
+
+  /**
+   * Three-state read for callers that must tell "this Thread is not here" from "the official
+   * runtime could not answer". A null `thread` alone cannot express that difference, and a
+   * caller that treats an outage as absence may hand the Thread to the wrong Host.
+   */
+  async #probeLocalNativeThread(threadId: string): Promise<LocalThreadProbe> {
     try {
       const reply = await this.#requestOfficial("thread/read", { threadId, includeTurns: false });
-      const thread = isRecord(reply.result) ? reply.result.thread : undefined;
-      return !reply.error && isRecord(thread) && thread.id === threadId ? thread : null;
+      return classifyLocalThreadRead(reply, threadId);
     } catch {
-      return null;
+      return { kind: "unavailable" };
     }
   }
 
@@ -4780,7 +4793,16 @@ export class AppServerHost {
         roleSnapshot: record.roleSnapshot,
       };
     }
-    const nativeThread = await this.#readLocalNativeThread(threadId);
+    const probe = await this.#probeLocalNativeThread(threadId);
+    if (probe.kind === "unavailable") {
+      // The official runtime could not answer, so "absent" is unknown. Surface it so callers
+      // that must not guess (the Group seat repair) can retry instead of concluding "not here".
+      throw new DelegationControlError(
+        "DELEGATION_FAILED",
+        "The local Thread could not be read right now",
+      );
+    }
+    const nativeThread = probe.kind === "found" ? probe.thread : null;
     if (!nativeThread) {
       if (
         !this.#officialRuntime.knowsThread(threadId) ||

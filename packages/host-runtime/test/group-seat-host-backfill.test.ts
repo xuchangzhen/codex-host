@@ -428,3 +428,20 @@ it("clears the completed history marker so a restored seat is rescanned", async 
     expect(saved.formerSeatHistoryVersion).toBeUndefined();
   }
 });
+
+it("stays retryable when the local lookup rejects because the runtime is unavailable", async () => {
+  // #getGroupThread throws instead of returning null once the official runtime cannot answer,
+  // which is the difference between "absent" and "unknown".
+  const room = await strippedRoom([peerA]);
+  const { changed, diagnosed } = run({
+    readLocalThread: async () => {
+      throw new Error("The local Thread could not be read right now");
+    },
+  });
+  await vi.waitFor(() => expect(diagnosed.length).toBeGreaterThan(0));
+  expect(diagnosed.join(" ")).toContain("local Thread lookup failed");
+  expect(changed).not.toHaveBeenCalled();
+  const saved = (await store.getGroupRoom(room.roomId))!;
+  expect(saved.members[0]!.hostId).toBeUndefined();
+  expect(saved.seatHostBackfillVersion).toBeUndefined();
+});
