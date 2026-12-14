@@ -3071,6 +3071,11 @@ export class AppServerHost {
     }
   }
 
+  /** Group room host, exposed for tests that must drive a repair against the real runtime. */
+  get groups(): GroupRoomHost {
+    return this.#groups;
+  }
+
   /** Public client operations stay on this owner and never fall through to official Codex. */
   handleClientRequest(method: string, input: unknown): Promise<ConsoleHostReply> {
     if (isHostExtensionManagementMethod(method))
