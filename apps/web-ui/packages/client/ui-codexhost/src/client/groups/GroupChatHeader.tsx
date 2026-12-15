@@ -90,6 +90,8 @@ export interface GroupChatHeaderProps {
   readonly remotePeerOffline?: boolean | undefined;
   readonly onStartConversation?: (() => void) | undefined;
   readonly onOpenAddMember: () => void;
+  /** Open Add member focused on a remote Harness for cross-host dispatch. */
+  readonly onOpenCrossHostDispatch?: (() => void) | undefined;
   readonly loadModelCatalog?: (() => Promise<ModelCatalog>) | undefined;
   readonly onHandoffMember?:
     ((input: GroupMemberHandoffSubmitInput) => Promise<GroupMemberHandoffSubmitResult>) | undefined;
@@ -207,6 +209,7 @@ export const GroupChatHeader = memo(function GroupChatHeader({
   remotePeerOffline,
   onStartConversation,
   onOpenAddMember,
+  onOpenCrossHostDispatch,
   loadModelCatalog,
   onHandoffMember,
   supportsMemberSidebarVisibility = false,
@@ -894,6 +897,20 @@ export const GroupChatHeader = memo(function GroupChatHeader({
               </button>
             </span>
           </Tooltip>
+
+          {room.remote === undefined && onOpenCrossHostDispatch !== undefined && (
+            <Tooltip label={t("header.dispatchCrossHostTooltip")} side="bottom">
+              <button
+                type="button"
+                className={css.headerActionBtn}
+                aria-label={t("header.dispatchCrossHost")}
+                data-group-header-dispatch-remote=""
+                onClick={onOpenCrossHostDispatch}
+              >
+                <span className={css.actionBtnLabel}>{t("header.dispatchCrossHost")}</span>
+              </button>
+            </Tooltip>
+          )}
 
           <GroupSettingsPopover
             open={settingsOpen}

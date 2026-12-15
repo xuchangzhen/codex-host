@@ -955,10 +955,24 @@ export function GroupChatPage({
   const remotePeerOffline =
     room === undefined ? false : isRemoteGroupPeerOffline(room, workspacesSnapshot);
   const {
+    peers: remotePeersList,
     byHostId: remotePeersByHostId,
     reconnectingPeerIds,
     reconnectPeer,
   } = useRemotePeers(workspacesSnapshot, { enabled: isPanelActive && room !== undefined });
+  const firstOnlineRemotePeerHostId = useMemo(
+    () => remotePeersList.find((peer) => peer.online)?.hostId ?? remotePeersList[0]?.hostId,
+    [remotePeersList],
+  );
+  // Cross-host dispatch opens Add member focused on a remote Harness, carrying the typed task.
+  const handleOpenCrossHostDispatch = useCallback(() => {
+    setAddMemberPreset({
+      hostScope: firstOnlineRemotePeerHostId,
+      tab: "harnesses",
+      focusDispatch: true,
+    });
+    setAddMemberOpen(true);
+  }, [firstOnlineRemotePeerHostId]);
 
   const pendingDeliveries = useMemo(
     () =>
@@ -1620,6 +1634,11 @@ export function GroupChatPage({
               startGroupConversation !== undefined ? () => startGroupConversation(room) : undefined
             }
             onOpenAddMember={handleOpenAddMember}
+            onOpenCrossHostDispatch={
+              room.remote === undefined && remotePeersList.length > 0
+                ? handleOpenCrossHostDispatch
+                : undefined
+            }
             loadModelCatalog={loadModelCatalog}
             onHandoffMember={handoffMember}
             supportsMemberSidebarVisibility={supportsMemberSidebarVisibility}
