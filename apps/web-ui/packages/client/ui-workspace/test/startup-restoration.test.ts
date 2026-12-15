@@ -1100,8 +1100,8 @@ it("opens a handed-off source session itself and restores it on startup without 
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), successor);
 
-  // Our product keeps the handoff continuation on an ordinary open: clicking the source in the
-  // sidebar lands on the Thread that continues it. Opening with `original` stays on the source.
+  // Our product continues a handoff on an ordinary open, and `original` opens the source itself.
+  // Both behaviours are asserted here because the upstream expectation differs on the first one.
   h.service.openSession(source);
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), successor);
@@ -1109,6 +1109,10 @@ it("opens a handed-off source session itself and restores it on startup without 
   h.service.openSession(source, undefined, true);
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), source);
+  assert.deepEqual(
+    h.service.recentVisits.entries.getSnapshot().map((entry) => entry.sessionId),
+    [source, successor],
+  );
 
   // 3. restoreSelection startup path also restores a handed-off source session itself.
   const deferredRestore = createHarness({

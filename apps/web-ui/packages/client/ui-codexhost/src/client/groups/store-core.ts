@@ -16,6 +16,7 @@ import type {
 } from "@deepseek-ai/dsh-client-ui-workspace/client";
 import { formerThreadIdsAfterRebind } from "@codexhost/shared-contracts/group-chat";
 import type {
+  GroupMember,
   GroupMessage,
   GroupRoom,
   GroupsAddMemberParams,
@@ -980,9 +981,23 @@ export class GroupStoreCore {
   }
 
   async addMember(params: GroupsAddMemberParams): Promise<GroupRoom> {
-    const { room } = await groupsApi.addMember(params);
-    this.upsertRoom(room);
+    const { room } = await this.addMemberWithSeat(params);
     return room;
+  }
+
+  /**
+   * Adds one member and reports the seat the Host actually appended.
+   *
+   * The roster a caller holds before the request can already be stale -- another client may add
+   * members concurrently -- so the Host's own answer is the only safe source for "who was just
+   * added", which a dispatched task must address.
+   */
+  async addMemberWithSeat(
+    params: GroupsAddMemberParams,
+  ): Promise<{ room: GroupRoom; member: GroupMember }> {
+    const { room, member } = await groupsApi.addMember(params);
+    this.upsertRoom(room);
+    return { room, member };
   }
 
   async updateMember(params: GroupsUpdateMemberParams): Promise<GroupRoom> {

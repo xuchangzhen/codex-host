@@ -214,15 +214,15 @@ export function GroupOverlays({
           await groupStore.updateRoom({ roomId: currentRoomId, defaultCwd: nextDefaultCwd });
         }
         for (const entry of entries) {
-          const updatedRoom = await groupStore.addMember({
+          // The Host reports the seat it appended, so a concurrent add by another client is
+          // never mistaken for a member this call added.
+          const { member } = await groupStore.addMemberWithSeat({
             roomId: currentRoomId,
             member: entry.input,
           });
-          for (const member of updatedRoom.members) {
-            if (!knownMemberIds.has(member.memberId)) {
-              knownMemberIds.add(member.memberId);
-              addedMembers.push(member);
-            }
+          if (!knownMemberIds.has(member.memberId)) {
+            knownMemberIds.add(member.memberId);
+            addedMembers.push(member);
           }
           addedAny = true;
           onMemberAdded(entry.key);
