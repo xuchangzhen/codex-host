@@ -45,6 +45,7 @@
   --orb-tone-normal: #229a5b;
   --orb-tone-warn: #c77d0a;
   --orb-tone-critical: #d63b34;
+  --orb-indicator-muted: rgb(15 23 42 / 0.18);
   --orb-glass-bg: rgb(255 255 255 / 0.78);
   --orb-glass-shadow:
     0 0 0 0.5px rgb(15 23 42 / 0.08), 0 6px 18px rgb(15 23 42 / 0.08),
@@ -71,6 +72,7 @@
   --orb-tone-normal: #34c77b;
   --orb-tone-warn: #e8aa35;
   --orb-tone-critical: #f06059;
+  --orb-indicator-muted: rgb(255 255 255 / 0.22);
   --orb-glass-bg: rgb(32 34 40 / 0.62);
   --orb-glass-shadow:
     inset 0 0.5px 0 rgb(255 255 255 / 0.12), 0 0 0 0.5px rgb(255 255 255 / 0.1),
@@ -336,11 +338,19 @@
 }
 
 .orbRingArc {
-  stroke: var(--orb-item-tone);
+  stroke: var(--orb-item-tone, var(--orb-tone-normal));
   stroke-width: 1.8;
   stroke-linecap: round;
   filter: var(--orb-arc-glow);
   transition: stroke-dasharray 280ms ease;
+}
+
+.orbRow[data-dual] .orbRingTrack {
+  stroke-width: 1.45;
+}
+
+.orbRow[data-dual] .orbRingArc {
+  stroke-width: 1.6;
 }
 
 .orbIcon {
@@ -392,8 +402,82 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.orbRow[data-tone="warn"] .orbValue,
-.orbRow[data-tone="critical"] .orbValue {
+.orbRow [data-tone="normal"] {
+  --orb-item-tone: var(--orb-tone-normal);
+}
+
+.orbRow [data-tone="warn"],
+.orbRow:not([data-dual])[data-tone="warn"] {
+  --orb-item-tone: var(--orb-tone-warn);
+}
+
+.orbRow [data-tone="critical"],
+.orbRow:not([data-dual])[data-tone="critical"] {
+  --orb-item-tone: var(--orb-tone-critical);
+}
+
+.dock[data-mode="expanded"] .orbRow[data-dual] .orbValueSlot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  flex: 1 1 auto;
+  max-width: min(230px, var(--orb-available-readout));
+}
+
+.orbReading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.orbPeriod {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 450;
+  line-height: 12px;
+}
+
+.orbPeriodLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ringIndicator {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  fill: none;
+}
+
+.ringIndicatorActive {
+  stroke: var(--orb-item-tone);
+  stroke-width: 1.25;
+}
+
+.ringIndicatorMuted {
+  stroke: var(--orb-indicator-muted);
+  stroke-width: 1.05;
+}
+
+.orbReading .orbValue {
+  display: block;
+  min-width: 0;
+  text-align: start;
+  line-height: 14px;
+  color: var(--orb-item-tone);
+}
+
+.orbRow:not([data-dual])[data-tone="warn"] .orbValue,
+.orbRow:not([data-dual])[data-tone="critical"] .orbValue {
   color: var(--orb-item-tone);
 }
 
