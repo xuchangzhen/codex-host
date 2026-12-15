@@ -1,13 +1,13 @@
 ---
 layout: home
 title: CodexHost
-titleTemplate: Unified Workspace for Local Coding Agents
-description: "Run Claude Code, Pi, Grok, OpenCode, and your local coding agents inside Codex Desktop and the Web UI—accessible from your phone, over SSH, or via CLI and MCP."
+titleTemplate: Project groups across machines
+description: "Manage workspaces, dispatch tasks and follow handoffs from one project sidebar."
 
 hero:
-  name: CodexHost
-  text: "Run Local Agents\nNatively in Codex"
-  tagline: "18 preinstalled agents in one shared thread list across Desktop, Web, mobile, SSH, CLI, and MCP."
+  name: CodexHost · Personal edition
+  text: "Project groups across machines"
+  tagline: "Manage workspaces, dispatch tasks and follow handoffs from one project sidebar."
   image:
     src: /images/hero-desktop-phone.png
     alt: "CodexHost desktop and mobile preview"
@@ -25,7 +25,7 @@ hero:
 features:
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>'
     title: "Installation"
-    details: "Install via native installer, npm, or WinGet, and manage the desktop app, Web UI, and background Host."
+    details: "Build custom/daily from source and launch the desktop app or Web UI."
     link: /en/docs/quick-start/install
     linkText: Install guide
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>'
@@ -60,28 +60,16 @@ features:
 
 ## Quick Start
 
-Install the CLI to launch Codex Desktop or the standalone Web UI (`127.0.0.1:4400`), or grab a [macOS / Windows installer](https://github.com/BytePioneer-AI/codex-host/releases).
+Build the personal edition from [custom/daily](https://github.com/xuchangzhen/codex-host/tree/custom/daily) with Node.js 22.19+ (22.x) or 24.x, npm 11.8.0 and Rust.
 
-::: code-group
-
-```bash [npm]
-npm install -g @codexhost/cli
-codexhost          # Launch Desktop (or Web UI if absent)
-codexhost web      # Start Web UI at 127.0.0.1:4400
+```sh
+git clone --branch custom/daily https://github.com/xuchangzhen/codex-host.git
+cd codex-host
+npm ci
+npm run build:web
 ```
 
-```powershell [WinGet]
-winget install --id BytePioneer-AI.CodexHost --exact
-codexhost
-```
-
-```bash [Common Commands]
-codexhost status   # Inspect background daemon and version status
-codexhost console  # Open local diagnostics & settings console (:4399)
-codexhost stop     # Stop all background services
-```
-
-:::
+Save your work before running `npm run start:web` or `npm run start:app`. Both may restart the shared Host.
 
 </div>
 <div class="wiki-home-panel">

@@ -1,3 +1,5 @@
+<!-- 请确认目标仓库为 xuchangzhen/codex-host，目标分支为 custom/daily。 -->
+
 ## Summary
 
 <!-- 说明解决的问题、改动范围及为何采用这个实现。遵守 AGENTS.md，保留 Harness 原生语义。 -->

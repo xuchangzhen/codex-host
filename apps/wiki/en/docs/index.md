@@ -11,14 +11,16 @@ It does not bundle third-party agents or proxy model API calls. Instead, it driv
 
 ## Quick start
 
-```bash
-npm install -g @codexhost/cli
-codexhost          # Launch Codex Desktop (opens Web UI if Desktop isn't installed)
-codexhost web      # Start the background Web UI and open 127.0.0.1:4400
-codexhost stop     # Stop all background services
+Build the personal edition from [custom/daily](https://github.com/xuchangzhen/codex-host/tree/custom/daily) with Node.js 22.19+ (22.x) or 24.x, npm 11.8.0 and Rust.
+
+```sh
+git clone --branch custom/daily https://github.com/xuchangzhen/codex-host.git
+cd codex-host
+npm ci
+npm run build:web
 ```
 
-macOS and Windows installers are available on [GitHub Releases](https://github.com/BytePioneer-AI/codex-host/releases). See [Installation](/en/docs/quick-start/install) for WinGet and service management.
+Save your work before running `npm run start:web` or `npm run start:app`. Both may restart the shared Host.
 
 ## How it works
 

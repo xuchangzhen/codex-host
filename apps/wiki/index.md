@@ -1,13 +1,13 @@
 ---
 layout: home
 title: CodexHost
-titleTemplate: 本机编码 Agent 统一工作台
-description: "在官方 Codex Desktop 和浏览器 Web 端中直接运行 Claude Code、Pi、Grok、OpenCode 等本机 Agent，并通过手机、SSH 远程主机与 CLI / MCP 随时调用。"
+titleTemplate: 项目群聊与跨主机协作
+description: "在项目侧栏管理多台机器的工作区、派发任务，随时回到成员会话。"
 
 hero:
-  name: CodexHost
-  text: "在 Codex 中原生运行\n每一个本机 Agent"
-  tagline: "预装 Claude Code、Pi、Grok 等 18 个 Agent，共用桌面与 Web 会话，支持手机、SSH 与 CLI / MCP。"
+  name: CodexHost · 日常版
+  text: "项目群聊与跨主机协作"
+  tagline: "在项目侧栏管理多台机器的工作区、派发任务，随时回到成员会话。"
   image:
     src: /images/hero-desktop-phone.png
     alt: "CodexHost 桌面端与手机端同屏预览"
@@ -25,7 +25,7 @@ hero:
 features:
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>'
     title: "安装与运行"
-    details: "通过安装包、npm 或 WinGet 安装，统一管理桌面端、Web 端与后台 Host 服务。"
+    details: "从 custom/daily 构建日常版，启动桌面应用或 Web 界面。"
     link: /docs/quick-start/install
     linkText: 安装指南
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>'
@@ -60,28 +60,16 @@ features:
 
 ## 快速上手
 
-安装 CLI 后即可启动增强版 Codex Desktop 或独立 Web 端（`127.0.0.1:4400`），也可下载 [macOS / Windows 安装包](https://github.com/BytePioneer-AI/codex-host/releases)。
+从 [custom/daily](https://github.com/xuchangzhen/codex-host/tree/custom/daily) 构建日常版。使用 Node.js 22.19 及以上的 22.x 或 24.x、npm 11.8.0 和 Rust。
 
-::: code-group
-
-```bash [npm]
-npm install -g @codexhost/cli
-codexhost          # 启动桌面端（无 Desktop 时自动打开 Web 端）
-codexhost web      # 启动后台 Web 端并打开 127.0.0.1:4400
+```sh
+git clone --branch custom/daily https://github.com/xuchangzhen/codex-host.git
+cd codex-host
+npm ci
+npm run build:web
 ```
 
-```powershell [WinGet]
-winget install --id BytePioneer-AI.CodexHost --exact
-codexhost
-```
-
-```bash [常用命令]
-codexhost status   # 查看后台服务与版本状态
-codexhost console  # 打开本地诊断与设置控制台 (:4399)
-codexhost stop     # 停止全部后台服务
-```
-
-:::
+运行 `npm run start:web` 或 `npm run start:app` 可能重启共享 Host，请先保存工作。
 
 </div>
 <div class="wiki-home-panel">

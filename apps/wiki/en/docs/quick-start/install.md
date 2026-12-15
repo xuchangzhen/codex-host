@@ -5,9 +5,20 @@ description: Install CodexHost and manage the desktop app, web UI, and backgroun
 
 # Installation
 
-Three ways to install CodexHost: native installer, npm CLI, or WinGet.
+Build the personal edition from [custom/daily](https://github.com/xuchangzhen/codex-host/tree/custom/daily) with Node.js 22.19+ (22.x) or 24.x, npm 11.8.0 and Rust.
 
-## Install
+```sh
+git clone --branch custom/daily https://github.com/xuchangzhen/codex-host.git
+cd codex-host
+npm ci
+npm run build:web
+```
+
+Save your work before running `npm run start:web` or `npm run start:app`. Both may restart the shared Host.
+
+## Upstream packages
+
+The installers and package managers below deliver upstream builds. They may omit features from this fork.
 
 ### Native installer (macOS / Windows)
 

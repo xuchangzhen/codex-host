@@ -11,14 +11,16 @@ CodexHost 在官方 Codex Desktop 和浏览器 Web 端中直接运行你本机�
 
 ## 快速开始
 
-```bash
-npm install -g @codexhost/cli
-codexhost          # 启动 Codex Desktop（未安装 Desktop 时自动打开 Web 端）
-codexhost web      # 启动后台 Web 服务并在浏览器打开 (127.0.0.1:4400)
-codexhost stop     # 停止全部后台服务
+从 [custom/daily](https://github.com/xuchangzhen/codex-host/tree/custom/daily) 构建日常版。使用 Node.js 22.19 及以上的 22.x 或 24.x、npm 11.8.0 和 Rust。
+
+```sh
+git clone --branch custom/daily https://github.com/xuchangzhen/codex-host.git
+cd codex-host
+npm ci
+npm run build:web
 ```
 
-macOS 与 Windows 用户也可直接从 [GitHub Releases](https://github.com/BytePioneer-AI/codex-host/releases) 下载安装包，或参考 [安装与运行](/docs/quick-start/install)。
+运行 `npm run start:web` 或 `npm run start:app` 可能重启共享 Host，请先保存工作。
 
 ## 工作原理
 

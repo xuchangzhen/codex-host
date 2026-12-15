@@ -1,5 +1,7 @@
 # 仓库维护自动化
 
+日常版以 `custom/daily` 为开发分支。下文描述从上游保留的工作流设计，实际触发条件见 [工作流配置](../../.github/workflows/)。推送到日常分支后，不能据此假定已运行针对 `main` 的检查。
+
 PR 维护只做两件事：**明确标题自动标签、CI 结束后更新一条简短评论**。不调用模型，不执行 PR 代码，不重复运行 CI。
 
 ## 1. 明确标题自动标签
@@ -23,7 +25,7 @@ PR 维护只做两件事：**明确标题自动标签、CI 结束后更新一条
 
 失败示例：
 
-> ❌ Windows CI 失败。[查看日志](https://github.com/BytePioneer-AI/codex-host/actions)
+> ❌ Windows CI 失败。[查看日志](https://github.com/xuchangzhen/codex-host/actions)
 >
 > ```text
 > src/foo.ts(42,5): error TS2322: Type 'string' is not assignable to type 'number'.
