@@ -525,8 +525,8 @@ export const GroupSidebarRowView = memo(function GroupSidebarRowView({
             const name =
               (title && !agentLabels.some((label) => label?.toLowerCase() === title.toLowerCase())
                 ? title
-                // Falls back to the conversation's opening prompt when the row has no title yet.
-                : summary?.projectionValues?.threadPromptTitle) ||
+                : // Falls back to the conversation's opening prompt when the row has no title yet.
+                  summary?.projectionValues?.threadPromptTitle) ||
               member.displayName ||
               t("row.untitledConversation");
             const runtime = deriveMemberRuntimeStatus(member, list, statuses).status;
