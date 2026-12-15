@@ -467,9 +467,14 @@ function GroupEditorModalContent({
 
   const isSharedWorkspaceMode = !isRemoteRoom && supportsCrossHost && workspaceMode === "shared";
 
-  const effectiveLocalCwd = isSharedWorkspaceMode
-    ? (sharedPathsByHost[LOCAL_WORKSPACE_HOST_KEY] ?? "").trim()
-    : defaultCwd.trim();
+  // Keep the path verbatim: POSIX directories may legitimately contain leading/trailing spaces.
+  const rawEffectiveLocalCwd = isSharedWorkspaceMode
+    ? sharedPathsByHost[LOCAL_WORKSPACE_HOST_KEY]
+    : defaultCwd;
+  const effectiveLocalCwd =
+    rawEffectiveLocalCwd !== undefined && rawEffectiveLocalCwd.trim().length > 0
+      ? rawEffectiveLocalCwd
+      : "";
 
   const remoteWorkspacesForHost = useCallback(
     (hostId: string) =>

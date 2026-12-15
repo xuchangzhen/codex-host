@@ -143,7 +143,7 @@ export interface UiWorkspace {
    * @param target - Session identity or durable direct-parent subagent address to display.
    * @param continuation - existing layout navigation when revealing the verified parent of a related Thread.
    */
-  openSession(target: SessionTarget, continuation?: AbortSignal): void;
+  openSession(target: SessionTarget, continuation?: AbortSignal, original?: boolean): void;
   /** Replace the selected conversation tab after a confirmed handoff. */
   continueSession?(sourceId: SessionId, targetId: SessionId): Promise<void>;
   /** Read-only single-slot speculative prewarm for pointerdown/hover; never alters selection. */
@@ -667,7 +667,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     return true;
   }
 
-  openSession(target: SessionTarget, continuation?: AbortSignal): void {
+  openSession(target: SessionTarget, continuation?: AbortSignal, original = false): void {
     if (continuation?.aborted) return;
     if (
       typeof target === "string" &&
@@ -686,7 +686,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     };
     // Opening a handed-off Thread continues to its target instead of stopping at the source.
     const openWithHandoff = (): void => {
-      const next = typeof target === "string" ? this.handoffContinuation(target) : undefined;
+      // `original` asks for this very Thread; only an ordinary open continues the handoff.
+      const next =
+        !original && typeof target === "string" ? this.handoffContinuation(target) : undefined;
       if (next === undefined) {
         openInMain();
         return;
@@ -735,7 +737,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         }
         openWithHandoff();
       },
-      () => this.openSession(target),
+      () => this.openSession(target, undefined, original),
     );
   }
 
@@ -1266,27 +1268,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
                 initial = "waiting";
                 reconcile();
               } else {
-                // Restoring a handed-off Thread continues to its target, matching fresh opens.
-                const continued = this.handoffContinuation(id);
-                if (continued === undefined) {
-                  this.replaceMain(id, navigation, "preserve");
-                  initial = "done";
-                  return;
-                }
-                const openContinued = (): void => {
-                  if (navigation.aborted) return;
-                  this.replaceMain(continued, navigation, "preserve", undefined, false, id);
-                  initial = "done";
-                };
-                if (this.sessions.list.getSnapshot().byId[continued] !== undefined) {
-                  openContinued();
-                  return;
-                }
-                void this.resolveSession(continued, navigation, openContinued, restore, () => {
-                  if (navigation.aborted) return;
-                  this.replaceMain(id, navigation, "preserve");
-                  initial = "done";
-                });
+                // Startup restores the session the user actually left on. Continuing a handoff
+                // is an explicit navigation, so it must not redirect a restored session.
+                this.replaceMain(id, navigation, "preserve");
+                initial = "done";
               }
             },
             restore,
