@@ -7,7 +7,12 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { AgentRole, GroupCreateMemberInput, GroupRoom } from "@codexhost/shared-contracts";
+import type {
+  AgentRole,
+  GroupCreateMemberInput,
+  GroupMember,
+  GroupRoom,
+} from "@codexhost/shared-contracts";
 import type { SessionListState } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type {
@@ -189,18 +194,45 @@ export function GroupOverlays({
     async (
       entries: ReadonlyArray<{ readonly key: string; readonly input: GroupCreateMemberInput }>,
       onMemberAdded: (key: string) => void,
+      options?: {
+        readonly updatedDefaultCwd?: string | undefined;
+        readonly dispatchTask?: string | undefined;
+      },
     ): Promise<void> => {
       if (!addMemberRoom) return;
       const currentRoomId = addMemberRoom.roomId;
+      // Members that exist before this call; anything else was added by it (possibly by another
+      // client posting at the same time), so the dispatched task must not address them.
+      const knownMemberIds = new Set(addMemberRoom.members.map((member) => member.memberId));
+      const addedMembers: GroupMember[] = [];
       let addedAny = false;
       try {
+        const nextDefaultCwd = options?.updatedDefaultCwd?.trim();
+        if (nextDefaultCwd !== undefined && nextDefaultCwd.length > 0) {
+          await groupStore.updateRoom({ roomId: currentRoomId, defaultCwd: nextDefaultCwd });
+        }
         for (const entry of entries) {
-          await groupStore.addMember({
+          const updatedRoom = await groupStore.addMember({
             roomId: currentRoomId,
             member: entry.input,
           });
+          for (const member of updatedRoom.members) {
+            if (!knownMemberIds.has(member.memberId)) {
+              knownMemberIds.add(member.memberId);
+              addedMembers.push(member);
+            }
+          }
           addedAny = true;
           onMemberAdded(entry.key);
+        }
+        const taskText = options?.dispatchTask?.trim() ?? "";
+        if (taskText.length > 0 && addedMembers.length > 0) {
+          const mentionPrefix = addedMembers.map((member) => `@${member.handle}`).join(" ");
+          await groupStore.postMessage({
+            roomId: currentRoomId,
+            content: `${mentionPrefix} ${taskText}`,
+            targetMemberIds: addedMembers.map((member) => member.memberId),
+          });
         }
       } finally {
         if (addedAny) {
