@@ -18,6 +18,7 @@ import type {
   AgentRole,
   GroupCreateMemberInput,
   GroupMessage,
+  GroupMember,
   GroupRoom,
   GroupsUpdateParams,
 } from "@codexhost/shared-contracts";
@@ -931,15 +932,46 @@ export function GroupChatPage({
     async (
       entries: ReadonlyArray<{ readonly key: string; readonly input: GroupCreateMemberInput }>,
       onMemberAdded: (key: string) => void,
+      options?: {
+        readonly updatedDefaultCwd?: string | undefined;
+        readonly dispatchTask?: string | undefined;
+      },
     ): Promise<void> => {
-      const currentRoomId = roomRef.current?.roomId;
+      const currentRoom = roomRef.current;
+      const currentRoomId = currentRoom?.roomId;
       if (currentRoomId === undefined) return;
+      // Track who this call actually added: the dispatched task must reach only them.
+      const knownMemberIds = new Set(currentRoom.members.map((member) => member.memberId));
+      const addedMembers: GroupMember[] = [];
       let addedAny = false;
       try {
+        const nextDefaultCwd = options?.updatedDefaultCwd?.trim();
+        if (nextDefaultCwd !== undefined && nextDefaultCwd.length > 0) {
+          await groupStore.updateRoom({ roomId: currentRoomId, defaultCwd: nextDefaultCwd });
+        }
         for (const entry of entries) {
-          await groupStore.addMember({ roomId: currentRoomId, member: entry.input });
+          const updatedRoom = await groupStore.addMember({
+            roomId: currentRoomId,
+            member: entry.input,
+          });
+          for (const member of updatedRoom.members) {
+            if (!knownMemberIds.has(member.memberId)) {
+              knownMemberIds.add(member.memberId);
+              addedMembers.push(member);
+            }
+          }
           addedAny = true;
           onMemberAdded(entry.key);
+        }
+        // Send the task the user typed, addressed only to the members added in this call.
+        const taskText = options?.dispatchTask?.trim() ?? "";
+        if (taskText.length > 0 && addedMembers.length > 0) {
+          const mentionPrefix = addedMembers.map((member) => `@${member.handle}`).join(" ");
+          await groupStore.postMessage({
+            roomId: currentRoomId,
+            content: `${mentionPrefix} ${taskText}`,
+            targetMemberIds: addedMembers.map((member) => member.memberId),
+          });
         }
       } finally {
         if (addedAny) {

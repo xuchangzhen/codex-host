@@ -1193,6 +1193,8 @@ export class ChSessions {
   private catalogKey(row: ChThread, descendantCounts?: ReadonlyMap<string, number>): string {
     return JSON.stringify([
       threadListTitle(row),
+      // Part of the cache key: a prompt-derived title must invalidate a cached first load.
+      threadPromptTitle(row.preview),
       this.tree.continuation(row.id),
       row.cwd,
       threadRecencyMs(row),
@@ -1214,6 +1216,7 @@ export class ChSessions {
   private catalogProjections(row: ChThread, descendantCounts?: ReadonlyMap<string, number>) {
     return {
       title: threadListTitle(row),
+      threadPromptTitle: threadPromptTitle(row.preview),
       codexhostHandoffTarget: this.tree.continuation(row.id),
       threadTreeParent: this.tree.parent(row.id),
       threadTreeDescendantCount:
@@ -1859,6 +1862,7 @@ export class ChSessions {
       nativeDiscovery: !row.parentThreadId && row.canAcceptDirectInput !== false,
       threadReference: { hostId: "local" },
       title: threadListTitle(row),
+      threadPromptTitle: threadPromptTitle(row.preview),
       codexhostHandoffTarget: this.tree.continuation(row.id),
       codexhostImportSource: row.codexhostImportSource ?? null,
       roleSnapshot: this.roleSnapshotOf(row),
