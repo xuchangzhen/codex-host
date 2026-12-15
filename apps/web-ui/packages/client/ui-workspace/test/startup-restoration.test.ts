@@ -1100,8 +1100,8 @@ it("opens a handed-off source session itself and restores it on startup without 
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), successor);
 
-  // Our product continues a handoff on an ordinary open, and `original` opens the source itself.
-  // Both behaviours are asserted here because the upstream expectation differs on the first one.
+  // Opening the source continues the handoff; `original` asks for the Thread itself and records
+  // the visit. Startup restoration above keeps the source, so the two paths differ on purpose.
   h.service.openSession(source);
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), successor);
