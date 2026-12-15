@@ -945,8 +945,10 @@ export function GroupChatPage({
       const addedMembers: GroupMember[] = [];
       let addedAny = false;
       try {
-        const nextDefaultCwd = options?.updatedDefaultCwd?.trim();
-        if (nextDefaultCwd !== undefined && nextDefaultCwd.length > 0) {
+        // Trim only decides whether the user set a directory; the value itself may contain
+        // spaces that belong to the path.
+        const nextDefaultCwd = options?.updatedDefaultCwd;
+        if (nextDefaultCwd !== undefined && nextDefaultCwd.trim().length > 0) {
           await groupStore.updateRoom({ roomId: currentRoomId, defaultCwd: nextDefaultCwd });
         }
         for (const entry of entries) {

@@ -264,8 +264,9 @@ export function apply(ctx: Context): void {
             chatHandoff !== undefined &&
             !isRemoteSession &&
             ctx.sessions.subagentAddress(sessionId) === undefined;
-          const openSessionById = (targetSessionId: string): void => {
-            ctx.uiWorkspace.openSession(targetSessionId as SessionId);
+          const openSessionById = (targetSessionId: string, original?: boolean): void => {
+            // Forward `original`: the handoff divider must open the source Thread itself.
+            ctx.uiWorkspace.openSession(targetSessionId as SessionId, undefined, original);
           };
           return {
             connection: ctx.get("connection") as ConnectionHandle,

@@ -463,7 +463,8 @@ export interface ChatViewInjected {
     read: () => ChatScrollPosition | null;
   };
   forkAt?: ((seq: number) => Promise<void>) | undefined;
-  openSession: (sessionId: string) => void;
+  /** `original` asks for the Thread itself instead of following a handoff continuation. */
+  openSession: (sessionId: string, original?: boolean) => void;
   handoff?: ((input: ChatHandoffInput) => Promise<void>) | undefined;
   handoffHistory?:
     ((sessionId: string, beforeTurn?: number) => Promise<ThreadHandoffHistoryPage>) | undefined;
