@@ -490,7 +490,7 @@ function ShareThisComputerPanel({
             <span className={css.meta}>{t("connectDevices.remote.tunnel")}</span>
             <a
               className={css.link}
-              href="https://github.com/BytePioneer-AI/codex-host/blob/main/docs/product/web-remote-access.md"
+              href="https://github.com/xuchangzhen/codex-host/blob/custom/daily/docs/product/web-remote-access.md"
               target="_blank"
               rel="noreferrer"
             >

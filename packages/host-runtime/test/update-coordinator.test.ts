@@ -172,7 +172,7 @@ function release(version = "1.2.3"): CodexhostLatestRelease {
   return {
     version,
     releaseNotes: `Release ${version}`,
-    releaseNotesUrl: `https://github.com/BytePioneer-AI/codex-host/releases/tag/v${version}`,
+    releaseNotesUrl: `https://github.com/xuchangzhen/codex-host/releases/tag/v${version}`,
     assets: [],
   };
 }
@@ -242,7 +242,7 @@ describe("Host update coordinator", () => {
     });
   });
 
-  it("falls back to the npm registry when GitHub Release discovery is rate-limited", async () => {
+  it("does not fall back to upstream npm registry or CNB when GitHub Release discovery fails", async () => {
     const fixture = await npmFixture();
     discovery.cli.mockResolvedValue(null);
     discovery.http.mockRejectedValue(
@@ -264,183 +264,13 @@ describe("Host update coordinator", () => {
     expect(updateCheckResultSchema.parse(result)).toMatchObject({
       currentVersion: "1.2.2",
       installation: "npm",
-      latestVersion: "1.3.0",
-      updateAvailable: true,
-      installationAvailable: true,
-      releaseNotes: null,
-      releaseNotesUrl: null,
-      error: null,
+      latestVersion: null,
+      updateAvailable: false,
+      installationAvailable: false,
+      error: "GitHub latest Release request failed with HTTP 403",
     });
-    expect(npmRegistry.latest).toHaveBeenCalledWith(
-      fixture.environment.CODEXHOST_NPM_NODE_PATH,
-      fixture.environment.CODEXHOST_NPM_CLI_PATH,
-    );
-    expect(npmRegistry.installable).toHaveBeenCalledWith(
-      expect.objectContaining({ version: "1.3.0" }),
-    );
-  });
-
-  it("discovers updates purely via CNB mirror when GitHub CLI and API are unreachable", async () => {
-    const fixture = await macFixture();
-    const bytes = Buffer.from("cnb-dmg-bytes");
-    discovery.cli.mockResolvedValue(null);
-    discovery.http.mockRejectedValue(new Error("ECONNREFUSED api.github.com"));
-    discovery.cnb.mockResolvedValueOnce({
-      version: "1.2.3",
-      tagName: "v1.2.3",
-      publishedAt: "2026-12-13T00:00:00.000Z",
-      releaseNotes: "CNB Release 1.2.3",
-      releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
-      assets: [
-        {
-          name: "codexhost-1.2.3-macos-arm64.dmg",
-          size: bytes.length,
-          digest: `sha256:${digest(bytes)}`,
-          downloadUrl:
-            "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
-          alternateDownloadUrls: [
-            "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
-          ],
-        },
-      ],
-    });
-    const coordinator = createHostUpdateCoordinator({
-      ...fixture,
-      platform: "darwin",
-      architecture: "arm64",
-    });
-    const result = await coordinator.check();
-    expect(updateCheckResultSchema.parse(result)).toMatchObject({
-      currentVersion: "1.2.2",
-      installation: "macos-dmg",
-      latestVersion: "1.2.3",
-      updateAvailable: true,
-      installationAvailable: true,
-      releaseNotes: "CNB Release 1.2.3",
-      error: null,
-    });
-  });
-
-  it("uses candidate.version as freshness baseline in start() so lagging CNB does not mark candidate stale", async () => {
-    const fixture = await npmFixture();
-    // Installed = 1.2.2, CNB = 1.2.5 (lagging), GitHub = 1.3.0 (newest).
-    discovery.cli.mockResolvedValue(null);
-    discovery.http.mockResolvedValueOnce(release("1.3.0"));
-    discovery.cnb.mockRejectedValueOnce(new Error("CNB temporarily unavailable"));
-
-    const coordinator = createHostUpdateCoordinator({
-      ...fixture,
-      platform: "darwin",
-      architecture: "arm64",
-    });
-
-    const checked = await coordinator.check();
-    expect(checked).toMatchObject({
-      currentVersion: "1.2.2",
-      latestVersion: "1.3.0",
-      updateAvailable: true,
-      installationAvailable: true,
-    });
-
-    // During start(), CNB responds immediately with 1.2.5 (> installed 1.2.2, < candidate 1.3.0)
-    // while GitHub responds slightly slower with 1.3.0.
-    discovery.cnb.mockResolvedValueOnce(release("1.2.5"));
-    discovery.http.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      return release("1.3.0");
-    });
-
-    const started = await coordinator.start();
-    expect(started.status).toMatchObject({
-      version: "1.3.0",
-      installation: "npm",
-    });
-    await vi.waitFor(async () => {
-      expect((await coordinator.status()).status?.phase).toBe("prepared");
-    });
-  });
-
-  it("converges check() and start() symmetrically even when GitHub returns an older version faster than CNB", async () => {
-    const fixture = await npmFixture();
-    // Installed = 1.2.2, GitHub = 1.2.2 (faster), CNB = 1.3.0 (slightly slower).
-    discovery.cli.mockResolvedValue(null);
-    discovery.http.mockResolvedValueOnce(release("1.2.2")).mockResolvedValueOnce(release("1.2.2"));
-    const slowCnb = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-      return release("1.3.0");
-    };
-    discovery.cnb.mockImplementationOnce(slowCnb).mockImplementationOnce(slowCnb);
-
-    const coordinator = createHostUpdateCoordinator({
-      ...fixture,
-      platform: "darwin",
-      architecture: "arm64",
-    });
-
-    await expect(coordinator.check()).resolves.toMatchObject({
-      currentVersion: "1.2.2",
-      latestVersion: "1.3.0",
-      updateAvailable: true,
-      installationAvailable: true,
-    });
-
-    const started = await coordinator.start();
-    expect(started.status).toMatchObject({
-      version: "1.3.0",
-      installation: "npm",
-    });
-    await vi.waitFor(async () => {
-      expect((await coordinator.status()).status?.phase).toBe("prepared");
-    });
-  });
-
-  it("does not fall back to npm dist-tags.latest when CNB returns a formal release equal to the installed version", async () => {
-    const fixture = await npmFixture();
-    discovery.cli.mockResolvedValue(null);
-    discovery.http.mockRejectedValue(
-      new Error("GitHub latest Release request failed with HTTP 403"),
-    );
-    discovery.cnb.mockResolvedValueOnce(release("1.2.2"));
-    npmRegistry.latest.mockImplementationOnce((nodePath, npmCliPath) =>
-      npmRegistry.realLatest!(nodePath, npmCliPath, async () => ({
-        code: 0,
-        stdout: "1.3.0\n",
-        stderr: "",
-      })),
-    );
-    try {
-      const coordinator = createHostUpdateCoordinator({
-        ...fixture,
-        platform: "darwin",
-        architecture: "arm64",
-      });
-      const result = await coordinator.check();
-      expect(updateCheckResultSchema.parse(result)).toMatchObject({
-        currentVersion: "1.2.2",
-        installation: "npm",
-        latestVersion: "1.2.2",
-        updateAvailable: false,
-        installationAvailable: false,
-        error: null,
-      });
-      expect(npmRegistry.latest).not.toHaveBeenCalled();
-
-      // When BOTH GitHub and CNB fail, npm fallback still resolves the release.
-      discovery.cnb.mockRejectedValueOnce(new Error("CNB unavailable"));
-      const fallbackResult = await coordinator.check();
-      expect(updateCheckResultSchema.parse(fallbackResult)).toMatchObject({
-        currentVersion: "1.2.2",
-        installation: "npm",
-        latestVersion: "1.3.0",
-        updateAvailable: true,
-        installationAvailable: true,
-        error: null,
-      });
-      expect(npmRegistry.latest).toHaveBeenCalledOnce();
-    } finally {
-      npmRegistry.latest.mockReset();
-      npmRegistry.latest.mockResolvedValue(null);
-    }
+    expect(npmRegistry.latest).not.toHaveBeenCalled();
+    expect(discovery.cnb).not.toHaveBeenCalled();
   });
 
   it("does not fall back to the npm registry for native installations", async () => {
@@ -657,14 +487,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -921,14 +751,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -1013,14 +843,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -1066,14 +896,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -1145,14 +975,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),

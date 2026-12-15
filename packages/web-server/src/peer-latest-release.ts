@@ -8,7 +8,6 @@ import * as c from "@codexhost/shared-contracts";
 import {
   CODEXHOST_LATEST_RELEASE_URL,
   compareSemanticVersions,
-  fetchLatestCnbRelease,
   raceReleaseDiscovery,
 } from "@codexhost/update-manager";
 
@@ -166,7 +165,7 @@ export class PeerLatestReleaseCache {
       }
     }
 
-    // 2. Fallback: dual-source GitHub Releases + CNB manifest race (covers source checkouts / legacy local host).
+    // 2. Fallback: GitHub Releases lookup on xuchangzhen/codex-host (covers source checkouts / legacy local host).
     if (resolved === null && !this.options.disableGitHubFallback) {
       try {
         const fetched = await this.fetchRemoteLatestVersion();
@@ -207,14 +206,6 @@ export class PeerLatestReleaseCache {
           const version = await this.fetchGitHubLatestVersion(fetchImpl, signal);
           if (version === null) {
             throw new Error("GitHub latest release returned no usable stable version");
-          }
-          return version;
-        },
-        fetchCnb: async (signal) => {
-          const release = await fetchLatestCnbRelease({ fetch: fetchImpl, signal });
-          const version = normalizeStableVersion(release.version);
-          if (version === null) {
-            throw new Error("CNB latest release returned no usable stable version");
           }
           return version;
         },

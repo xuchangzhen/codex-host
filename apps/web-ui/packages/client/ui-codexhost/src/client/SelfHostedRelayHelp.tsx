@@ -36,9 +36,7 @@ export function SelfHostedRelayHelp({
               <li>{t("connectDevices.selfRelay.ports")}</li>
               <li>
                 {t("connectDevices.selfRelay.docker")}
-                <code>
-                  git clone https://github.com/BytePioneer-AI/codex-host.git /opt/codexhost
-                </code>
+                <code>git clone https://github.com/xuchangzhen/codex-host.git /opt/codexhost</code>
                 <code>cd /opt/codexhost/packages/remote-relay/deploy</code>
                 <code>{t("connectDevices.selfRelay.replaceDomain")}</code>
                 <code>echo "RELAY_DOMAIN=example.com" &gt; .env</code>
@@ -51,7 +49,7 @@ export function SelfHostedRelayHelp({
         )}
         <a
           className={css.link}
-          href="https://github.com/BytePioneer-AI/codex-host/blob/main/docs/product/self-hosted-relay.md"
+          href="https://github.com/xuchangzhen/codex-host/blob/custom/daily/docs/product/self-hosted-relay.md"
           target="_blank"
           rel="noreferrer"
         >

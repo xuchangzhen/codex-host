@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CODEXHOST_CNB_LATEST_MANIFEST_URL,
   CODEXHOST_LATEST_RELEASE_URL,
+  OFFICIAL_CNB_REPO,
+  OFFICIAL_GITHUB_REPO,
   downloadArtifact,
   fetchLatestRelease,
   fetchWithAllowedRedirects,
@@ -222,7 +224,9 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
       "https://github.com/xuchangzhen/codex-host/releases/tag/v1.3.0",
     );
 
-    const selected = selectInstallerReleaseArtifact(parsed, "macos-arm64");
+    const selected = selectInstallerReleaseArtifact(parsed, "macos-arm64", {
+      cnbRepo: OFFICIAL_CNB_REPO,
+    });
     expect(selected.source).toEqual({
       url: "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
       alternateUrls: [
@@ -271,6 +275,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     const release = await fetchLatestRelease({
       fetch: fetchImpl,
       currentVersion: "1.2.0",
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
       freshnessWaitMs: 400,
     });
     expect(release.version).toBe("1.3.0");
@@ -298,6 +303,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     const release = await fetchLatestRelease({
       fetch: fetchImpl,
       currentVersion: "1.2.0",
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
       freshnessWaitMs: 400,
     });
     expect(release.version).toBe("1.3.0");
@@ -331,6 +337,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     const release = await fetchLatestRelease({
       fetch: fetchImpl,
       currentVersion: "1.2.0",
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
       freshnessWaitMs: 60,
     });
     expect(githubAborted).toBe(true);
@@ -361,6 +368,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     // Overall timeoutMs (60ms) fires during the 500ms freshness window after CNB already resolved at 20ms.
     const timedRelease = await fetchLatestRelease({
       fetch: fetchImpl,
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
       timeoutMs: 60,
       freshnessWaitMs: 500,
     });
@@ -373,6 +381,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     await expect(
       fetchLatestRelease({
         fetch: fetchImpl,
+        cnbMirror: { repo: OFFICIAL_CNB_REPO },
         signal: userAbort.signal,
         freshnessWaitMs: 500,
       }),
@@ -397,6 +406,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     const release = await fetchLatestRelease({
       fetch: fetchImpl,
       currentVersion: "1.2.0",
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
       freshnessWaitMs: 500,
     });
     expect(release.version).toBe("1.3.0");
@@ -426,6 +436,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     const release = await fetchLatestRelease({
       fetch: fetchImpl,
       currentVersion: "1.2.0",
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
       freshnessWaitMs: 60,
     });
     expect(release.version).toBe("1.2.0");
@@ -478,8 +489,14 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
       throw new Error(`unexpected URL: ${url}`);
     }) as unknown as typeof fetch;
 
-    const discovered = await fetchLatestRelease({ fetch: fetchImpl, currentVersion: "1.2.0" });
-    const selected = selectInstallerReleaseArtifact(discovered, "macos-arm64");
+    const discovered = await fetchLatestRelease({
+      fetch: fetchImpl,
+      currentVersion: "1.2.0",
+      cnbMirror: { repo: OFFICIAL_CNB_REPO },
+    });
+    const selected = selectInstallerReleaseArtifact(discovered, "macos-arm64", {
+      cnbRepo: OFFICIAL_CNB_REPO,
+    });
     const destination = path.join(root, "update.dmg");
     const result = await downloadArtifact(selected.source, destination, undefined, {
       fetch: fetchImpl,
@@ -492,6 +509,38 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
       finalUrl: "https://asset.cnb.cool/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     });
     expect(await readFile(destination)).toEqual(bytes);
+  });
+
+  it("queries only GitHub xuchangzhen/codex-host by default without calling CNB or upstream repos", async () => {
+    const requestedUrls: string[] = [];
+    const bytes = Buffer.from("self-hosted-binary");
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url === CODEXHOST_LATEST_RELEASE_URL) {
+        return new Response(
+          JSON.stringify(githubReleasePayload("1.3.0", OFFICIAL_GITHUB_REPO, bytes)),
+          {
+            status: 200,
+          },
+        );
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const release = await fetchLatestRelease({
+      fetch: fetchImpl,
+      currentVersion: "1.2.0",
+    });
+    expect(requestedUrls).toEqual([
+      "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest",
+    ]);
+    expect(release.assets[0]?.alternateDownloadUrls).toBeUndefined();
+    const selected = selectInstallerReleaseArtifact(release, "macos-arm64");
+    expect(selected.source.url).toBe(
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+    );
+    expect(selected.source.alternateUrls).toBeUndefined();
   });
 
   it("never enables CNB mirror for non-official custom GitHub repositories", async () => {

@@ -2,14 +2,12 @@
 set -euo pipefail
 
 # CodexHost macOS one-line installer.
-# Downloads the latest verified DMG (via the official gateway/CNB mirrors with
-# GitHub fallback), installs codexhost.app into /Applications (or ~/Applications
-# if /Applications is not writable), and clears com.apple.quarantine without
-# requiring sudo or touching your Keychain.
+# Downloads the latest verified DMG from xuchangzhen/codex-host GitHub Releases,
+# installs codexhost.app into /Applications (or ~/Applications if /Applications
+# is not writable), and clears com.apple.quarantine without requiring sudo or
+# touching your Keychain.
 
 OFFICIAL_REPO="xuchangzhen/codex-host"
-EXT_STATS_BASE_URL="https://ext-stats.chost.dev"
-CNB_BASE_URL="https://cnb.cool/${OFFICIAL_REPO}/-/releases"
 
 REPO="${CODEXHOST_RELEASE_REPO:-$OFFICIAL_REPO}"
 VERSION="${CODEXHOST_VERSION:-}"
@@ -23,10 +21,6 @@ BACKUP_APP=""
 die() {
   echo "codexhost install: $*" >&2
   exit 1
-}
-
-is_official_repo() {
-  [[ "$REPO" == "$OFFICIAL_REPO" ]]
 }
 
 is_valid_version() {
@@ -321,34 +315,6 @@ resolve_version() {
   local tag=""
   local version=""
 
-  if is_official_repo; then
-    if fetch_metadata "${EXT_STATS_BASE_URL}/release/latest.json" "$tmp_meta"; then
-      tag="$(extract_json_string_field "$tmp_meta" "tagName")"
-      version="${tag#v}"
-      if is_valid_version "$version"; then
-        if [[ -n "$cache_file" ]]; then
-          cp "$tmp_meta" "$cache_file"
-        fi
-        rm -f "$tmp_meta"
-        echo "$version"
-        return
-      fi
-    fi
-
-    if fetch_metadata "${CNB_BASE_URL}/latest/download/release-manifest.json" "$tmp_meta"; then
-      tag="$(extract_json_string_field "$tmp_meta" "tagName")"
-      version="${tag#v}"
-      if is_valid_version "$version"; then
-        if [[ -n "$cache_file" ]]; then
-          cp "$tmp_meta" "$cache_file"
-        fi
-        rm -f "$tmp_meta"
-        echo "$version"
-        return
-      fi
-    fi
-  fi
-
   if fetch_metadata "https://api.github.com/repos/${REPO}/releases/latest" "$tmp_meta"; then
     tag="$(extract_json_string_field "$tmp_meta" "tag_name")"
     version="${tag#v}"
@@ -403,24 +369,6 @@ resolve_expected_sha256() {
     fi
   fi
 
-  if is_official_repo; then
-    if [[ -z "$cached_manifest" || ! -f "$cached_manifest" ]]; then
-      if fetch_metadata "${EXT_STATS_BASE_URL}/release/latest.json" "$manifest_file"; then
-        if sha="$(extract_sha256_from_manifest "$manifest_file" "$dmg_name" "$tag" "1")"; then
-          echo "$sha"
-          return 0
-        fi
-      fi
-    fi
-
-    if fetch_metadata "${CNB_BASE_URL}/download/${tag}/release-manifest.json" "$manifest_file"; then
-      if sha="$(extract_sha256_from_manifest "$manifest_file" "$dmg_name" "$tag" "0")"; then
-        echo "$sha"
-        return 0
-      fi
-    fi
-  fi
-
   if fetch_metadata "https://github.com/${REPO}/releases/download/${tag}/release-manifest.json" "$manifest_file"; then
     if sha="$(extract_sha256_from_manifest "$manifest_file" "$dmg_name" "$tag" "0")"; then
       echo "$sha"
@@ -451,17 +399,9 @@ download_and_verify_dmg() {
   local actual_sha=""
   local last_error=""
 
-  if is_official_repo; then
-    urls=(
-      "${EXT_STATS_BASE_URL}/dl/${tag}/${dmg_name}"
-      "${CNB_BASE_URL}/download/${tag}/${dmg_name}"
-      "https://github.com/${REPO}/releases/download/${tag}/${dmg_name}"
-    )
-  else
-    urls=(
-      "https://github.com/${REPO}/releases/download/${tag}/${dmg_name}"
-    )
-  fi
+  urls=(
+    "https://github.com/${REPO}/releases/download/${tag}/${dmg_name}"
+  )
 
   total="${#urls[@]}"
   for url in "${urls[@]}"; do

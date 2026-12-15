@@ -327,13 +327,9 @@ export function selectInstallerReleaseArtifact(
     "GitHub repository",
   );
   const cnbRepo =
-    options.cnbRepo === null
+    options.cnbRepo === null || options.cnbRepo === undefined
       ? null
-      : options.cnbRepo !== undefined
-        ? validateRepoSlug(options.cnbRepo, "CNB repository")
-        : githubRepo === OFFICIAL_GITHUB_REPO
-          ? OFFICIAL_CNB_REPO
-          : null;
+      : validateRepoSlug(options.cnbRepo, "CNB repository");
   const name = expectedInstallerAssetName(release.version, target);
   const matches = release.assets.filter((asset) => asset.name === name);
   if (matches.length !== 1) throw new Error(`GitHub Release must contain exactly one ${name}`);

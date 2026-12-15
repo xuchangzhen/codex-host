@@ -309,4 +309,36 @@ describe("exact-commit CI release gate", () => {
     });
     await expect(verifyRelease(input)).rejects.toThrow("not successful");
   });
+
+  it("supports custom default branches such as custom/daily across metadata, CI, and verification", async () => {
+    const f = await repository();
+    await f.git("update-ref", "refs/remotes/origin/custom/daily", f.sha);
+    const customCi = ci({ head_sha: f.sha, head_branch: "custom/daily" });
+    const github = githubFixture(f.sha);
+    github.rest.actions.listWorkflowRuns.mockResolvedValue({ data: [customCi.run] });
+    github.rest.actions.listJobsForWorkflowRun.mockResolvedValue({ data: customCi.jobs });
+
+    const resolved = await resolveRelease({
+      ...f,
+      repo,
+      github,
+      defaultBranch: "custom/daily",
+    });
+    expect(resolved).toMatchObject({ sha: f.sha, ciRunId: 42, ciSkipped: false });
+
+    const verified = await verifyRelease({
+      github,
+      repo,
+      tag: f.tag,
+      sha: f.sha,
+      tagObjectSha: oldHead,
+      ciRunId: 42,
+      ciRunAttempt: 1,
+      defaultBranch: "custom/daily",
+    });
+    expect(verified).toMatchObject({ ciRunId: 42 });
+    expect(github.rest.repos.compareCommits).toHaveBeenCalledWith(
+      expect.objectContaining({ base: f.sha, head: "custom/daily" }),
+    );
+  });
 });

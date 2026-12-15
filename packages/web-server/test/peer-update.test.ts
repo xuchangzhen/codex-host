@@ -218,126 +218,26 @@ it("caches latest formal release across callers, reuses local update check, and 
   });
   assert.equal(await offlineInstalledCache.resolve(), "0.38.0");
 
-  // 4. CNB fallback resolves latest version when GitHub is unreachable, and prefers newer GitHub within freshness window.
-  const cnbFallbackCache = new PeerLatestReleaseCache({
+  // 4. Remote lookup queries only xuchangzhen/codex-host GitHub Releases without falling back to CNB.
+  const requestedRemoteUrls: string[] = [];
+  const githubOnlyCache = new PeerLatestReleaseCache({
     now: () => currentTime,
     freshnessWaitMs: 50,
     fetchImpl: (async (input: string | URL | Request) => {
       const url = String(input);
-      if (url.includes("api.github.com")) {
+      requestedRemoteUrls.push(url);
+      if (url === "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest") {
         throw new Error("ECONNREFUSED api.github.com");
-      }
-      if (url.includes("cnb.cool")) {
-        return new Response(
-          JSON.stringify({
-            schemaVersion: 1,
-            tagName: "v0.45.0",
-            version: "0.45.0",
-            name: "codexhost 0.45.0",
-            body: "CNB notes",
-            publishedAt: "2026-12-13T00:00:00.000Z",
-            prerelease: false,
-            assets: [],
-          }),
-          { status: 200 },
-        );
       }
       throw new Error(`unexpected url: ${url}`);
     }) as typeof fetch,
   });
-  assert.equal(await cnbFallbackCache.resolve(), "0.45.0");
+  assert.equal(await githubOnlyCache.resolve(), null);
+  assert.deepEqual(requestedRemoteUrls, [
+    "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest",
+  ]);
 
-  const freshnessCache = new PeerLatestReleaseCache({
-    now: () => currentTime,
-    freshnessWaitMs: 400,
-    fetchImpl: (async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("cnb.cool")) {
-        return new Response(
-          JSON.stringify({
-            schemaVersion: 1,
-            tagName: "v0.45.0",
-            version: "0.45.0",
-            name: "codexhost 0.45.0",
-            body: "CNB notes",
-            publishedAt: "2026-12-13T00:00:00.000Z",
-            prerelease: false,
-            assets: [],
-          }),
-          { status: 200 },
-        );
-      }
-      await sleep(30);
-      return new Response(
-        JSON.stringify({
-          draft: false,
-          prerelease: false,
-          tag_name: "v0.46.0",
-        }),
-        { status: 200 },
-      );
-    }) as typeof fetch,
-  });
-  assert.equal(await freshnessCache.resolve(), "0.46.0");
-
-  // 5. Monotonicity: once confirmed at 0.46.0, a later lagging CNB (0.45.0) while GitHub fails must not downgrade cache
-  //    and must retry after failureTtlMs (not full ttlMs).
-  let allowGitHub = true;
-  let monotonicAttempts = 0;
-  let monotonicNotifications = 0;
-  const monotonicCache = new PeerLatestReleaseCache({
-    now: () => currentTime,
-    ttlMs: 60_000,
-    failureTtlMs: 5_000,
-    freshnessWaitMs: 50,
-    onUpdated: () => {
-      monotonicNotifications += 1;
-    },
-    fetchImpl: (async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.includes("api.github.com")) {
-        monotonicAttempts += 1;
-        if (!allowGitHub) throw new Error("GitHub temporarily unavailable");
-        return new Response(
-          JSON.stringify({
-            draft: false,
-            prerelease: false,
-            tag_name: "v0.46.0",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          schemaVersion: 1,
-          tagName: "v0.45.0",
-          version: "0.45.0",
-          name: "codexhost 0.45.0",
-          body: "Lagging CNB",
-          publishedAt: "2026-12-13T00:00:00.000Z",
-          prerelease: false,
-          assets: [],
-        }),
-        { status: 200 },
-      );
-    }) as typeof fetch,
-  });
-
-  assert.equal(await monotonicCache.resolve(), "0.46.0");
-  assert.equal(monotonicNotifications, 1);
-
-  allowGitHub = false;
-  currentTime += 65_000;
-  assert.equal(await monotonicCache.resolve(), "0.46.0");
-  assert.equal(monotonicNotifications, 1);
-  assert.equal(monotonicAttempts, 2);
-
-  // Because the stale CNB downgrade was not recorded as a successful refresh, advancing past failureTtlMs triggers retry.
-  currentTime += 6_000;
-  assert.equal(await monotonicCache.resolve(), "0.46.0");
-  assert.equal(monotonicAttempts, 3);
-
-  // 6. Monotonicity (local check): once confirmed at 0.46.0, a later lagging local check (0.45.0)
+  // 5. Monotonicity (local check): once confirmed at 0.46.0, a later lagging local check (0.45.0)
   //    must not downgrade confirmedVersion/cachedVersion and must retry after failureTtlMs.
   let localReportedLatest = "0.46.0";
   let localMonotonicCalls = 0;
@@ -381,90 +281,6 @@ it("caches latest formal release across callers, reuses local update check, and 
   assert.equal(await localMonotonicCache.resolve(), "0.46.0");
   assert.equal(localMonotonicCalls, 3);
   assert.equal(localMonotonicNotifications, 1);
-
-  // 7. Monotonicity (GitHub 304): when GitHub cached 0.45.0 ETag while CNB won with 0.46.0,
-  //    a later CNB failure + GitHub 304 must not downgrade cache and must retry after failureTtlMs.
-  let cnbAvailable = true;
-  let github304Attempts = 0;
-  let github304Notifications = 0;
-  let githubUpgraded = false;
-  const github304Cache = new PeerLatestReleaseCache({
-    now: () => currentTime,
-    ttlMs: 60_000,
-    failureTtlMs: 5_000,
-    freshnessWaitMs: 200,
-    onUpdated: () => {
-      github304Notifications += 1;
-    },
-    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes("api.github.com")) {
-        github304Attempts += 1;
-        const headers = new Headers(init?.headers);
-        if (githubUpgraded) {
-          return new Response(
-            JSON.stringify({
-              draft: false,
-              prerelease: false,
-              tag_name: "v0.46.0",
-            }),
-            { status: 200, headers: { etag: '"etag-v0.46.0"' } },
-          );
-        }
-        if (headers.get("if-none-match") === '"etag-v0.45.0"') {
-          return new Response(null, { status: 304, headers: { etag: '"etag-v0.45.0"' } });
-        }
-        return new Response(
-          JSON.stringify({
-            draft: false,
-            prerelease: false,
-            tag_name: "v0.45.0",
-          }),
-          { status: 200, headers: { etag: '"etag-v0.45.0"' } },
-        );
-      }
-      if (!cnbAvailable) {
-        throw new Error("CNB unavailable");
-      }
-      return new Response(
-        JSON.stringify({
-          schemaVersion: 1,
-          tagName: "v0.46.0",
-          version: "0.46.0",
-          name: "codexhost 0.46.0",
-          body: "CNB 0.46.0",
-          publishedAt: "2026-12-13T00:00:00.000Z",
-          prerelease: false,
-          assets: [],
-        }),
-        { status: 200 },
-      );
-    }) as typeof fetch,
-  });
-
-  // First refresh: GitHub returns 200 v0.45.0 (cached in ETag) while CNB returns v0.46.0 -> confirms 0.46.0.
-  assert.equal(await github304Cache.resolve(), "0.46.0");
-  assert.equal(github304Attempts, 1);
-  assert.equal(github304Notifications, 1);
-
-  // Second refresh: CNB fails and GitHub returns 304 (delivering cached 0.45.0) -> must keep 0.46.0.
-  cnbAvailable = false;
-  currentTime += 65_000;
-  assert.equal(await github304Cache.resolve(), "0.46.0");
-  assert.equal(github304Attempts, 2);
-  assert.equal(github304Notifications, 1);
-
-  // Third refresh after failureTtlMs (not full ttlMs) retries GitHub and recovers once GitHub serves 0.46.0.
-  githubUpgraded = true;
-  currentTime += 6_000;
-  assert.equal(await github304Cache.resolve(), "0.46.0");
-  assert.equal(github304Attempts, 3);
-  assert.equal(github304Notifications, 1);
-
-  // Now that refresh succeeded, another call after failureTtlMs (within ttlMs) uses cache without fetching.
-  currentTime += 6_000;
-  assert.equal(await github304Cache.resolve(), "0.46.0");
-  assert.equal(github304Attempts, 3);
 });
 
 it("enforces strict validation, active-task protection, and idempotency on /api/peer/v1/update", async (t) => {
@@ -959,10 +775,13 @@ it("falls back to Path C graceful degradation for legacy non-SSH peers returning
   assert.equal(parsed.currentVersion, "0.35.0");
   assert.equal(parsed.targetVersion, "0.38.0");
   assert.equal(parsed.recommendedCommand, "codexhost update");
-  assert.equal(parsed.fallbackCommand, "npm install -g @codexhost/cli@latest");
+  assert.equal(
+    parsed.fallbackCommand,
+    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash",
+  );
 });
 
-it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 404 and guards version input", async (t) => {
+it("degrades legacy SSH peers returning 404 to self-hosted instructions without falling back to upstream npm @codexhost/cli", async (t) => {
   // 1. Verify SSH remote command builder & strict version validation prevent command injection.
   const cmd = buildRemoteUpgradeCommand("0.38.0", "/srv/codexhost data");
   assert.ok(cmd.includes("'@codexhost/cli@0.38.0'"));
@@ -980,13 +799,11 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
     /Invalid upgrade version specifier/u,
   );
 
-  // 2. Full Path B integration through PeerHostManager with hermetic SSH mocks.
-  const root = mkdtempSync(join(tmpdir(), "peer-upgrade-path-b-"));
-  let remoteVersion = "0.36.0";
-  let remoteToken = "ssh-token-v1";
-  let epoch = randomUUID();
+  // 2. Legacy SSH peers returning 404 must degrade to unsupported-legacy instead of installing upstream @codexhost/cli.
+  const root = mkdtempSync(join(tmpdir(), "peer-upgrade-legacy-ssh-"));
+  const remoteToken = "ssh-token-v1";
+  const epoch = randomUUID();
   let sshUpgradeCalls = 0;
-  let lastUpgradedVersion: string | undefined;
   const openStreams = new Set<ServerResponse>();
 
   const remoteServer = createServer((req, res) => {
@@ -998,7 +815,7 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
     if (url.pathname === "/api/peer/v1/manifest") {
       res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
-          version: remoteVersion,
+          version: "0.36.0",
           epoch,
           platform: "linux",
           hostname: "us-vps",
@@ -1018,48 +835,13 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
       );
       return;
     }
-    if (url.pathname === "/api/ch/v1/rpc") {
-      res.writeHead(200, { "content-type": "application/json" }).end(
-        JSON.stringify({
-          result: {
-            currentVersion: remoteVersion,
-            installation: "npm",
-            latestVersion: "0.38.0",
-            updateAvailable: remoteVersion !== "0.38.0",
-            installationAvailable: true,
-            releaseNotes: null,
-            releaseNotesUrl: null,
-            status: null,
-            error: null,
-          },
-        }),
-      );
-      return;
-    }
-    // Legacy SSH peer has no /api/peer/v1/update -> 404 triggers Path B.
     res
       .writeHead(404, { "content-type": "application/json" })
       .end(JSON.stringify({ error: "Unknown peer endpoint" }));
   });
-
   remoteServer.listen(0, "127.0.0.1");
   await once(remoteServer, "listening");
   const remotePort = (remoteServer.address() as { port: number }).port;
-
-  const latestRelease = new PeerLatestReleaseCache({
-    disableGitHubFallback: true,
-    checkLocalUpdate: async () => ({
-      currentVersion: "0.38.0",
-      installation: "macos-dmg",
-      latestVersion: "0.38.0",
-      updateAvailable: false,
-      installationAvailable: false,
-      releaseNotes: null,
-      releaseNotesUrl: null,
-      status: null,
-      error: null,
-    }),
-  });
 
   const store = new PeerHostStore(new DataDir(root));
   store.save([
@@ -1092,7 +874,6 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
   }) as unknown as NonNullable<Parameters<typeof upgradeRemoteCodexhost>[1]>["spawnImpl"];
 
   const manager = new PeerHostManager(store, async () => [], new EventHub(root), {
-    latestRelease,
     sshRuntime: {
       spawnImpl: fakeTunnelSpawn,
       allocatePortImpl: async () => remotePort,
@@ -1104,23 +885,14 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
           port: remotePort,
           token: remoteToken,
           nodeId: "node-us-vps",
-          version: remoteVersion,
+          version: "0.36.0",
           platform: "linux",
           hostname: "us-vps",
         },
       }),
-      upgradeRemoteImpl: async (_config, opts) => {
+      upgradeRemoteImpl: async () => {
         sshUpgradeCalls += 1;
-        lastUpgradedVersion = opts?.version;
-        remoteVersion = "0.38.0";
-        remoteToken = "ssh-token-v2";
-        epoch = randomUUID();
-        return {
-          ok: true,
-          version: "0.38.0",
-          restarted: true,
-          message: "Upgraded @codexhost/cli (0.38.0)",
-        };
+        return { ok: true, version: "0.38.0", restarted: true, message: "should not run" };
       },
     },
   });
@@ -1145,7 +917,6 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
     await sleep(25);
   }
   assert.equal(listed!.peers[0]?.state, "connected");
-  assert.equal(listed!.peers[0]?.version, "0.36.0");
 
   const upgradeReply = await rpc.dispatch(
     c.REMOTE_PEERS_METHODS.upgrade,
@@ -1154,178 +925,10 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
   );
   assert.equal(upgradeReply.ok, true);
   const upgradeVal = c.remotePeerUpgradeResultSchema.parse(upgradeReply.value);
-  assert.equal(upgradeVal.status, "started");
-  assert.equal(upgradeVal.path, "ssh");
-
-  // Wait for SSH upgrade + reconnect to complete.
-  for (let i = 0; i < 100; i++) {
-    listed = (await rpc.dispatch(c.REMOTE_PEERS_METHODS.list, { args: {} }, authCtx))
-      .value as c.RemotePeerListResult;
-    if (listed!.peers[0]?.upgrade?.phase === "succeeded") break;
-    await sleep(30);
-  }
-
-  assert.equal(sshUpgradeCalls, 1);
-  // SSH fallback always installs npm `latest` rather than pinning cached latestVersion.
-  assert.equal(lastUpgradedVersion, undefined);
-  assert.equal(listed!.peers[0]?.upgrade?.phase, "succeeded");
-  assert.equal(listed!.peers[0]?.upgrade?.path, "ssh");
-  assert.equal(listed!.peers[0]?.upgrade?.updatedVersion, "0.38.0");
-  assert.equal(listed!.peers[0]?.version, "0.38.0");
+  assert.equal(upgradeVal.status, "unsupported-legacy");
   assert.equal(
-    c.isRemotePeerVersionOutdated(listed!.peers[0]?.version, listed!.latestVersion),
-    false,
+    upgradeVal.fallbackCommand,
+    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash",
   );
-});
-
-it("fails Path B SSH upgrade when reconnected peer still serves the old version and coalesces concurrent starts", async (t) => {
-  const root = mkdtempSync(join(tmpdir(), "peer-upgrade-path-b-verify-"));
-  const remoteToken = "ssh-verify-token";
-  const epoch = randomUUID();
-  let sshUpgradeCalls = 0;
-  const openStreams = new Set<ServerResponse>();
-
-  const remoteServer = createServer((req, res) => {
-    if (req.headers.authorization !== `Bearer ${remoteToken}`) {
-      res.writeHead(401).end();
-      return;
-    }
-    const url = new URL(req.url ?? "/", "http://localhost");
-    if (url.pathname === "/api/peer/v1/manifest") {
-      res.writeHead(200, { "content-type": "application/json" }).end(
-        JSON.stringify({
-          version: "0.36.0",
-          epoch,
-          platform: "linux",
-          hostname: "stale-vps",
-          homeDir: "/root",
-          nodeId: "node-stale-vps",
-          projects: [],
-        }),
-      );
-      return;
-    }
-    if (url.pathname === "/api/ch/v1/events") {
-      openStreams.add(res);
-      res.on("close", () => openStreams.delete(res));
-      res.writeHead(200);
-      res.write(
-        `${JSON.stringify({ type: "hello", version: 1, cursor: { epoch, sequence: 1 }, reset: true })}\n`,
-      );
-      return;
-    }
-    res
-      .writeHead(404, { "content-type": "application/json" })
-      .end(JSON.stringify({ error: "Unknown peer endpoint" }));
-  });
-  remoteServer.listen(0, "127.0.0.1");
-  await once(remoteServer, "listening");
-  const remotePort = (remoteServer.address() as { port: number }).port;
-
-  const store = new PeerHostStore(new DataDir(root));
-  store.save([
-    {
-      peerId: "stale-vps-ssh",
-      nodeId: "node-stale-vps",
-      name: "Stale VPS",
-      origin: "ssh://root@198.51.100.10:22",
-      token: remoteToken,
-      enabled: true,
-      transportKind: "ssh",
-      ssh: { host: "198.51.100.10", user: "root", port: 22, authMode: "key" },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ]);
-
-  const fakeTunnelSpawn = (() => {
-    const child = {
-      exitCode: null,
-      signalCode: null,
-      stderr: { on() {} },
-      once() {},
-      kill() {
-        (child as { exitCode: number | null }).exitCode = 0;
-        return true;
-      },
-    };
-    return child;
-  }) as unknown as NonNullable<Parameters<typeof upgradeRemoteCodexhost>[1]>["spawnImpl"];
-
-  const manager = new PeerHostManager(store, async () => [], new EventHub(root), {
-    upgradePoll: { intervalMs: 15, timeoutMs: 120, terminalClearMs: 60_000 },
-    sshRuntime: {
-      spawnImpl: fakeTunnelSpawn,
-      allocatePortImpl: async () => remotePort,
-      waitForReadyImpl: async () => true,
-      handshakeImpl: async () => ({
-        ok: true,
-        latencyMs: 5,
-        handshake: {
-          port: remotePort,
-          token: remoteToken,
-          nodeId: "node-stale-vps",
-          version: "0.36.0",
-          platform: "linux",
-          hostname: "stale-vps",
-        },
-      }),
-      upgradeRemoteImpl: async () => {
-        sshUpgradeCalls += 1;
-        await sleep(30);
-        // Simulate npm reporting 0.38.0 while the old service never restarted (manifest remains 0.36.0).
-        return {
-          ok: true,
-          version: "0.38.0",
-          restarted: true,
-          message: "Upgraded @codexhost/cli (0.38.0)",
-        };
-      },
-    },
-  });
-
-  t.after(() => {
-    manager.close();
-    for (const s of openStreams) s.destroy();
-    remoteServer.closeAllConnections();
-    remoteServer.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  const rpc = new RpcRegistry();
-  manager.register(rpc);
-  const authCtx = { local: true, credential: "local", release() {} };
-
-  let listed: c.RemotePeerListResult;
-  for (let i = 0; i < 60; i++) {
-    listed = (await rpc.dispatch(c.REMOTE_PEERS_METHODS.list, { args: {} }, authCtx))
-      .value as c.RemotePeerListResult;
-    if (listed.peers[0]?.state === "connected") break;
-    await sleep(20);
-  }
-
-  // Concurrent upgrade calls before tracked state is set must not spawn duplicate SSH installs.
-  const [first, second] = await Promise.all([
-    rpc.dispatch(c.REMOTE_PEERS_METHODS.upgrade, { args: { peerId: "stale-vps-ssh" } }, authCtx),
-    rpc.dispatch(c.REMOTE_PEERS_METHODS.upgrade, { args: { peerId: "stale-vps-ssh" } }, authCtx),
-  ]);
-  assert.equal(first.ok, true);
-  assert.equal(second.ok, true);
-  const statuses = [
-    c.remotePeerUpgradeResultSchema.parse(first.value).status,
-    c.remotePeerUpgradeResultSchema.parse(second.value).status,
-  ].sort();
-  assert.deepEqual(statuses, ["in-progress", "started"]);
-
-  for (let i = 0; i < 100; i++) {
-    listed = (await rpc.dispatch(c.REMOTE_PEERS_METHODS.list, { args: {} }, authCtx))
-      .value as c.RemotePeerListResult;
-    if (listed!.peers[0]?.upgrade?.phase === "failed") break;
-    await sleep(20);
-  }
-
-  assert.equal(sshUpgradeCalls, 1);
-  assert.equal(listed!.peers[0]?.upgrade?.phase, "failed");
-  assert.equal(listed!.peers[0]?.upgrade?.targetVersion, "0.38.0");
-  assert.match(listed!.peers[0]?.upgrade?.error ?? "", /0\.36\.0.*0\.38\.0/u);
+  assert.equal(sshUpgradeCalls, 0);
 });

@@ -21,10 +21,8 @@ import {
   createNpmReleaseAvailability,
   discoverActiveUpdateStatus,
   discoverRecentCompletedUpdateStatus,
-  fetchLatestCnbRelease,
   fetchLatestGitHubRelease,
   fetchLatestGitHubReleaseWithGitHubCli,
-  fetchLatestNpmRelease,
   fetchLatestRelease,
   isUpdateOperationActive,
   readRuntimeMetadata,
@@ -156,6 +154,7 @@ export function createHostUpdateCoordinator(
       timeoutMs: 15_000,
       ...(signal ? { signal } : {}),
       ...(currentVersion ? { currentVersion } : {}),
+      cnbMirror: false,
       fetchGitHub: async (githubSignal) => {
         const authenticated = await fetchLatestGitHubReleaseWithGitHubCli({
           ...(options.environment ? { environment: options.environment } : {}),
@@ -175,36 +174,18 @@ export function createHostUpdateCoordinator(
         lastEtagRelease = fetched;
         return fetched;
       },
-      fetchCnb: (cnbSignal) => fetchLatestCnbRelease({ signal: cnbSignal }),
     });
   };
 
   /**
-   * The stable version the npm registry advertises, when both formal release
-   * discovery sources (GitHub and CNB) are unavailable. Only npm installations
-   * can proceed without a formal Release; native ones still need it.
+   * Resolves the latest release solely from our GitHub repository (`xuchangzhen/codex-host`).
+   * Never falls back to the upstream npm `@codexhost/cli` registry or external mirrors.
    */
-  const npmFallbackRelease = async (
-    context: InstalledUpdateContext,
-    error: unknown,
-    signal?: AbortSignal,
-  ): Promise<CodexhostLatestRelease> => {
-    if (signal?.aborted) throw error;
-    if (context.installation.kind !== "npm") throw error;
-    const npm = context.installation.options;
-    const fallback = await fetchLatestNpmRelease(npm.nodePath, npm.npmCliPath);
-    if (!fallback) throw error;
-    return fallback;
-  };
-
   const resolveReleaseForContext = (
-    context: InstalledUpdateContext,
+    _context: InstalledUpdateContext,
     baselineVersion: string,
     signal?: AbortSignal,
-  ): Promise<CodexhostLatestRelease> =>
-    fetchLatest(baselineVersion, signal).catch((error) =>
-      npmFallbackRelease(context, error, signal),
-    );
+  ): Promise<CodexhostLatestRelease> => fetchLatest(baselineVersion, signal);
 
   let candidate: CodexhostLatestRelease | null = null;
   let currentStatusPath: string | null = null;

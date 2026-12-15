@@ -20,6 +20,7 @@ on:
   push:
     branches:
       - main
+      - custom/daily
 
 permissions:
   contents: read
@@ -291,11 +292,11 @@ jobs:
         with:
           toolchain: 1.97.1
 
-      # Reuse compiled dependencies; only main refreshes the cache so PRs cannot evict it.
+      # Reuse compiled dependencies; only default branch refreshes the cache so PRs cannot evict it.
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Install dependencies
         id: dependencies
@@ -380,11 +381,11 @@ jobs:
         with:
           toolchain: 1.97.1
 
-      # Reuse compiled dependencies; only main refreshes the cache so PRs cannot evict it.
+      # Reuse compiled dependencies; only default branch refreshes the cache so PRs cannot evict it.
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
       - name: Install dependencies
         id: dependencies

@@ -75,9 +75,9 @@ export interface LatestReleaseFetchOptions {
   timeoutMs?: number;
   /** Current installed SemVer (retained for compatibility). */
   currentVersion?: string | null;
-  /** Target GitHub repository (`owner/repo`). Non-official repos disable CNB unless `cnbMirror` is set. */
+  /** Target GitHub repository (`owner/repo`). Defaults to `xuchangzhen/codex-host`. */
   githubRepo?: string;
-  /** Explicit CNB mirror configuration, or `false` to disable CNB completely. */
+  /** Explicit CNB mirror configuration; omitted or `false` disables CNB discovery. */
   cnbMirror?: CnbMirrorOptions | false;
   /** Custom GitHub branch fetcher (e.g. gh CLI + HTTP fallback) for the GitHub side of the race. */
   fetchGitHub?: (signal: AbortSignal) => Promise<CodexhostLatestRelease>;
@@ -498,12 +498,7 @@ export async function fetchLatestRelease(
     options.githubRepo ?? OFFICIAL_GITHUB_REPO,
     "GitHub repository",
   );
-  const cnbEnabled =
-    options.cnbMirror === false
-      ? false
-      : options.cnbMirror !== undefined
-        ? true
-        : githubRepo === OFFICIAL_GITHUB_REPO;
+  const cnbEnabled = options.cnbMirror === false || options.cnbMirror === undefined ? false : true;
 
   const cnbRepo = cnbEnabled
     ? validateRepoSlug(

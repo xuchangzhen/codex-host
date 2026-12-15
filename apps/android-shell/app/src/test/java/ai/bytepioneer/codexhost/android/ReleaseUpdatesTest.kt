@@ -31,7 +31,7 @@ class ReleaseUpdatesTest {
 
     @Test
     fun restrictsApkDownloadsToTrustedGithubHttpsHosts() {
-        assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://github.com/BytePioneer-AI/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
+        assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://github.com/xuchangzhen/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/123".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://release-assets.githubusercontent.com/asset.apk".toHttpUrl()))
         assertFalse(ReleaseUpdates.isAllowedDownloadUrl("http://github.com/a.apk".toHttpUrl()))
@@ -51,7 +51,7 @@ class ReleaseUpdatesTest {
                       "assets": [
                         {
                           "name": "codexhost-0.25.0-android.apk",
-                          "browser_download_url": "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                          "browser_download_url": "https://github.com/xuchangzhen/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
                           "digest": "sha256:$digest"
                         }
                       ]

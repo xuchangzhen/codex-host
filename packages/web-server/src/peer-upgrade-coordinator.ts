@@ -1,30 +1,26 @@
 /**
- * Hub-side coordinator for one-click remote peer upgrades across three layered paths:
+ * Hub-side coordinator for one-click remote peer upgrades:
  *
  * - Path A (`peer-api`): Calls `POST /api/peer/v1/update` on the peer, monitors live progress
  *   via `GET /api/peer/v1/update`, tolerates restart disconnects, and completes once the peer
  *   reconnects with an updated manifest version.
- * - Path B (`ssh`): When an SSH-managed peer returns HTTP 404 (legacy version without
- *   `/api/peer/v1/update`), upgrades `@codexhost/cli` and restarts its background services via
- *   the managed SSH channel, then reconnects the tunnel and refreshes the manifest.
- * - Path C (`unsupported-legacy`): When a non-SSH peer returns HTTP 404, returns a structured
- *   degradation guide with copyable official upgrade commands instead of an opaque error.
+ * - Legacy fallback (`unsupported-legacy`): When a peer returns HTTP 404 (legacy version without
+ *   `/api/peer/v1/update`), returns a structured degradation guide pointing to our self-hosted
+ *   release installer rather than automatically installing upstream `@codexhost/cli` from npm.
  */
 import { setTimeout as delay } from "node:timers/promises";
 import * as c from "@codexhost/shared-contracts";
 import type { PeerHostClient } from "./peer-host-client.ts";
-import { isSshPeerRecord } from "./peer-host-store.ts";
 import { sanitizePairingError } from "./peer-pairing.ts";
 import type { SshUpgradeResult } from "./peer-ssh-tunnel.ts";
 
 export const LEGACY_RECOMMENDED_UPGRADE_COMMAND = "codexhost update";
-export const LEGACY_NPM_UPGRADE_COMMAND = "npm install -g @codexhost/cli@latest";
+export const LEGACY_NPM_UPGRADE_COMMAND =
+  "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash";
 
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
 const DEFAULT_POLL_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TERMINAL_CLEAR_MS = 60_000;
-const LEGACY_RUNNING_TASK_CHECK_TIMEOUT_MS = 3_000;
-const SSH_VERSION_VERIFY_TIMEOUT_MS = 15_000;
 
 interface TrackedUpgrade {
   state: c.RemotePeerUpgradeState;
@@ -144,35 +140,11 @@ export class PeerUpgradeCoordinator {
     }
   }
 
-  private async checkLegacyRunningTaskCount(
-    client: PeerHostClient,
-    signal?: AbortSignal,
-  ): Promise<number> {
-    if (!client.isHttpReady) return 0;
-    const timeout = AbortSignal.timeout(LEGACY_RUNNING_TASK_CHECK_TIMEOUT_MS);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    if (combined.aborted) return 0;
-    try {
-      const result = await client.post<unknown>(
-        "rpc",
-        { method: "codexhost/update/check", params: {} },
-        { timeoutMs: LEGACY_RUNNING_TASK_CHECK_TIMEOUT_MS },
-      );
-      if (result && typeof result === "object" && "runningTaskCount" in result) {
-        const raw = (result as { runningTaskCount?: unknown }).runningTaskCount;
-        if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
-      }
-    } catch {
-      // Very old peers or restricted hosts may not expose runningTaskCount; proceed safely.
-    }
-    return 0;
-  }
-
   async upgrade(
     params: c.RemotePeerUpgradeParams,
     signal?: AbortSignal,
   ): Promise<c.RemotePeerUpgradeResult> {
-    const { peerId, confirmRunningTasks, sessionId } = params;
+    const { peerId, confirmRunningTasks } = params;
     const client = this.deps.getClient(peerId);
     if (!client) {
       throw new Error("Unknown remote peer");
@@ -373,67 +345,8 @@ export class PeerUpgradeCoordinator {
       }
 
       // HTTP 404 -> legacy peer without `/api/peer/v1/update`.
-      // Path B: SSH-managed remote peer fallback (upgrade + restart over SSH channel).
-      if (isSshPeerRecord(client.record) && client.record.ssh) {
-        if (confirmRunningTasks !== true) {
-          const runningTaskCount = await this.checkLegacyRunningTaskCount(client, signal);
-          if (runningTaskCount > 0) {
-            return c.remotePeerUpgradeResultSchema.parse({
-              status: "confirm-running-tasks",
-              path: "ssh",
-              peer: this.deps.summarize(client),
-              runningTaskCount,
-              ...(previousVersion ? { currentVersion: previousVersion } : {}),
-              ...(knownLatest ? { targetVersion: knownLatest } : {}),
-            });
-          }
-        }
-
-        if (this.closed || this.deps.getClient(peerId) !== client) {
-          return c.remotePeerUpgradeResultSchema.parse({
-            status: "failed",
-            path: "ssh",
-            peer: this.deps.summarize(client),
-            error: "Remote peer changed before upgrade started",
-          });
-        }
-
-        const initialState: c.RemotePeerUpgradeState = {
-          phase: "installing",
-          path: "ssh",
-          ...(knownLatest ? { targetVersion: knownLatest } : {}),
-          ...(previousVersion ? { previousVersion } : {}),
-          installation: "npm",
-          updatedAt: Math.floor(Date.now() / 1000),
-        };
-        this.clearPeer(peerId);
-        const entry: TrackedUpgrade = {
-          state: initialState,
-          abort: new AbortController(),
-          expectedOrigin,
-          expectedNodeId,
-        };
-        this.tracked.set(peerId, entry);
-        this.deps.changed(client.hostId);
-        void this.runSshLegacyUpgrade(
-          peerId,
-          client,
-          entry,
-          knownLatest,
-          previousVersion,
-          sessionId,
-        );
-
-        return c.remotePeerUpgradeResultSchema.parse({
-          status: "started",
-          path: "ssh",
-          peer: this.deps.summarize(client),
-          ...(previousVersion ? { currentVersion: previousVersion } : {}),
-          ...(knownLatest ? { targetVersion: knownLatest } : {}),
-        });
-      }
-
-      // Path C: Relay / Direct legacy peer graceful degradation.
+      // Never auto-run `npm install -g @codexhost/cli@latest` (which pulls upstream official builds);
+      // degrade gracefully with copyable self-hosted upgrade commands instead.
       return c.remotePeerUpgradeResultSchema.parse({
         status: "unsupported-legacy",
         peer: this.deps.summarize(client),
@@ -617,132 +530,6 @@ export class PeerUpgradeCoordinator {
       } catch {
         return;
       }
-    }
-  }
-
-  private async runSshLegacyUpgrade(
-    peerId: string,
-    initialClient: PeerHostClient,
-    entry: TrackedUpgrade,
-    knownLatest: string | undefined,
-    previousVersion: string | undefined,
-    sessionId: string | undefined,
-  ): Promise<void> {
-    const signal = entry.abort.signal;
-    try {
-      // Always install `@codexhost/cli@latest` on the SSH fallback path rather than pinning a
-      // potentially stale or offline-fallback cached version.
-      const outcome = await this.deps.upgradeSshRemote(initialClient, {
-        ...(sessionId ? { sessionId } : {}),
-        signal,
-      });
-      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
-
-      if (!outcome.ok) {
-        this.setTrackedState(
-          peerId,
-          entry,
-          {
-            ...entry.state,
-            phase: "failed",
-            error: this.sanitizeError(outcome.message, initialClient),
-            updatedAt: Math.floor(Date.now() / 1000),
-          },
-          initialClient.hostId,
-        );
-        return;
-      }
-
-      const upgradedTarget = c.formatRemotePeerVersion(outcome.version) ?? knownLatest;
-      this.setTrackedState(
-        peerId,
-        entry,
-        {
-          ...entry.state,
-          phase: "reconnecting",
-          ...(upgradedTarget ? { targetVersion: upgradedTarget } : {}),
-          updatedAt: Math.floor(Date.now() / 1000),
-        },
-        initialClient.hostId,
-      );
-
-      const reconnected = await this.deps.reconnectSshPeer(peerId, initialClient, {
-        ...(sessionId ? { sessionId } : {}),
-        signal,
-      });
-      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
-
-      let liveVersion = c.formatRemotePeerVersion(reconnected.manifest?.version);
-      const verifyDeadline =
-        Date.now() + Math.min(SSH_VERSION_VERIFY_TIMEOUT_MS, this.pollTimeoutMs);
-      while (
-        !versionReachedTarget(liveVersion, upgradedTarget, previousVersion) &&
-        Date.now() < verifyDeadline &&
-        !signal.aborted &&
-        !this.closed &&
-        this.tracked.get(peerId) === entry &&
-        this.deps.getClient(peerId) === reconnected
-      ) {
-        try {
-          await delay(this.pollIntervalMs, undefined, { signal });
-        } catch {
-          return;
-        }
-        if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
-        await reconnected.probe(signal).catch(() => undefined);
-        liveVersion = c.formatRemotePeerVersion(reconnected.manifest?.version);
-      }
-      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
-
-      if (!versionReachedTarget(liveVersion, upgradedTarget, previousVersion)) {
-        const expectedLabel = upgradedTarget ? `v${upgradedTarget}` : "the new version";
-        const detail = liveVersion
-          ? `Remote peer reconnected on v${liveVersion} instead of ${expectedLabel}; restart codexhost on that host to finish upgrading`
-          : `Could not verify the upgraded version (${expectedLabel}) after reconnecting`;
-        this.setTrackedState(
-          peerId,
-          entry,
-          {
-            ...entry.state,
-            phase: "failed",
-            ...(upgradedTarget ? { targetVersion: upgradedTarget } : {}),
-            ...(previousVersion ? { previousVersion } : {}),
-            error: detail,
-            updatedAt: Math.floor(Date.now() / 1000),
-          },
-          reconnected.hostId,
-        );
-        return;
-      }
-
-      this.setTrackedState(
-        peerId,
-        entry,
-        {
-          ...entry.state,
-          phase: "succeeded",
-          ...(upgradedTarget ? { targetVersion: upgradedTarget } : {}),
-          ...(liveVersion ? { updatedVersion: liveVersion } : {}),
-          ...(previousVersion ? { previousVersion } : {}),
-          updatedAt: Math.floor(Date.now() / 1000),
-        },
-        reconnected.hostId,
-      );
-    } catch (error) {
-      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
-      const message =
-        error instanceof Error && error.message ? error.message : "SSH remote upgrade failed";
-      this.setTrackedState(
-        peerId,
-        entry,
-        {
-          ...entry.state,
-          phase: "failed",
-          error: this.sanitizeError(message, initialClient),
-          updatedAt: Math.floor(Date.now() / 1000),
-        },
-        initialClient.hostId,
-      );
     }
   }
 }

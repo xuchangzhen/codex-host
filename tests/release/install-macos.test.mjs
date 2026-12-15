@@ -215,25 +215,29 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
     ]);
   });
 
-  it("uses ext-stats latest.json and /dl/ gateway with release-manifest SHA-256 verification", async () => {
+  it("resolves version, SHA-256 manifest, and DMG exclusively from xuchangzhen/codex-host GitHub Releases", async () => {
     const root = await makeTempWorkspace();
-    const dmgName = "codexhost-0.46.0-macos-arm64.dmg";
-    const dmgPayload = "official-gateway-dmg-bytes";
+    const dmgName = "codexhost-1.0.0-macos-arm64.dmg";
+    const dmgPayload = "self-hosted-dmg-bytes";
     const dmgSha = sha256Hex(dmgPayload);
     const dmgPath = path.join(root, dmgName);
     const cacheFile = path.join(root, "latest-manifest.json");
 
     const { binDir, logFile } = await createCurlStub(root, {
-      "https://ext-stats.chost.dev/release/latest.json": {
+      "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest": {
+        ok: true,
+        body: '{"tag_name":"v1.0.0"}',
+      },
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/release-manifest.json": {
         ok: true,
         body: JSON.stringify({
           schemaVersion: 1,
-          tagName: "v0.46.0",
-          version: "0.46.0",
+          tagName: "v1.0.0",
+          version: "1.0.0",
           assets: [{ name: dmgName, size: dmgPayload.length, sha256: dmgSha }],
         }),
       },
-      [`https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`]: {
+      [`https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/${dmgName}`]: {
         ok: true,
         body: dmgPayload,
       },
@@ -254,143 +258,38 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("==> Verified SHA-256 checksum.");
-    expect(result.stdout).toContain("version=0.46.0");
+    expect(result.stdout).toContain("version=1.0.0");
     expect(result.stdout).toContain(`sha=${dmgSha}`);
     expect(await readFile(dmgPath, "utf8")).toBe(dmgPayload);
 
     const requests = (await readFile(logFile, "utf8")).trim().split("\n");
     expect(requests).toEqual([
-      "https://ext-stats.chost.dev/release/latest.json",
-      `https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`,
+      "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/release-manifest.json",
+      `https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/${dmgName}`,
     ]);
+    expect(requests.some((url) => url.includes("ext-stats.chost.dev"))).toBe(false);
+    expect(requests.some((url) => url.includes("cnb.cool"))).toBe(false);
+    expect(requests.some((url) => url.includes("BytePioneer-AI"))).toBe(false);
   });
 
-  it("falls back to CNB release-manifest.json and CNB/GitHub download when ext-stats fails", async () => {
+  it("removes DMG and fails when GitHub download has a SHA-256 mismatch", async () => {
     const root = await makeTempWorkspace();
-    const dmgName = "codexhost-0.46.0-macos-arm64.dmg";
-    const dmgPayload = "github-fallback-dmg-bytes";
-    const dmgSha = sha256Hex(dmgPayload);
-    const dmgPath = path.join(root, dmgName);
-    const cacheFile = path.join(root, "latest-manifest.json");
-
-    const { binDir, logFile } = await createCurlStub(root, {
-      "https://ext-stats.chost.dev/release/latest.json": { ok: false, exitCode: 28 },
-      "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json":
-        {
-          ok: true,
-          body: JSON.stringify(
-            {
-              schemaVersion: 1,
-              tagName: "v0.46.0",
-              assets: [{ name: dmgName, size: dmgPayload.length, sha256: dmgSha }],
-            },
-            null,
-            2,
-          ),
-        },
-      [`https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`]: {
-        ok: false,
-        exitCode: 28,
-        partialBody: "partial-corrupt-gateway-bytes",
-      },
-      [`https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
-        ok: false,
-        exitCode: 22,
-        partialBody: "partial-cnb-bytes",
-      },
-      [`https://github.com/xuchangzhen/codex-host/releases/download/v0.46.0/${dmgName}`]: {
-        ok: true,
-        body: dmgPayload,
-      },
-    });
-
-    const result = runInstallerSnippet(
-      `
-      source "${INSTALL_SCRIPT}"
-      ver="$(resolve_version "${cacheFile}")"
-      tag="v\${ver}"
-      sha="$(resolve_expected_sha256 "\${tag}" "${dmgName}" "${root}" "${cacheFile}")"
-      download_and_verify_dmg "\${tag}" "${dmgName}" "${dmgPath}" "\${sha}"
-      echo "version=\${ver}"
-      `,
-      { binDir },
-    );
-
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("version=0.46.0");
-    expect(result.stdout).toContain("==> Verified SHA-256 checksum.");
-    expect(await readFile(dmgPath, "utf8")).toBe(dmgPayload);
-
-    const requests = (await readFile(logFile, "utf8")).trim().split("\n");
-    expect(requests).toEqual([
-      "https://ext-stats.chost.dev/release/latest.json",
-      "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json",
-      `https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`,
-      `https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`,
-      `https://github.com/xuchangzhen/codex-host/releases/download/v0.46.0/${dmgName}`,
-    ]);
-  });
-
-  it("cleans up corrupt DMG and falls back to next mirror when SHA-256 verification fails", async () => {
-    const root = await makeTempWorkspace();
-    const dmgName = "codexhost-0.46.0-macos-arm64.dmg";
-    const goodPayload = "clean-cnb-dmg-bytes";
-    const goodSha = sha256Hex(goodPayload);
-    const dmgPath = path.join(root, dmgName);
-
-    const { binDir, logFile } = await createCurlStub(root, {
-      [`https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`]: {
-        ok: true,
-        body: "corrupted-edge-response",
-      },
-      [`https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
-        ok: true,
-        body: goodPayload,
-      },
-    });
-
-    const result = runInstallerSnippet(
-      `
-      source "${INSTALL_SCRIPT}"
-      download_and_verify_dmg "v0.46.0" "${dmgName}" "${dmgPath}" "${goodSha}"
-      `,
-      { binDir },
-    );
-
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stderr).toContain("SHA-256 mismatch");
-    expect(result.stdout).toContain("==> Verified SHA-256 checksum.");
-    expect(await readFile(dmgPath, "utf8")).toBe(goodPayload);
-
-    const requests = (await readFile(logFile, "utf8")).trim().split("\n");
-    expect(requests).toEqual([
-      `https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`,
-      `https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`,
-    ]);
-  });
-
-  it("removes DMG and fails when every download source has a SHA-256 mismatch", async () => {
-    const root = await makeTempWorkspace();
-    const dmgName = "codexhost-0.46.0-macos-arm64.dmg";
+    const dmgName = "codexhost-1.0.0-macos-arm64.dmg";
     const expectedSha = sha256Hex("expected-good-dmg");
     const dmgPath = path.join(root, dmgName);
 
     const { binDir } = await createCurlStub(root, {
-      [`https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`]: { ok: true, body: "bad-1" },
-      [`https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
+      [`https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/${dmgName}`]: {
         ok: true,
-        body: "bad-2",
-      },
-      [`https://github.com/xuchangzhen/codex-host/releases/download/v0.46.0/${dmgName}`]: {
-        ok: true,
-        body: "bad-3",
+        body: "corrupted-dmg-bytes",
       },
     });
 
     const result = runInstallerSnippet(
       `
       source "${INSTALL_SCRIPT}"
-      download_and_verify_dmg "v0.46.0" "${dmgName}" "${dmgPath}" "${expectedSha}"
+      download_and_verify_dmg "v1.0.0" "${dmgName}" "${dmgPath}" "${expectedSha}"
       `,
       { binDir },
     );
@@ -400,26 +299,18 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
     expect(existsSync(dmgPath)).toBe(false);
   });
 
-  it("ignores ext-stats latest.json when CODEXHOST_VERSION targets an older tag and supports legacy SHA256SUMS.txt fallback", async () => {
+  it("supports explicit CODEXHOST_VERSION and legacy SHA256SUMS.txt fallback without calling upstream mirrors", async () => {
     const root = await makeTempWorkspace();
-    const dmgName = "codexhost-0.40.0-macos-arm64.dmg";
+    const dmgName = "codexhost-1.0.0-macos-arm64.dmg";
     const legacyPayload = "legacy-dmg-bytes";
     const legacySha = sha256Hex(legacyPayload);
 
     const { binDir, logFile } = await createCurlStub(root, {
-      "https://ext-stats.chost.dev/release/latest.json": {
-        ok: true,
-        body: JSON.stringify({
-          schemaVersion: 1,
-          tagName: "v0.46.0",
-          assets: [{ name: dmgName, size: 1, sha256: "f".repeat(64) }],
-        }),
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/release-manifest.json": {
+        ok: false,
+        exitCode: 22,
       },
-      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.40.0/release-manifest.json":
-        { ok: false, exitCode: 22 },
-      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/release-manifest.json":
-        { ok: false, exitCode: 22 },
-      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/SHA256SUMS.txt": {
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/SHA256SUMS.txt": {
         ok: true,
         body: `${legacySha.toUpperCase()}  ${dmgName}\n`,
       },
@@ -433,37 +324,26 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
       echo "version=\${ver}"
       echo "sha=\${sha}"
       `,
-      { binDir, env: { CODEXHOST_VERSION: "v0.40.0" } },
+      { binDir, env: { CODEXHOST_VERSION: "v1.0.0" } },
     );
 
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim().split("\n")).toEqual(["version=0.40.0", `sha=${legacySha}`]);
+    expect(result.stdout.trim().split("\n")).toEqual(["version=1.0.0", `sha=${legacySha}`]);
 
     const requests = (await readFile(logFile, "utf8")).trim().split("\n");
     expect(requests).toEqual([
-      "https://ext-stats.chost.dev/release/latest.json",
-      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.40.0/release-manifest.json",
-      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/release-manifest.json",
-      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/SHA256SUMS.txt",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/release-manifest.json",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/SHA256SUMS.txt",
     ]);
   });
 
-  it("rejects malformed version strings from upstream metadata and falls back to valid source", async () => {
+  it("rejects malformed version strings from GitHub metadata", async () => {
     const root = await makeTempWorkspace();
 
     const { binDir } = await createCurlStub(root, {
-      "https://ext-stats.chost.dev/release/latest.json": {
-        ok: true,
-        body: '{"tagName":"../bad/version"}',
-      },
-      "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json":
-        {
-          ok: true,
-          body: '{"tagName":"v"}',
-        },
       "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest": {
         ok: true,
-        body: '{"tag_name": "v0.46.1-rc.1+build.2"}',
+        body: '{"tag_name": "../bad/version"}',
       },
     });
 
@@ -475,8 +355,8 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
       { binDir },
     );
 
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.trim()).toBe("0.46.1-rc.1+build.2");
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("could not determine the latest release version");
   });
 
   it("never accesses ext-stats.chost.dev or cnb.cool when CODEXHOST_RELEASE_REPO is customized", async () => {

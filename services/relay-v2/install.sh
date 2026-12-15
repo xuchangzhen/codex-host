@@ -21,8 +21,8 @@ usage() {
 CodexHost Relay v2 Linux Installer
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/main/services/relay-v2/install.sh | sudo bash
-  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/main/services/relay-v2/install.sh | sudo bash -s -- [options]
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/services/relay-v2/install.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/services/relay-v2/install.sh | sudo bash -s -- [options]
 
 Options:
   --domain <host>       Run in reverse-proxy mode (127.0.0.1:<port>, https://<host>)

@@ -13,7 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 internal object ReleaseUpdates {
-    private const val REPOSITORY = "/BytePioneer-AI/codex-host/releases"
+    private const val REPOSITORY = "/xuchangzhen/codex-host/releases"
     private const val LATEST_API_URL = "https://api.github.com/repos$REPOSITORY/latest"
     private const val MAX_APK_BYTES = 100L * 1024L * 1024L
     private const val MAX_REDIRECTS = 5
