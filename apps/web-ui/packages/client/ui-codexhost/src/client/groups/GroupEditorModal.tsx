@@ -17,6 +17,7 @@ import { resolveRemotePeerColor } from "@codexhost/shared-contracts/remote-peers
 import {
   harnessThinkingOptionIdSchema,
   isKnownHarnessDefaultModel,
+  remotePeerHostIdSchema,
   roleModelToSelectionKey,
   selectionKeyToRoleModel,
   type AgentRole,
@@ -25,6 +26,7 @@ import {
   type GroupUnmentionedPolicy,
   type HarnessPermissionModeId,
   type RoleAccentColor,
+  type RemotePeerHostId,
   type RoleAvatar as RoleAvatarRef,
 } from "@codexhost/shared-contracts";
 import type {
@@ -186,6 +188,7 @@ export interface GroupEditorModalProps {
     | ((input: {
         title?: string;
         defaultCwd?: string;
+        hostId?: RemotePeerHostId;
         unmentionedPolicy: GroupUnmentionedPolicy;
         allowAgentMentions: boolean;
         maxAgentHops: number;
@@ -1611,14 +1614,18 @@ function GroupEditorModalContent({
       const memberInputs = buildInputs();
       if (mode === "create" && onCreateRoom) {
         const trimmedTitle = title.trim();
-        const trimmedCwd = effectiveLocalCwd.trim();
+        // Keep the path verbatim: leading/trailing spaces can be part of a POSIX path.
+        const hasDefaultCwd = effectiveLocalCwd.trim().length > 0;
         const leaderIndex =
           effectiveLeaderKey !== null
             ? selected.findIndex((item) => item.key === effectiveLeaderKey)
             : -1;
         await onCreateRoom({
           ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
-          ...(trimmedCwd.length > 0 ? { defaultCwd: trimmedCwd } : {}),
+          ...(hasDefaultCwd ? { defaultCwd: effectiveLocalCwd } : {}),
+          ...(isRemoteRoom && remoteHostId !== undefined
+            ? { hostId: remotePeerHostIdSchema.parse(remoteHostId) }
+            : {}),
           unmentionedPolicy: "none",
           allowAgentMentions: true,
           maxAgentHops: DEFAULT_GROUP_MAX_AGENT_HOPS,

@@ -1266,8 +1266,27 @@ class UiWorkspaceService extends Service implements UiWorkspace {
                 initial = "waiting";
                 reconcile();
               } else {
-                this.replaceMain(id, navigation, "preserve");
-                initial = "done";
+                // Restoring a handed-off Thread continues to its target, matching fresh opens.
+                const continued = this.handoffContinuation(id);
+                if (continued === undefined) {
+                  this.replaceMain(id, navigation, "preserve");
+                  initial = "done";
+                  return;
+                }
+                const openContinued = (): void => {
+                  if (navigation.aborted) return;
+                  this.replaceMain(continued, navigation, "preserve", undefined, false, id);
+                  initial = "done";
+                };
+                if (this.sessions.list.getSnapshot().byId[continued] !== undefined) {
+                  openContinued();
+                  return;
+                }
+                void this.resolveSession(continued, navigation, openContinued, restore, () => {
+                  if (navigation.aborted) return;
+                  this.replaceMain(id, navigation, "preserve");
+                  initial = "done";
+                });
               }
             },
             restore,
