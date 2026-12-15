@@ -38,13 +38,13 @@ describe("workflow and form contracts", () => {
     expect(workflow).toContain("name: Check Linux ARM64");
   });
 
-  it("builds both macOS targets on Apple Silicon runners", async () => {
+  it("builds each macOS target on a native runner", async () => {
     const workflow = await read(".github/workflows/release-packages.yml");
     expect(workflow).toMatch(
       /- target: macos-arm64\s+runner: macos-26\s+rustTarget: aarch64-apple-darwin/u,
     );
     expect(workflow).toMatch(
-      /- target: macos-x64\s+runner: macos-26\s+rustTarget: x86_64-apple-darwin/u,
+      /- target: macos-x64\s+runner: macos-15-intel\s+rustTarget: x86_64-apple-darwin/u,
     );
   });
 
