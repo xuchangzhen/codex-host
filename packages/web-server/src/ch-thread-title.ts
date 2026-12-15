@@ -1,4 +1,5 @@
 import { basename, win32 } from "node:path";
+import { parseDelegationMentionFooter, stripDelegationMentions } from "@codexhost/shared-contracts";
 import { nativePreviewText } from "./native-user-input.ts";
 
 export function threadPromptTitle(prompt: string | null | undefined): string | null {
@@ -28,6 +29,17 @@ export function threadPromptTitle(prompt: string | null | undefined): string | n
   return characters.length > 80 ? `${characters.slice(0, 80).join("")}…` : preview;
 }
 
+/** Old Host previews folded every run of whitespace to one space. Restore only
+ * the candidate separator for validation, never change an unverified preview. */
+function previewRequest(text: string): string {
+  const separator = text.lastIndexOf(" [codexhost delegation] ");
+  const candidate =
+    separator > 0 && text === text.replace(/\s+/gu, " ").trim()
+      ? `${text.slice(0, separator)}\n\n${text.slice(separator + 1)}`
+      : text;
+  return parseDelegationMentionFooter(candidate)?.request ?? text;
+}
+
 /**
  * Display title for a CH thread row: the stored name, then the first prompt
  * (preview), then the project directory basename, then the thread id. Mirrors
@@ -42,8 +54,13 @@ export function threadListTitle(row: {
 }): string {
   const name = row.name?.trim();
   if (name) return name;
-  const preview = threadPromptTitle(row.preview);
-  if (preview) return preview;
+  const preview = stripDelegationMentions(previewRequest(nativePreviewText(row.preview ?? "")))
+    .text.replace(/\s+/gu, " ")
+    .trim();
+  if (preview) {
+    const characters = Array.from(preview);
+    return characters.length > 80 ? `${characters.slice(0, 80).join("")}…` : preview;
+  }
   const cwd = row.cwd ?? "";
   // Recognize drive/UNC paths even when rendering on a POSIX server. Do not
   // treat every backslash as a separator: it is valid in POSIX directory names.

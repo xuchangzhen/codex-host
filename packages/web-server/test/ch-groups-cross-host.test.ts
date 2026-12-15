@@ -23,6 +23,8 @@ import {
   GROUPS_RESET_MEMBER_METHOD,
   GROUPS_UPDATE_MEMBER_CONFIG_METHOD,
   GROUP_MEMBER_MENTION_ALL_TARGET,
+  PEER_GROUP_ROLE_CHECK_FAILED,
+  PEER_GROUP_ROLE_CONFLICT,
   REMOTE_PEERS_METHODS,
   decodeHarnessPluginRoute,
   formatGroupMemberMentionLink,
@@ -1370,6 +1372,93 @@ it("legacy createThread enforces Harness owner confirmation and distinguishes ar
   assert.equal(unknownOwner.error.details?.archived, true);
 });
 
+it("legacy createThread persists and verifies Codex thinkingOptionId via thinking/select and thread/resume", async () => {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const callLegacyCodex = (resumeEffort: string | null) =>
+    handlePeerGroupMemberBridgeRequest(
+      {
+        operation: "createThread",
+        hostId: "remote-peer:peer-legacy-codex" as RemotePeerHostId,
+        input: {
+          harnessId: "codex",
+          cwd: "/srv/repo",
+          title: "Codex Member",
+          model: "gpt-5.4",
+          thinkingOptionId: "high",
+        },
+      },
+      {
+        peerManager: {
+          client: () =>
+            ({
+              record: { enabled: true, name: "Legacy Codex Peer" },
+              isHttpReady: true,
+              manifest: {},
+            }) as never,
+          peerHost: () =>
+            ({
+              request: async (method: string, params: Record<string, unknown>) => {
+                calls.push({ method, params });
+                if (method === GROUPS_CREATE_MEMBER_THREAD_METHOD) {
+                  throw Object.assign(new Error("Method not found"), { code: -32601 });
+                }
+                if (method === "thread/start") {
+                  return {
+                    thread: { id: "legacy-codex-1", cwd: "/srv/repo" },
+                    model: "gpt-5.4",
+                    reasoningEffort: resumeEffort,
+                  };
+                }
+                if (method === "codexhost/thread/inspect") {
+                  return { owner: "codex" };
+                }
+                if (method === "thread/name/set") {
+                  return {};
+                }
+                if (method === "codexhost/thread/thinking/select") {
+                  return {
+                    effectiveModel: { id: "gpt-5.4" },
+                    effectiveThinkingOptionId: resumeEffort,
+                  };
+                }
+                if (method === "thread/resume") {
+                  return {
+                    thread: { id: "legacy-codex-1", cwd: "/srv/repo" },
+                    model: "gpt-5.4",
+                    reasoningEffort: resumeEffort,
+                  };
+                }
+                if (method === "thread/archive") {
+                  return {};
+                }
+                return {};
+              },
+            }) as never,
+        },
+      },
+    );
+
+  // 1. Persisted effort confirmed via thinking/select + thread/resume succeeds.
+  const ok = await callLegacyCodex("high");
+  assert.equal(ok.ok, true);
+  assert.ok(
+    calls.some(
+      (entry) =>
+        entry.method === "codexhost/thread/thinking/select" &&
+        entry.params.thinkingOptionId === "high",
+    ),
+  );
+  assert.ok(calls.some((entry) => entry.method === "thread/resume"));
+
+  // 2. Unconfirmed / null reasoningEffort on resume archives the Thread and fails instead of silently passing.
+  calls.length = 0;
+  const rejected = await callLegacyCodex(null);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.error.code, "DELEGATION_FAILED");
+  assert.equal(rejected.error.details?.archived, true);
+  assert.ok(calls.some((entry) => entry.method === "thread/archive"));
+});
+
 it("startTurn with attachments returns confirmed turnId or accepted:true instead of forcing unknown error (#16)", async () => {
   const dir = mkdtempSync(join(tmpdir(), "codexhost-att-ok-"));
   try {
@@ -1934,6 +2023,7 @@ it("servePeerAttachments opts into turnId via non-enumerable symbol without alte
 
 it("peer-group-member-bridge treats remote/read-failed as transient recovery and rejects invalid createThread params", async () => {
   const hostId = "remote-peer:peer-bridge-checks" as RemotePeerHostId;
+  let startError = new RpcError("remote/read-failed", "socket closed waiting for reply");
   let threadStartCalls = 0;
   const deps = {
     peerManager: {
@@ -1947,7 +2037,7 @@ it("peer-group-member-bridge treats remote/read-failed as transient recovery and
         ({
           request: async (method: string) => {
             if (method === "turn/start") {
-              throw new RpcError("remote/read-failed", "socket closed waiting for reply");
+              throw startError;
             }
             if (method === GROUPS_CREATE_MEMBER_THREAD_METHOD) {
               throw new RpcError("gateway/arguments-invalid", "worktree must be a boolean");
@@ -1973,22 +2063,38 @@ it("peer-group-member-bridge treats remote/read-failed as transient recovery and
     },
   } as never;
 
-  const startRes = await handlePeerGroupMemberBridgeRequest(
-    {
-      operation: "startTurn",
-      hostId,
-      input: {
-        threadId: "t1",
-        context: "hello",
-        clientUserMessageId: "cid-1",
+  const start = () =>
+    handlePeerGroupMemberBridgeRequest(
+      {
+        operation: "startTurn",
+        hostId,
+        input: {
+          threadId: "t1",
+          context: "hello",
+          clientUserMessageId: "cid-1",
+        },
       },
-    },
-    deps,
-  );
+      deps,
+    );
+  const startRes = await start();
   assert.equal(startRes.ok, false);
   if (!startRes.ok) {
     assert.equal(startRes.error.code, "RUNTIME_UNREACHABLE");
     assert.notEqual(startRes.error.details?.notStarted, true);
+  }
+
+  for (const [hostCode, code] of [
+    [PEER_GROUP_ROLE_CONFLICT, "CONFLICT"],
+    [PEER_GROUP_ROLE_CHECK_FAILED, "DELEGATION_FAILED"],
+    [-32004, "THREAD_NOT_FOUND"],
+  ] as const) {
+    startError = new RpcError("remote/request-failed", "Thread history unavailable", { hostCode });
+    const rejected = await start();
+    assert.equal(rejected.ok, false);
+    if (!rejected.ok) {
+      assert.equal(rejected.error.code, code);
+      assert.equal(rejected.error.details?.notStarted, true);
+    }
   }
 
   const createRes = await handlePeerGroupMemberBridgeRequest(

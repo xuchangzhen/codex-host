@@ -20,6 +20,7 @@ import type {
   PropsRuntime,
   PropsStore,
 } from "@deepseek-ai/dsh-client-ui-slots";
+import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import {
   FileTypeIcon,
   IconNowrapFillRegular,
@@ -29,11 +30,15 @@ import {
   IconWrapFillRegular,
   Menu,
   PathLabel,
+  SelectionActions,
   Tooltip,
   classifyFileType,
+  restoreResponseAnnotationRange,
+  type SelectionAnnotationDraft,
 } from "@deepseek-ai/dsh-client-ui-primitives";
-import { pathPartsOf } from "@deepseek-ai/dsh-util-workspace-path";
+import { pathPartsOf, relativizeToCwd } from "@deepseek-ai/dsh-util-workspace-path";
 import type { TextInjected } from "./face.ts";
+import { deliverPreviewSelection, resolvePreviewSelectionLineRange } from "./preview-selection.ts";
 import {
   emptyFailureRecourse,
   failureLine,
@@ -47,6 +52,7 @@ import type { DocumentContent } from "./document/contract.ts";
 import { binaryDocumentPath, matchingDocumentPreviews } from "./document/registry.ts";
 import type { DocumentPreviewDefinition } from "./document/registry.ts";
 import { unviewableBinaryPath } from "./document/unviewable.ts";
+import { FileChangeDiffView, FileChangeTabs, type FileViewMode } from "./document/change-view.tsx";
 import { PLAIN_BODY_ID } from "./text/index.ts";
 import { loadedPages, lastLineLoaded, scrollToLine } from "./text/lines.ts";
 import css from "./TextPreview.module.css";
@@ -99,28 +105,31 @@ export type TextPreviewProps = PropsRuntime<"sidebar.right.pane.tab"> &
  * @param props - composed slot props.
  * @returns the content read so far with its controls, or a progress line.
  */
-export function TextPreview({
-  useTabInfo,
-  useSessions,
-  useResource,
-  useStore,
-  actions,
-  loadPage,
-  reloadPages,
-  loadAll,
-  reloadAll,
-  prepareRenderer,
-  useDocumentPreviews,
-  renderSlot,
-  t,
-  addResource,
-  setResources,
-  openExternal,
-}: TextPreviewProps): ReactNode {
+export function TextPreview(props: TextPreviewProps): ReactNode {
+  const {
+    useTabInfo,
+    useSessions,
+    useResource,
+    useStore,
+    actions,
+    loadPage,
+    reloadPages,
+    loadAll,
+    reloadAll,
+    prepareRenderer,
+    useDocumentPreviews,
+    renderSlot,
+    t,
+    addResource,
+    setResources,
+    openExternal,
+    inputActions,
+  } = props;
   const { tab } = useTabInfo();
   const { navigation, signal } = tab;
   const meta = useResource<"file">(tab.contentId);
   const file = useMemo(() => hostFileOf(tab.contentId), [tab.contentId]);
+  const cwd = useSessions((s) => s.byId[file.sessionId]?.cwd || undefined);
   const remoteHost = useSessions(
     (s) =>
       (
@@ -131,6 +140,11 @@ export function TextPreview({
   const remoteBlockKey = remoteWorkspacePreviewBlockKey(file.sessionId, remoteHost);
   const canRead = meta.status !== "none" && remoteBlockKey === undefined;
   const state = useStore((s) => s.byTab[tab.id]);
+  const [fileView, setFileView] = useState<{ revision: number; mode: FileViewMode }>(() => ({
+    revision: navigation.revision,
+    mode: "file",
+  }));
+  const fileViewMode = fileView.revision === navigation.revision ? fileView.mode : "file";
   const definitions = useDocumentPreviews((value) => value);
   const unviewable = useMemo(() => unviewableBinaryPath(file.path), [file.path]);
   const candidates = useMemo(() => {
@@ -169,6 +183,7 @@ export function TextPreview({
   const [menuOpen, setMenuOpen] = useState(false);
   const absolutePath = meta.value?.absolutePath ?? current?.complete?.absolutePath;
   const displayPath = absolutePath ?? file.path;
+  const previewFilePath = useMemo(() => relativizeToCwd(displayPath, cwd), [displayPath, cwd]);
   const [openError, setOpenError] = useState<string>();
   const isRemoteSession = file.sessionId.startsWith("web-remote:");
   const pathLabel = (
@@ -208,6 +223,19 @@ export function TextPreview({
     navigation.params !== undefined && "line" in navigation.params
       ? navigation.params.line
       : undefined;
+  const change =
+    navigation.params !== undefined && "change" in navigation.params
+      ? navigation.params.change
+      : undefined;
+  const canViewChanges = change !== undefined && change.diffs.length > 0;
+  const viewTabs = canViewChanges ? (
+    <FileChangeTabs
+      id={`file-changes-${tab.id}`}
+      value={fileViewMode}
+      onChange={(mode) => setFileView({ revision: navigation.revision, mode })}
+      t={t}
+    />
+  ) : null;
   const pages = current?.pages;
   const loaded = useMemo(() => loadedPages(pages ?? {}), [pages]);
   const loadedThrough = lastLineLoaded(loaded);
@@ -257,6 +285,7 @@ export function TextPreview({
   // loaded pages. A line navigation not answered yet positions the body itself.
   // Scroll writes preserve every identity here, so they never re-land.
   useEffect(() => {
+    if (fileViewMode !== "file") return;
     const body = scrollportRef.current;
     if (!hasContent || body === null || state === undefined) return;
     if (mode === "text-pages" && line !== undefined && current?.revision !== navigation.revision)
@@ -273,7 +302,7 @@ export function TextPreview({
     ) {
       loadPage(tab.id, file, loadedThrough + 1, signal, meta.value?.version);
     }
-  }, [hasContent, selected?.id, pages, current?.revision]);
+  }, [hasContent, selected?.id, pages, current?.revision, fileViewMode]);
 
   // Answer a navigation once: a line the pages do not reach yet loads the next
   // page (again, until the pages cover it or the file ends); a line they hold
@@ -397,6 +426,67 @@ export function TextPreview({
     tab.id,
   ]);
 
+  const fullText = content?.kind === "text" ? content.text : undefined;
+  const selectionEnabled = mode === "text-pages" && content?.kind === "text";
+  const selectionLabels = useMemo(
+    () => ({
+      addToChat: t("selection.addToChat"),
+      comment: t("selection.comment"),
+      placeholder: t("selection.commentPlaceholder"),
+      submit: t("selection.commentSubmit"),
+      cancel: t("selection.commentCancel"),
+      unavailable: t("selection.commentUnavailable"),
+    }),
+    [t],
+  );
+  const handleSelectionAdd = useCallback(
+    (draft: SelectionAnnotationDraft, host: Element): boolean => {
+      let range: Range | undefined;
+      if (draft.anchor !== undefined) {
+        range = restoreResponseAnnotationRange(host, draft.anchor, draft.text);
+      }
+      if (range === undefined && typeof window !== "undefined") {
+        const live = window.getSelection();
+        if (live !== null && live.rangeCount > 0 && !live.isCollapsed) {
+          const candidate = live.getRangeAt(0);
+          if (host.contains(candidate.startContainer) && host.contains(candidate.endContainer)) {
+            range = candidate;
+          }
+        }
+      }
+      const lineRange = resolvePreviewSelectionLineRange(
+        host instanceof HTMLElement ? host : bodyRef.current,
+        range,
+        draft.text,
+        fullText,
+      );
+      return deliverPreviewSelection({
+        draft,
+        filePath: previewFilePath,
+        range: lineRange,
+        inputActions,
+      });
+    },
+    [previewFilePath, fullText, inputActions],
+  );
+
+  if (change !== undefined && change.diffs.length > 0 && fileViewMode === "changes") {
+    return (
+      <div
+        className={css.preview}
+        data-textpreview-state="changes"
+        data-textpreview-url={tab.contentId}
+      >
+        <div className={css.header}>
+          {pathLabel}
+          {viewTabs}
+          {renderSlot("sidebar.right.tab.document.actions", fileOwner)}
+        </div>
+        <FileChangeDiffView change={change} t={t} />
+      </div>
+    );
+  }
+
   // A known binary suffix with no matching renderer never reads: no plain-text
   // fallback, no viewer control, only the path, the unsupported line, and the
   // contributions that hand the file to the Host.
@@ -411,6 +501,7 @@ export function TextPreview({
       >
         <div className={css.header}>
           {pathLabel}
+          {viewTabs}
           {renderSlot("sidebar.right.tab.document.actions", fileOwner)}
         </div>
         <div className={css.body} data-textpreview-body>
@@ -439,7 +530,10 @@ export function TextPreview({
         data-textpreview-state="text"
         data-textpreview-url={tab.contentId}
       >
-        <div className={css.header}>{pathLabel}</div>
+        <div className={css.header}>
+          {pathLabel}
+          {viewTabs}
+        </div>
         <div className={css.body} data-textpreview-body>
           <div className={css.empty} data-textpreview-failed="remote/workspace-files-unsupported">
             <FileTypeIcon
@@ -455,12 +549,18 @@ export function TextPreview({
   }
   if (state === undefined || selected === undefined) {
     return (
-      <div className={css.status} data-textpreview-state="loading">
-        {meta.status === "none" ? (
-          <p className={css.statusLine}>{t("resourceUnavailable")}</p>
-        ) : (
-          <LoadingIndicator label={t("loading")} />
-        )}
+      <div className={css.preview} data-textpreview-state="loading">
+        <div className={css.header}>
+          {pathLabel}
+          {viewTabs}
+        </div>
+        <div className={clsx(css.status, css.loadingBody)}>
+          {meta.status === "none" ? (
+            <p className={css.statusLine}>{t("resourceUnavailable")}</p>
+          ) : (
+            <LoadingIndicator label={t("loading")} />
+          )}
+        </div>
       </div>
     );
   }
@@ -505,6 +605,7 @@ export function TextPreview({
       )}
       <div className={css.header}>
         {pathLabel}
+        {viewTabs}
         {candidates.length > 1 && (
           <Menu
             open={menuOpen}
@@ -610,6 +711,7 @@ export function TextPreview({
         ref={bindBody}
         className={clsx(css.body, state.wrap && css.wrap)}
         data-textpreview-body
+        data-selection-answer={selectionEnabled ? "preview-document" : undefined}
         data-textpreview-wrap={state.wrap ? "" : undefined}
         onScrollCapture={(event) => {
           const body = scrollportRef.current;
@@ -720,6 +822,14 @@ export function TextPreview({
             </button>
           )}
       </div>
+      {selectionEnabled && (
+        <SelectionActions
+          key={`${tab.id}:${selected.id}`}
+          labels={selectionLabels}
+          onAdd={handleSelectionAdd}
+          container={bodyRef}
+        />
+      )}
     </div>
   );
 }

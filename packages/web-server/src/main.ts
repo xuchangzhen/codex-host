@@ -116,11 +116,14 @@ import { PushNotifier, type PushMessage } from "./push.ts";
 import { ChPushNotifications } from "./ch-push-notifications.ts";
 import { CLIENT_GLOBALS, CLIENT_PLUGINS, HMR_CLIENT_PLUGIN } from "./plugins.ts";
 import { ChSessions } from "./ch-sessions.ts";
+import { SEARCH_INDEX_FILENAME } from "./session-message-search.ts";
+import { registerWatchSets } from "./watch-sets.ts";
 import { RelatedThreadsService } from "./related-threads.ts";
 import { WebHarnessDisplaySettings } from "./harness-display-settings.ts";
 import { WebHarnessPreferences } from "./harness-preferences.ts";
 import { createChHostClient } from "./ch-host-client.ts";
 import { RemoteSessions, remoteSessionId } from "./remote-sessions.ts";
+import { DesktopSshFiles } from "./desktop-ssh-files.ts";
 import { isLocalOwnerRequest, serveChClientGateway } from "./ch-client-gateway.ts";
 import { DshWebServices, type WebPluginRuntime } from "./dsh-web-services.ts";
 import { createOfficeEngine } from "./office-engine.ts";
@@ -438,6 +441,7 @@ const sessions = new ChSessions(
   (path, action, application) => openWorkspaceFile(launcher, path, action, application),
   sharedWorkspaceSearchCache,
   (path) => listWorkspaceFileApplications(launcher, path),
+  data.path("cache", SEARCH_INDEX_FILENAME),
 );
 // The right Sidebar's DSH backend runs in this process; a failure disables the
 // panel without taking Web down.
@@ -614,8 +618,10 @@ const relatedThreads = new RelatedThreadsService({
   harnessName: (harnessId) => sessions.harnessDisplayName(harnessId),
   isHostOnline: () => sessions.isHostOnline(),
   webImages: images,
+  reconcileInteractions: (threadId) => sessions.reconcileSideChatInteractions(threadId),
 });
 relatedThreads.register(rpc, streams);
+const stopWatchSets = registerWatchSets(rpc, chHost, relatedThreads, events);
 sessions.registerCommands(rpc);
 sessions.registerImport(rpc);
 let peerEpoch: string | undefined = chHost.realtime ? undefined : randomUUID();
@@ -762,6 +768,7 @@ const remoteSessions = new RemoteSessions(
   workspaces,
   peerManager,
   peerAttachments,
+  new DesktopSshFiles(events, localPeerNodeId),
 );
 const bridgePort = (() => {
   const parsed = peerDelegationBridge?.descriptor.endpoint
@@ -855,7 +862,10 @@ const groups = new WebGroups(chHost, events, {
   memberHost: (hostId) => peerManager.memberHostMeta(hostId),
   subscribe: (listener) => peerManager.onGroupChange(listener),
 });
-sessions.setHiddenGroupVisibilityProvider(() => groups.sidebarVisibility());
+sessions.setHiddenGroupVisibilityProvider(
+  () => groups.sidebarVisibility(),
+  () => groups.ensureSidebarVisibility(),
+);
 remoteSessions.setHiddenGroupVisibilityProvider(() => groups.sidebarVisibility());
 groups.register(rpc);
 displaySettings.register(rpc);
@@ -1251,6 +1261,7 @@ const server = createWebServer((request, response) => {
         authenticated: requestAuth !== undefined,
         safeMode: values["safe-mode"],
         localOwner: isLocalOwnerRequest(request, trust, auth !== undefined, requestAuth),
+        subscribeLocalWorkspaces: (listener) => workspaces.onLocalChange(listener),
       });
       return;
     }
@@ -1695,6 +1706,7 @@ function shutdown(exitCode = 0): Promise<void> {
       await dsh?.close();
       await extensions.cleanup(true);
       pushNotifications?.close();
+      stopWatchSets?.();
       relatedThreads.close();
       await sessions.close();
       sharedWorkspaceSearchCache.close();

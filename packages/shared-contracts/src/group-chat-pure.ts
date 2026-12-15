@@ -54,6 +54,8 @@ export const GROUPS_UPDATE_MEMORY_METHOD = "codexhost/groups/memory/update";
 export const GROUPS_INSPECT_CWD_METHOD = "codexhost/groups/cwd/inspect";
 export const GROUPS_INSPECT_MEMBER_CONFIG_METHOD = "codexhost/groups/member/config/inspect";
 export const GROUPS_UPDATE_MEMBER_CONFIG_METHOD = "codexhost/groups/member/config/update";
+export const GROUPS_INSPECT_USAGE_METHOD = "codexhost/groups/usage/inspect";
+export const GROUPS_COMPACT_MEMBER_METHOD = "codexhost/groups/member/compact";
 export const GROUPS_CREATE_MEMBER_THREAD_METHOD = "codexhost/groups/member/thread/create";
 export const GROUPS_CHANGED_EVENT = "codexhost/groups/changed";
 
@@ -70,6 +72,15 @@ export function isRemoteGroupMember(
   member: { readonly hostId?: string | undefined; readonly remote?: unknown } | undefined,
 ): boolean {
   return member !== undefined && (member.hostId !== undefined || member.remote !== undefined);
+}
+
+/** True when a room message is visible to the given member (public messages are visible to all). */
+export function isGroupMessageVisibleToMember(
+  message: { readonly visibleToMemberIds?: readonly string[] | undefined },
+  memberId: string | undefined,
+): boolean {
+  if (message.visibleToMemberIds === undefined) return true;
+  return memberId !== undefined && message.visibleToMemberIds.includes(memberId);
 }
 
 let cachedUtf8Encoder: TextEncoder | null | undefined;
@@ -328,6 +339,7 @@ export interface ParsedGroupContextEntry {
   readonly seq?: number;
   readonly from: string;
   readonly senderType?: "user" | "agent" | "system";
+  readonly private?: boolean;
   readonly content: string;
 }
 
@@ -399,10 +411,12 @@ export function parseGroupContextMessage(text: string): ParsedGroupContextMessag
         : from === "user"
           ? "user"
           : "agent";
+    const isPrivate = readXmlAttribute(attrs, "private") === "true";
     messages.push({
       ...(seq === undefined ? {} : { seq }),
       from,
       senderType,
+      ...(isPrivate ? { private: true } : {}),
       content: unescapeGroupXml(rawContent),
     });
   }

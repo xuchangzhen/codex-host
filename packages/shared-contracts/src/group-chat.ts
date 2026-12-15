@@ -29,6 +29,7 @@ import {
   hostThreadIdSchema,
   remotePeerHostIdSchema,
 } from "./ids.js";
+import { threadUsageSnapshotSchema } from "./thread-usage.js";
 
 export {
   DEFAULT_GROUP_MAX_AGENT_HOPS,
@@ -54,6 +55,8 @@ export {
   GROUPS_GET_METHOD,
   GROUPS_INSPECT_CWD_METHOD,
   GROUPS_INSPECT_MEMBER_CONFIG_METHOD,
+  GROUPS_INSPECT_USAGE_METHOD,
+  GROUPS_COMPACT_MEMBER_METHOD,
   GROUPS_LIST_METHOD,
   GROUPS_POST_MESSAGE_METHOD,
   GROUPS_READ_MEMORY_METHOD,
@@ -68,6 +71,7 @@ export {
   GROUPS_UPDATE_MEMORY_METHOD,
   GROUPS_UPDATE_METHOD,
   groupMemberThreadKey,
+  isGroupMessageVisibleToMember,
   isRemoteGroupMember,
   LEGACY_MAX_GROUP_AGENT_HOPS,
   MAX_FORMER_THREAD_IDS_PER_SEAT,
@@ -139,8 +143,12 @@ export const groupMemberSchema = z.object({
   status: groupMemberStatusSchema,
   projectless: z.boolean().optional(),
   showInSidebar: z.boolean().optional(),
+  /** The room's creation flow made this member's Thread; absent for members added from
+   * existing Threads and for rooms written by older releases (treated as not room-created). */
+  threadCreatedByRoom: z.boolean().optional(),
   joinedAtSeq: nonnegativeInteger,
   lastDeliveredSeq: nonnegativeInteger,
+  lastDeliveredPrivate: z.boolean().optional(),
   lastRosterVersion: nonnegativeInteger,
   lastMemoryVersion: nonnegativeInteger.default(0),
   createdAt: timestamp,
@@ -266,6 +274,7 @@ export const groupMessageSchema = z.object({
   attachments: z.array(groupAttachmentSchema).max(12).optional(),
   mentionedMemberIds: z.array(groupMemberIdSchema),
   mentionAll: z.boolean().optional(),
+  visibleToMemberIds: z.array(groupMemberIdSchema).optional(),
   hopCount: nonnegativeInteger,
   durationMs: nonnegativeInteger.optional(),
   createdAt: timestamp,
@@ -322,6 +331,7 @@ export const groupsGetResultSchema = z.object({
 export const groupsCreateParamsSchema = z
   .strictObject({
     ...roomEdits,
+    hostId: remotePeerHostIdSchema.optional(),
     defaultCwd: nonblankString.optional(),
     leaderMemberIndex: nonnegativeInteger.optional(),
     members: z.array(groupCreateMemberInputSchema),
@@ -477,6 +487,7 @@ export const groupsPostMessageParamsSchema = z
     replyToSeq: positiveInteger.optional(),
     targetMemberIds: z.array(groupMemberIdSchema).optional(),
     mentionAll: z.boolean().optional(),
+    private: z.boolean().optional(),
     notice: z.boolean().optional(),
   })
   .superRefine((value, context) => {
@@ -498,15 +509,23 @@ export const groupsPostMessageParamsSchema = z
       if (
         (value.targetMemberIds?.length ?? 0) > 0 ||
         value.mentionAll === true ||
+        value.private === true ||
         (value.attachments?.length ?? 0) > 0
       ) {
         context.addIssue({
           code: "custom",
           path: ["notice"],
-          message: "System notices cannot target members or include attachments",
+          message: "System notices cannot be private, target members, or include attachments",
         });
       }
       return;
+    }
+    if (value.private === true && value.mentionAll === true) {
+      context.addIssue({
+        code: "custom",
+        path: ["private"],
+        message: "Private messages cannot mention @all",
+      });
     }
     if (value.content.trim().length === 0 && (value.attachments?.length ?? 0) === 0) {
       context.addIssue({
@@ -642,6 +661,35 @@ export const groupsUpdateMemberConfigResultSchema = z.object({
   hostId: remotePeerHostIdSchema.optional(),
   configuration: harnessConfigurationStateSchema,
 });
+export const groupMemberUsageSnapshotSchema = z.object({
+  memberId: groupMemberIdSchema,
+  threadId: hostThreadIdSchema,
+  hostId: remotePeerHostIdSchema.optional(),
+  remote: groupMemberRemoteHostSchema.optional(),
+  harnessId: harnessIdSchema,
+  usage: threadUsageSnapshotSchema.nullable(),
+  compactSupported: z.boolean().optional(),
+  running: z.boolean().optional(),
+  error: z.string().optional(),
+});
+export const groupsInspectUsageParamsSchema = z.strictObject({
+  ...roomIdentity,
+  memberId: groupMemberIdSchema.optional(),
+});
+export const groupsInspectUsageResultSchema = z.object({
+  ...roomIdentity,
+  members: z.array(groupMemberUsageSnapshotSchema),
+});
+export const groupsCompactMemberParamsSchema = z.strictObject({
+  ...memberIdentity,
+});
+export const groupsCompactMemberResultSchema = z.object({
+  ...memberIdentity,
+  threadId: hostThreadIdSchema,
+  hostId: remotePeerHostIdSchema.optional(),
+  accepted: z.boolean(),
+  turnId: z.string().min(1).optional(),
+});
 
 export type GroupRoomId = z.infer<typeof groupRoomIdSchema>;
 export type GroupMemberId = z.infer<typeof groupMemberIdSchema>;
@@ -735,3 +783,8 @@ export type GroupsInspectMemberConfigParams = z.infer<typeof groupsInspectMember
 export type GroupsInspectMemberConfigResult = z.infer<typeof groupsInspectMemberConfigResultSchema>;
 export type GroupsUpdateMemberConfigParams = z.infer<typeof groupsUpdateMemberConfigParamsSchema>;
 export type GroupsUpdateMemberConfigResult = z.infer<typeof groupsUpdateMemberConfigResultSchema>;
+export type GroupMemberUsageSnapshot = z.infer<typeof groupMemberUsageSnapshotSchema>;
+export type GroupsInspectUsageParams = z.infer<typeof groupsInspectUsageParamsSchema>;
+export type GroupsInspectUsageResult = z.infer<typeof groupsInspectUsageResultSchema>;
+export type GroupsCompactMemberParams = z.infer<typeof groupsCompactMemberParamsSchema>;
+export type GroupsCompactMemberResult = z.infer<typeof groupsCompactMemberResultSchema>;

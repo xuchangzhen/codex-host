@@ -144,7 +144,14 @@ const runtimeLicenses = [
     output: "Qwen-Code-SDK-LICENSE.txt",
   },
   { packageName: "diff", license: "BSD-3-Clause", source: "LICENSE", output: "diff-LICENSE.txt" },
+  {
+    packageName: "entities",
+    license: "BSD-2-Clause",
+    source: "LICENSE",
+    output: "entities-LICENSE.txt",
+  },
   { packageName: "lucide", license: "ISC", source: "LICENSE", output: "lucide-LICENSE.txt" },
+  { packageName: "parse5", license: "MIT", source: "LICENSE", output: "parse5-LICENSE.txt" },
   {
     packageName: "tailwindcss",
     license: "MIT",
@@ -326,7 +333,9 @@ export function expectedNpmPackagePaths(target) {
     "licenses/Cordis-LICENSE.txt",
     "licenses/Cosmokit-LICENSE.txt",
     "licenses/diff-LICENSE.txt",
+    "licenses/entities-LICENSE.txt",
     "licenses/lucide-LICENSE.txt",
+    "licenses/parse5-LICENSE.txt",
     "licenses/tailwindcss-LICENSE.txt",
     "licenses/ws-LICENSE.txt",
     "licenses/zod-LICENSE.txt",
@@ -622,6 +631,7 @@ if (userArguments.length === 0) {
 } else if (userArguments[0] === "launch") {
   launchArguments = userArguments;
 } else if (
+  (process.platform === "win32" && userArguments.length === 1 && userArguments[0] === "--start-menu") ||
   userArguments[0] === "inspect" ||
   userArguments[0] === "status" ||
   userArguments[0] === "autostart" ||

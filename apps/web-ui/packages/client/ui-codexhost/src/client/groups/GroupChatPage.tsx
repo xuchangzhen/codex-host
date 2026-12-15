@@ -21,7 +21,7 @@ import type {
   GroupRoom,
   GroupsUpdateParams,
 } from "@codexhost/shared-contracts";
-import type { DirectoryListing, ModelCatalog } from "@deepseek-ai/dsh-api-remotes/client";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-remotes/client";
 import type {
   ISessions,
   SessionId,
@@ -128,10 +128,6 @@ export interface GroupChatPageFace {
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
   readonly startGroupConversation?: ((room: GroupRoom) => void) | undefined;
-  readonly listLocalDirectory?:
-    ((path?: string, signal?: AbortSignal) => Promise<DirectoryListing>) | undefined;
-  readonly createLocalDirectory?:
-    ((parentPath: string, name: string) => Promise<string>) | undefined;
   readonly loadModelCatalog?: (() => Promise<ModelCatalog>) | undefined;
   readonly handoffMember?:
     ((input: GroupMemberHandoffSubmitInput) => Promise<GroupMemberHandoffSubmitResult>) | undefined;
@@ -205,8 +201,6 @@ export function GroupChatPage({
   searchSessions,
   loadSessionSummary,
   loadMoreSessions,
-  listLocalDirectory,
-  createLocalDirectory,
   loadModelCatalog,
   startGroupConversation,
   handoffMember,
@@ -353,6 +347,7 @@ export function GroupChatPage({
   const stoppingRequestSeqRef = useRef<Map<string, number>>(new Map());
   const mountedRoomIdRef = useRef<string | null>(null);
   const [pageMainEl, setPageMainEl] = useState<HTMLDivElement | null>(null);
+  const pageMainRef = useRef<HTMLDivElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [islandLayout, setIslandLayout] = useState<SummaryIslandLayout>({
     visible: false,
@@ -373,8 +368,10 @@ export function GroupChatPage({
     summaryIslandPreferenceStore.getSnapshot,
     summaryIslandPreferenceStore.getSnapshot,
   );
-  const pageRef = useCallback((el: HTMLDivElement | null): void => {
+  const handlePageMainRef = useCallback((el: HTMLDivElement | null): void => {
+    pageMainRef.current = el;
     applyInitialGroupPageWidths(el);
+    setPageMainEl(el);
   }, []);
 
   const activeRoomId = state.activeRoomId ?? state.rooms[0]?.roomId ?? null;
@@ -592,14 +589,8 @@ export function GroupChatPage({
     if (changed) setStoppingMemberIds(next);
   }, [liveTargets, stoppingMemberIds, clearStoppingTimer]);
 
-  const handleOpenAddMember = useCallback(() => {
-    setAddMemberPreset(null);
-    setAddMemberOpen(true);
-  }, []);
-  const handleCloseAddMember = useCallback(() => {
-    setAddMemberOpen(false);
-    setAddMemberPreset(null);
-  }, []);
+  const handleOpenAddMember = useCallback(() => setAddMemberOpen(true), []);
+  const handleCloseAddMember = useCallback(() => setAddMemberOpen(false), []);
   const handleClearReply = useCallback(() => {
     const currentRoomId = roomRef.current?.roomId;
     if (currentRoomId !== undefined) {
@@ -723,20 +714,19 @@ export function GroupChatPage({
 
   useEffect(() => {
     if (pageMainEl === null) return;
-    const pageRoot = pageMainEl.closest<HTMLElement>("[data-group-chat-page]");
     const measure = (): void => {
       const userWidthRaw = pageMainEl.style.getPropertyValue("--dsh-chat-user-width").trim();
       const parsedUserWidth = Number.parseFloat(userWidthRaw);
       let chatWidth: number | undefined;
       if (Number.isFinite(parsedUserWidth) && parsedUserWidth > 0) {
         chatWidth = parsedUserWidth;
-      } else if (pageRoot !== null) {
-        const rootColumnRaw = pageRoot.style
+      } else {
+        const columnRaw = pageMainEl.style
           .getPropertyValue("--dsh-conversation-column-width")
           .trim();
-        const rootColumn = Number.parseFloat(rootColumnRaw);
-        if (Number.isFinite(rootColumn) && rootColumn > 0) {
-          const rawChatWidth = getComputedStyle(pageRoot)
+        const column = Number.parseFloat(columnRaw);
+        if (Number.isFinite(column) && column > 0) {
+          const rawChatWidth = getComputedStyle(pageMainEl)
             .getPropertyValue("--dsh-chat-content-width")
             .trim();
           const parsedChatWidth = Number.parseFloat(rawChatWidth);
@@ -762,9 +752,6 @@ export function GroupChatPage({
     if (typeof MutationObserver !== "undefined") {
       mutationObserver = new MutationObserver(measure);
       mutationObserver.observe(pageMainEl, { attributes: true, attributeFilter: ["style"] });
-      if (pageRoot !== null) {
-        mutationObserver.observe(pageRoot, { attributes: true, attributeFilter: ["style"] });
-      }
     }
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", measure);
@@ -859,10 +846,25 @@ export function GroupChatPage({
       room.remote !== undefined
         ? null
         : deriveGitChangesSummary(gitState, gitChangeCount, room.defaultCwd);
+    const subsessions = delegatedThreads?.items.map((item) => ({
+      threadId: item.threadId,
+      title: item.title,
+      status: item.status,
+      updatedAt: item.updatedAt,
+      delegated: true,
+      ...(item.threadHarnessId !== undefined ? { harnessId: item.threadHarnessId } : {}),
+      ...(item.threadHarnessName !== undefined ? { harnessName: item.threadHarnessName } : {}),
+      ...(item.threadRoleSnapshot !== undefined ? { roleSnapshot: item.threadRoleSnapshot } : {}),
+      ...(item.threadDraftRoleSlug !== undefined
+        ? { draftRoleSlug: item.threadDraftRoleSlug }
+        : {}),
+      ...(item.hostId !== undefined ? { hostId: item.hostId } : {}),
+      ...(item.hostOnline !== undefined ? { hostOnline: item.hostOnline } : {}),
+    }));
     return buildSummaryIslandSections({
       order: ["memory", "subsessions", "changes"],
       memory,
-      subsessions: delegatedThreads?.items,
+      subsessions,
       changes,
     });
   }, [
@@ -929,44 +931,15 @@ export function GroupChatPage({
     async (
       entries: ReadonlyArray<{ readonly key: string; readonly input: GroupCreateMemberInput }>,
       onMemberAdded: (key: string) => void,
-      options?: {
-        readonly updatedDefaultCwd?: string | undefined;
-        readonly dispatchTask?: string | undefined;
-      },
     ): Promise<void> => {
-      const currentRoom = roomRef.current;
-      const currentRoomId = currentRoom?.roomId;
+      const currentRoomId = roomRef.current?.roomId;
       if (currentRoomId === undefined) return;
-      const previousMemberIds = new Set(currentRoom.members.map((m) => m.memberId));
-      const addedMembers: GroupMember[] = [];
       let addedAny = false;
       try {
-        const nextDefaultCwd = options?.updatedDefaultCwd?.trim();
-        if (nextDefaultCwd && nextDefaultCwd.length > 0) {
-          await groupStore.updateRoom({ roomId: currentRoomId, defaultCwd: nextDefaultCwd });
-        }
         for (const entry of entries) {
-          const updatedRoom = await groupStore.addMember({
-            roomId: currentRoomId,
-            member: entry.input,
-          });
-          for (const member of updatedRoom.members) {
-            if (!previousMemberIds.has(member.memberId)) {
-              previousMemberIds.add(member.memberId);
-              addedMembers.push(member);
-            }
-          }
+          await groupStore.addMember({ roomId: currentRoomId, member: entry.input });
           addedAny = true;
           onMemberAdded(entry.key);
-        }
-        const taskText = options?.dispatchTask?.trim() ?? "";
-        if (taskText.length > 0 && addedMembers.length > 0) {
-          const mentionPrefix = addedMembers.map((member) => `@${member.handle}`).join(" ");
-          await groupStore.postMessage({
-            roomId: currentRoomId,
-            content: `${mentionPrefix} ${taskText}`,
-            targetMemberIds: addedMembers.map((member) => member.memberId),
-          });
         }
       } finally {
         if (addedAny) {
@@ -982,23 +955,10 @@ export function GroupChatPage({
   const remotePeerOffline =
     room === undefined ? false : isRemoteGroupPeerOffline(room, workspacesSnapshot);
   const {
-    peers: remotePeersList,
     byHostId: remotePeersByHostId,
     reconnectingPeerIds,
     reconnectPeer,
   } = useRemotePeers(workspacesSnapshot, { enabled: isPanelActive && room !== undefined });
-  const firstOnlineRemotePeerHostId = useMemo(
-    () => remotePeersList.find((peer) => peer.online)?.hostId ?? remotePeersList[0]?.hostId,
-    [remotePeersList],
-  );
-  const handleOpenCrossHostDispatch = useCallback(() => {
-    setAddMemberPreset({
-      hostScope: firstOnlineRemotePeerHostId,
-      tab: "harnesses",
-      focusDispatch: true,
-    });
-    setAddMemberOpen(true);
-  }, [firstOnlineRemotePeerHostId]);
 
   const pendingDeliveries = useMemo(
     () =>
@@ -1034,6 +994,7 @@ export function GroupChatPage({
             content: item.content,
             ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
             ...(item.replyToSeq === undefined ? {} : { replyToSeq: item.replyToSeq }),
+            ...(item.private === true ? { private: true } : {}),
           });
         },
         (error) => {
@@ -1148,6 +1109,7 @@ export function GroupChatPage({
             ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
             ...(payload.annotations?.length ? { annotations: payload.annotations } : {}),
             ...(payload.replyToSeq === undefined ? {} : { replyToSeq: payload.replyToSeq }),
+            ...(payload.private === true ? { private: true } : {}),
           });
           groupStore.messageQueue.resumeRoom(currentRoomId);
           return;
@@ -1158,6 +1120,7 @@ export function GroupChatPage({
         content: payload.content,
         ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
         ...(payload.replyToSeq === undefined ? {} : { replyToSeq: payload.replyToSeq }),
+        ...(payload.private === true ? { private: true } : {}),
       });
       groupStore.messageQueue.resumeRoom(currentRoomId);
     },
@@ -1639,9 +1602,9 @@ export function GroupChatPage({
   const effectiveMemoryMaxBytes = resolveGroupMemoryMaxBytes(room);
 
   return (
-    <div ref={pageRef} className={css.page} data-group-chat-page={room.roomId}>
+    <div className={css.page} data-group-chat-page={room.roomId}>
       <div className={css.pageSplit}>
-        <div ref={setPageMainEl} className={css.pageMain}>
+        <div ref={handlePageMainRef} className={css.pageMain} data-group-width-host="true">
           <GroupChatHeader
             room={room}
             sessionList={sessionList}
@@ -1654,16 +1617,9 @@ export function GroupChatPage({
             onReconnectPeer={reconnectPeer}
             remotePeerOffline={remotePeerOffline}
             onStartConversation={
-              room.remote === undefined && startGroupConversation !== undefined
-                ? () => startGroupConversation(room)
-                : undefined
+              startGroupConversation !== undefined ? () => startGroupConversation(room) : undefined
             }
             onOpenAddMember={handleOpenAddMember}
-            onOpenCrossHostDispatch={
-              room.remote === undefined && remotePeersList.length > 0
-                ? handleOpenCrossHostDispatch
-                : undefined
-            }
             loadModelCatalog={loadModelCatalog}
             onHandoffMember={handoffMember}
             supportsMemberSidebarVisibility={supportsMemberSidebarVisibility}
@@ -1738,7 +1694,7 @@ export function GroupChatPage({
           )}
 
           <div ref={bodyRef} className={css.pageBody} style={pageBodyStyle}>
-            <GroupWidthControls containerRef={bodyRef} />
+            <GroupWidthControls containerRef={bodyRef} widthHostRef={pageMainRef} />
             {state.roomError !== null && messages.length === 0 ? (
               <div className={css.centerState} role="alert">
                 <IconWarningOutlineRegular size={18} />
@@ -1906,8 +1862,6 @@ export function GroupChatPage({
         searchSessions={searchSessions}
         loadSessionSummary={loadSessionSummary}
         loadMoreSessions={loadMoreSessions}
-        listLocalDirectory={listLocalDirectory}
-        createLocalDirectory={createLocalDirectory}
         onAddMembers={handleAddMembers}
         onClose={handleCloseAddMember}
         t={t}

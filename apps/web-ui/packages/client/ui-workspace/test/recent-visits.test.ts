@@ -61,35 +61,48 @@ it("replaces a handed-off tab in place without changing the other tab order", as
   }
 });
 
-it("refreshes the departed active tab timestamp when replacing a different handed-off tab", async () => {
+it("departs another active tab when replacing a background handed-off source tab", async () => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-11-26T12:00:00.000Z"));
-  const active = SessionId("active");
-  const source = SessionId("source");
-  const target = SessionId("target");
+  const t0 = 1_700_000_000_000;
+  vi.setSystemTime(t0);
+  const active = SessionId("active-x");
+  const source = SessionId("source-a");
+  const target = SessionId("target-b");
   const ids = [active, source, target];
-  const initialNow = Date.now();
   const h = await createHarness({
     initialList: {
       ids,
-      byId: Object.fromEntries(ids.map((id) => [id, makeSummary(id, { updatedAt: initialNow })])),
+      byId: Object.fromEntries(ids.map((id) => [id, makeSummary(id, { updatedAt: t0 })])),
       phase: "ready",
       projectionsBySession: {},
     },
-    initialPreferences: { showRecentVisits: true, tabIdleTimeoutMinutes: 15 },
     cachedTabs: [
-      { sessionId: active, target: active, lastVisitedAt: initialNow },
-      { sessionId: source, target: source, lastVisitedAt: initialNow },
+      { sessionId: active, target: active, lastVisitedAt: t0 },
+      { sessionId: source, target: source, lastVisitedAt: t0 },
     ],
     currentId: active,
   });
   try {
-    vi.advanceTimersByTime(20 * MINUTE_MS);
+    // Stay on `active` past the 60-minute idle threshold, then click background `source` -> redirects to `target`.
+    const departAt = t0 + 90 * MINUTE_MS;
+    vi.setSystemTime(departAt);
     h.recentVisits.replace(source, target);
-    const activeEntry = h.recentVisits.entries
-      .getSnapshot()
-      .find((entry) => entry.sessionId === active);
-    expect(activeEntry?.lastVisitedAt).toBe(Date.now());
+
+    expect(h.tabIds()).toEqual([active, target]);
+    expect(
+      h.recentVisits.entries.getSnapshot().find((entry) => entry.sessionId === active)
+        ?.lastVisitedAt,
+    ).toBe(departAt);
+    const cached = JSON.parse(localStorage.getItem(CACHE_KEY)!).entries as Array<{
+      sessionId: string;
+      lastVisitedAt: number;
+    }>;
+    expect(cached.find((entry) => entry.sessionId === active)?.lastVisitedAt).toBe(departAt);
+
+    // Expiring right after the switch must NOT close the just-departed `active` tab.
+    const expiration = h.recentVisits.expireInactive(60 * MINUTE_MS, new Map(), departAt + 1_000);
+    expect(expiration.changed).toBe(false);
+    expect(h.tabIds()).toEqual([active, target]);
   } finally {
     await h.dispose();
     vi.useRealTimers();

@@ -112,7 +112,10 @@ export class RecentVisits {
       this.visit(targetId, targetId);
       return;
     }
-    const departed = this.current?.sessionId !== sourceId ? this.depart(now) : undefined;
+    const departed =
+      this.current?.sessionId !== sourceId && this.current?.sessionId !== targetId
+        ? this.depart(now)
+        : undefined;
     if (departed !== undefined) this.remember(departed);
     const replacement = { sourceId, visit };
     this.current = visit;

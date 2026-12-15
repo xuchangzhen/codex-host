@@ -3,11 +3,11 @@ import path from "node:path";
 
 import { configDefaults, defineConfig } from "vitest/config";
 
-import { isPlatformTest } from "./platform-tests.mjs";
+import { isPlatformTest, resolvePlatformTestTarget } from "./platform-tests.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 
-const include = [
+export const vitestInclude = [
   "packages/**/test/**/*.test.ts",
   "tests/integration/**/*.test.ts",
   "apps/web-ui/packages/api/session-controller/test/archived-query.test.ts",
@@ -23,7 +23,6 @@ const include = [
   "apps/web-ui/packages/client/ui-layout/test/*.test.ts",
   "apps/web-ui/packages/client/ui-model-selection/test/*.test.ts",
   "apps/web-ui/packages/client/ui-primitives/test/*.test.ts",
-  "apps/web-ui/packages/client/ui-renderer/test/*.test.ts",
   "apps/web-ui/packages/client/ui-session/test/*.test.ts",
   "apps/web-ui/packages/client/ui-sidebar-browser/test/*.test.ts",
   "apps/web-ui/packages/client/ui-sidebar-documentpreview/test/*.test.ts",
@@ -34,6 +33,8 @@ const include = [
   "apps/web-ui/packages/client/ui-workspace/test/project-group-rooms.test.ts",
   "apps/web-ui/packages/client/ui-workspace/test/project-move.test.ts",
   "apps/web-ui/packages/client/ui-workspace/test/recent-visits.test.ts",
+  "apps/web-ui/packages/client/ui-workspace/test/sidebar-window.test.ts",
+  "apps/web-ui/packages/client/ui-workspace/test/session-creation.test.ts",
   "apps/web-ui/packages/client/ui-workspace/test/relative-time-clock.test.ts",
   "apps/web-ui/packages/client/ui-workspace/test/workspace-picker-search.test.ts",
   "apps/web-ui/packages/client/web/test/*.test.ts",
@@ -43,13 +44,19 @@ const include = [
   "tools/**/*.test.mjs",
 ];
 
+export const vitestBaseExclude = [
+  "packages/web-server/test/**",
+  // Native service tests use Node's runner after building the Rust Launcher.
+  "packages/host-runtime/test/native/**",
+];
+
 // CODEXHOST_TEST_SCOPE=platform runs only platform-sensitive files. Secondary
 // OS lanes (macOS and Windows) use it; Linux x64 covers pure-logic files.
 // Linux ARM64 CI runs native checks and package smoke instead of TS tests.
-function platformIndependentFiles() {
-  return globSync(include, { cwd: root, exclude: (name) => name === "node_modules" })
+function platformIndependentFiles(targetPlatform = resolvePlatformTestTarget()) {
+  return globSync(vitestInclude, { cwd: root, exclude: (name) => name === "node_modules" })
     .map((file) => file.replaceAll("\\", "/"))
-    .filter((file) => !isPlatformTest(path.join(root, file)));
+    .filter((file) => !isPlatformTest(path.join(root, file), targetPlatform));
 }
 
 const platformOnly = process.env.CODEXHOST_TEST_SCOPE === "platform";
@@ -58,16 +65,17 @@ export default defineConfig({
   root,
   test: {
     environment: "node",
-    include,
+    // Allow explicit `?raw` CSS text imports (e.g. renderer-extension stylesheet regression tests)
+    // without enabling full CSS/PostCSS processing for regular `.css` imports.
+    css: { include: [/[?&]raw(?:&|$)/u] },
+    include: vitestInclude,
     // Imported DSH packages expose their TypeScript sources; Vite must transform
     // them instead of handing them to Node's native loader.
     server: { deps: { inline: [/@deepseek-ai\//] } },
     // The Web Host owns Node test-runner suites, invoked by npm run test:web.
     exclude: [
       ...configDefaults.exclude,
-      "packages/web-server/test/**",
-      // Native service tests use Node's runner after building the Rust Launcher.
-      "packages/host-runtime/test/native/**",
+      ...vitestBaseExclude,
       ...(platformOnly ? platformIndependentFiles() : []),
     ],
     // Hosted Windows runners (4 vCPUs + real-time scanning) contend heavily on

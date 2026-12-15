@@ -135,6 +135,7 @@ export async function runSharedHostService(
           diagnosticOutput: process.stderr,
           deferStart: true,
           remoteControl: remote !== null,
+          authSlotsDir: path.join(env.CODEXHOST_DATA_DIR, "auth-slots"),
         });
         const owner = new SharedThreadOwner();
         const desktops = new Set<AppServerHost>();
@@ -185,6 +186,10 @@ export async function runSharedHostService(
           officialRuntimeScope: official.officialRuntimeScope,
           codexRuntimeControl: official.codexRuntimeControl,
           accountControl: official.accountControl,
+          officialRateLimits: official.accountRateLimits,
+          ...(official.codexAuth ? { codexAuth: official.codexAuth } : {}),
+          subscribeCodexAuthChanged: official.subscribeCodexAuthChanged,
+          broadcastCodexAuthChanged: official.broadcastCodexAuthChanged,
           modelPrices: prices,
           usageStatistics,
           releaseAnnouncement,
@@ -258,6 +263,7 @@ export async function runSharedHostService(
           channel = await startClientChannelServer({
             environment: env,
             owner: "service",
+            nativeCodexHome: official.officialRuntimeScope.permanentHome,
             nativeSession: (streams) => nativeRelaySession(official.officialRuntimeScope, streams),
             externalSession: (streams) => owner.createSession(streams),
             shutdown: {
@@ -275,6 +281,7 @@ export async function runSharedHostService(
               respondClient: (input) => host.respondClient(input),
             },
             peerDelegation: (params) => registry.handlePeerDelegationChannelRequest(params),
+            watchSets: registry,
             peerWatchNudge: (params) => {
               const result = registry.handlePeerWatchNudgeChannelRequest(params);
               host.observeRemotePeerEvent(params);

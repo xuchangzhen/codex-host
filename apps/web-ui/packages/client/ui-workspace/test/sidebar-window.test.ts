@@ -1,5 +1,6 @@
-import assert from "node:assert/strict";
-import { it } from "node:test";
+import { describe, expect, it } from "vitest";
+import { SessionId } from "@deepseek-ai/dsh-session/types";
+import { recentGroupRoomRows } from "../src/client/rows/project-group-rooms.ts";
 import {
   collectHiddenGroupMemberIds,
   filterVisibleSidebarSessions,
@@ -19,16 +20,25 @@ const rows = () =>
     runningSubagentCount: 0,
   }));
 
+/** Assert an entry is a session/group row and return it with narrowing applied. */
+function sessionEntry<T>(entry: { kind: string } | undefined): T {
+  expect(entry?.kind).toBe("session");
+  if (entry === undefined) throw new Error("missing session entry");
+  return entry as T;
+}
+function groupEntry<T>(entry: { kind: string } | undefined): T {
+  expect(entry?.kind).toBe("group");
+  if (entry === undefined) throw new Error("missing group entry");
+  return entry as T;
+}
+
 it("keeps the current and search target visible without expanding all intervening history", () => {
   const result = sidebarWindow(rows(), 5, "38", "39");
-  assert.deepEqual(
-    result.rows.map((row) => row.id),
-    ["0", "1", "2", "3", "4", "38", "39"],
-  );
-  assert.equal(result.hiddenCount, 33);
+  expect(result.rows.map((row) => row.id)).toEqual(["0", "1", "2", "3", "4", "38", "39"]);
+  expect(result.hiddenCount).toBe(33);
 });
 it("selecting within the initial window does not reveal another row or duplicate the selection", () => {
-  assert.equal(sidebarWindow(rows(), 5, "2", "2").rows.length, 5);
+  expect(sidebarWindow(rows(), 5, "2", "2").rows.length).toBe(5);
 });
 it("retains pinned, provisional and active conversations outside the ordinary quota", () => {
   const source = rows();
@@ -36,47 +46,61 @@ it("retains pinned, provisional and active conversations outside the ordinary qu
     blank = source[11],
     running = source[12],
     parent = source[13];
-  assert.ok(pinned && blank && running && parent);
+  // Narrowing guard for the type checker, not a behavioural assertion.
+  expect(pinned).toBeDefined();
+  expect(blank).toBeDefined();
+  expect(running).toBeDefined();
+  expect(parent).toBeDefined();
   pinned.pinned = true;
   blank.blank = true;
   running.running = true;
   parent.runningSubagentCount = 1;
   const result = sidebarWindow(source, 5);
-  assert.deepEqual(
-    result.rows.map((row) => row.id),
-    ["0", "1", "2", "3", "4", "10", "11", "12", "13"],
-  );
-  assert.equal(result.hiddenCount, 31);
+  expect(result.rows.map((row) => row.id)).toEqual([
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "10",
+    "11",
+    "12",
+    "13",
+  ]);
+  expect(result.hiddenCount).toBe(31);
   const shortProject = sidebarWindow([pinned, running, ...rows().slice(0, 2)], 5);
-  assert.equal(shortProject.ordinaryCount, 2);
-  assert.equal(shortProject.rows.length, 4);
+  expect(shortProject.ordinaryCount).toBe(2);
+  expect(shortProject.rows.length).toBe(4);
 
   const withoutKeepPinned = sidebarWindow(source, 5, undefined, undefined, { keepPinned: false });
-  assert.deepEqual(
-    withoutKeepPinned.rows.map((row) => row.id),
-    ["0", "1", "2", "3", "4", "11", "12", "13"],
-  );
-  assert.equal(withoutKeepPinned.hiddenCount, 32);
+  expect(withoutKeepPinned.rows.map((row) => row.id)).toEqual([
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "11",
+    "12",
+    "13",
+  ]);
+  expect(withoutKeepPinned.hiddenCount).toBe(32);
 });
 
 it("extends a presentation window by ten without mutating the catalog order", () => {
   const source = rows();
   const before = structuredClone(source);
-  assert.equal(sidebarWindow(source, 15).rows.length, 15);
-  assert.deepEqual(source, before);
-  assert.equal(sidebarWindow(source, 50).hiddenCount, 0);
-  assert.deepEqual(sidebarWindow([], 5), { rows: [], hiddenCount: 0, ordinaryCount: 0 });
+  expect(sidebarWindow(source, 15).rows.length).toBe(15);
+  expect(source).toEqual(before);
+  expect(sidebarWindow(source, 50).hiddenCount).toBe(0);
+  expect(sidebarWindow([], 5)).toEqual({ rows: [], hiddenCount: 0, ordinaryCount: 0 });
 });
 
 const workspaces = () => ["a", "b", "c", "d", "e", "f", "g"].map((key) => ({ key }));
 
 it("shows the leading Workspaces and hides the rest by default", () => {
   const result = workspaceWindow(workspaces(), WORKSPACE_INITIAL_ROWS, new Set());
-  assert.deepEqual(
-    result.rows.map((row) => row.key),
-    ["a", "b", "c", "d", "e"],
-  );
-  assert.equal(result.hiddenCount, 2);
+  expect(result.rows.map((row) => row.key)).toEqual(["a", "b", "c", "d", "e"]);
+  expect(result.hiddenCount).toBe(2);
 });
 it("keeps the initial Workspace window stable when selecting a visible Workspace or Recents", () => {
   const source = workspaces();
@@ -86,35 +110,26 @@ it("keeps the initial Workspace window stable when selecting a visible Workspace
       WORKSPACE_INITIAL_ROWS,
       new Set(key === undefined ? [] : [key]),
     );
-    assert.deepEqual(
-      result.rows.map((row) => row.key),
-      ["a", "b", "c", "d", "e"],
-    );
-    assert.equal(result.hiddenCount, 2);
+    expect(result.rows.map((row) => row.key)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(result.hiddenCount).toBe(2);
   }
 });
 it("keeps a Workspace outside the initial window reachable in its original position", () => {
   const result = workspaceWindow(workspaces(), WORKSPACE_INITIAL_ROWS, new Set(["g"]));
-  assert.deepEqual(
-    result.rows.map((row) => row.key),
-    ["a", "b", "c", "d", "e", "g"],
-  );
-  assert.equal(result.hiddenCount, 1);
+  expect(result.rows.map((row) => row.key)).toEqual(["a", "b", "c", "d", "e", "g"]);
+  expect(result.hiddenCount).toBe(1);
 });
 it("reveals a hidden Workspace without adding unrelated rows for a visible current Workspace", () => {
   const result = workspaceWindow(workspaces(), WORKSPACE_INITIAL_ROWS, new Set(["b", "g"]));
-  assert.deepEqual(
-    result.rows.map((row) => row.key),
-    ["a", "b", "c", "d", "e", "g"],
-  );
-  assert.equal(result.hiddenCount, 1);
+  expect(result.rows.map((row) => row.key)).toEqual(["a", "b", "c", "d", "e", "g"]);
+  expect(result.hiddenCount).toBe(1);
 });
 it("leaves a short Workspace list completely visible", () => {
-  assert.deepEqual(workspaceWindow(workspaces().slice(0, 3), WORKSPACE_INITIAL_ROWS, new Set()), {
+  expect(workspaceWindow(workspaces().slice(0, 3), WORKSPACE_INITIAL_ROWS, new Set())).toEqual({
     rows: workspaces().slice(0, 3),
     hiddenCount: 0,
   });
-  assert.deepEqual(workspaceWindow([], WORKSPACE_INITIAL_ROWS, new Set()), {
+  expect(workspaceWindow([], WORKSPACE_INITIAL_ROWS, new Set())).toEqual({
     rows: [],
     hiddenCount: 0,
   });
@@ -170,26 +185,25 @@ it("counts each group chat and all its members as one Recent slot so standalone 
   ];
 
   const initial = recentSidebarWindow(sessions, rooms, GROUP_INITIAL_ROWS);
-  assert.deepEqual(
+  expect(
     initial.entries.map((entry) =>
       entry.kind === "group"
         ? `group:${entry.room.roomId}(${entry.members.map((m) => m.id).join(",")})`
         : `session:${entry.node.id}`,
     ),
-    [
-      "group:room-new(g1-m1,g1-m2,g1-m3,g1-m4,g1-m5,g1-m6)",
-      "group:room-old(g2-m1,g2-m2,g2-m3)",
-      "session:solo-1",
-      "session:solo-2",
-      "session:solo-3",
-    ],
-  );
-  assert.equal(initial.hiddenCount, 1);
-  assert.equal(initial.ordinaryCount, 6);
+  ).toEqual([
+    "group:room-new(g1-m1,g1-m2,g1-m3,g1-m4,g1-m5,g1-m6)",
+    "group:room-old(g2-m1,g2-m2,g2-m3)",
+    "session:solo-1",
+    "session:solo-2",
+    "session:solo-3",
+  ]);
+  expect(initial.hiddenCount).toBe(1);
+  expect(initial.ordinaryCount).toBe(6);
 
   const expanded = recentSidebarWindow(sessions, rooms, GROUP_INITIAL_ROWS + 10);
-  assert.equal(expanded.entries.length, 6);
-  assert.equal(expanded.hiddenCount, 0);
+  expect(expanded.entries.length).toBe(6);
+  expect(expanded.hiddenCount).toBe(0);
 });
 
 it("keeps hidden groups collapsed with their members until expanded, unless active or selected", () => {
@@ -205,25 +219,22 @@ it("keeps hidden groups collapsed with their members until expanded, unless acti
   const rooms = [{ roomId: "room-old", updatedAt: 510, memberThreadIds: ["old-m1", "old-m2"] }];
 
   const collapsed = recentSidebarWindow(sessions, rooms, GROUP_INITIAL_ROWS);
-  assert.equal(collapsed.entries.length, 5);
-  assert.equal(collapsed.hiddenCount, 1);
+  expect(collapsed.entries.length).toBe(5);
+  expect(collapsed.hiddenCount).toBe(1);
 
   const selectedMember = recentSidebarWindow(sessions, rooms, GROUP_INITIAL_ROWS, "old-m2");
-  assert.equal(selectedMember.entries.length, 6);
-  assert.equal(selectedMember.hiddenCount, 0);
+  expect(selectedMember.entries.length).toBe(6);
+  expect(selectedMember.hiddenCount).toBe(0);
   const revealedGroup = selectedMember.entries[5];
-  assert.equal(revealedGroup?.kind, "group");
+  expect(revealedGroup?.kind).toBe("group");
   if (revealedGroup?.kind === "group") {
-    assert.deepEqual(
-      revealedGroup.members.map((m) => m.id),
-      ["old-m1", "old-m2"],
-    );
+    expect(revealedGroup.members.map((m) => m.id)).toEqual(["old-m1", "old-m2"]);
   }
 
   const runningSessions = sessions.map((s) => (s.id === "old-m1" ? { ...s, running: true } : s));
   const activeGroup = recentSidebarWindow(runningSessions, rooms, GROUP_INITIAL_ROWS);
-  assert.equal(activeGroup.entries.length, 6);
-  assert.equal(activeGroup.hiddenCount, 0);
+  expect(activeGroup.entries.length).toBe(6);
+  expect(activeGroup.hiddenCount).toBe(0);
 });
 
 it("falls back to standalone session counting when group rooms are hidden or empty", () => {
@@ -236,11 +247,12 @@ it("falls back to standalone session counting when group rooms are hidden or emp
     recentRow("s3", 100),
   ];
   const result = recentSidebarWindow(sessions, [], GROUP_INITIAL_ROWS);
-  assert.deepEqual(
-    result.entries.map((entry) => (entry.kind === "session" ? entry.node.id : entry.room.roomId)),
-    ["m1", "m2", "m3", "s1", "s2"],
-  );
-  assert.equal(result.hiddenCount, 1);
+  expect(
+    result.entries.map((entry): string =>
+      entry.kind === "session" ? entry.node.id : (entry.room as { roomId: string }).roomId,
+    ),
+  ).toEqual(["m1", "m2", "m3", "s1", "s2"]);
+  expect(result.hiddenCount).toBe(1);
 });
 
 it("orders a group by its latest member activity and preserves groups with no loaded members", () => {
@@ -250,14 +262,13 @@ it("orders a group by its latest member activity and preserves groups with no lo
     { roomId: "room-empty", updatedAt: 950, memberThreadIds: ["unloaded-m1"] },
   ];
   const result = recentSidebarWindow(sessions, rooms, GROUP_INITIAL_ROWS);
-  assert.deepEqual(
+  expect(
     result.entries.map((entry) =>
       entry.kind === "group"
         ? `g:${entry.room.roomId}:${entry.members.length}`
         : `s:${entry.node.id}`,
     ),
-    ["g:room-bumped:1", "s:solo-1", "g:room-empty:0"],
-  );
+  ).toEqual(["g:room-bumped:1", "s:solo-1", "g:room-empty:0"]);
 });
 
 it("hides hiddenMemberThreadIds from Recent member rows while keeping activity, recency, and pinned fallback", () => {
@@ -288,21 +299,21 @@ it("hides hiddenMemberThreadIds from Recent member rows while keeping activity, 
   const allSessions = [...sessions, recentRow("hidden-only", 996)];
 
   const result = recentSidebarWindow(allSessions, rooms, GROUP_INITIAL_ROWS);
-  assert.equal(result.entries[0]?.kind, "group");
+  expect(result.entries[0]?.kind).toBe("group");
   if (result.entries[0]?.kind === "group") {
-    assert.equal(result.entries[0].room.roomId, "room-mix");
-    assert.equal(result.entries[0].updatedAt, 1200);
-    assert.deepEqual(
-      result.entries[0].members.map((m) => m.id),
-      ["g-hidden-pinned", "g-visible"],
-    );
+    expect(result.entries[0].room.roomId).toBe("room-mix");
+    expect(result.entries[0].updatedAt).toBe(1200);
+    expect(result.entries[0].members.map((m) => m.id)).toEqual(["g-hidden-pinned", "g-visible"]);
   }
-  const allHiddenEntry = result.entries.find(
-    (entry) => entry.kind === "group" && entry.room.roomId === "room-all-hidden",
+  const allHiddenEntry = groupEntry<
+    { members: unknown[]; updatedAt: number; room: { roomId: string } } & Record<string, any>
+  >(
+    result.entries.find(
+      (entry) => entry.kind === "group" && entry.room.roomId === "room-all-hidden",
+    ),
   );
-  assert.ok(allHiddenEntry && allHiddenEntry.kind === "group");
-  assert.deepEqual(allHiddenEntry.members, []);
-  assert.equal(allHiddenEntry.updatedAt, 996);
+  expect(allHiddenEntry.members).toEqual([]);
+  expect(allHiddenEntry.updatedAt).toBe(996);
 
   // Even when a hidden member is beyond limit, running or targeting it keeps the room visible without exposing the hidden row.
   const quietSessions = [
@@ -322,10 +333,11 @@ it("hides hiddenMemberThreadIds from Recent member rows while keeping activity, 
     },
   ];
   const targeted = recentSidebarWindow(quietSessions, deepRooms, GROUP_INITIAL_ROWS, "deep-hidden");
-  assert.equal(targeted.entries.length, 6);
-  const deepEntry = targeted.entries[5];
-  assert.ok(deepEntry && deepEntry.kind === "group");
-  assert.deepEqual(deepEntry.members, []);
+  expect(targeted.entries.length).toBe(6);
+  const deepEntry = groupEntry<
+    { members: unknown[]; updatedAt: number; room: { roomId: string } } & Record<string, any>
+  >(targeted.entries[5]);
+  expect(deepEntry.members).toEqual([]);
 });
 
 it("collects hidden group member ids across rooms and keeps pinned or explicitly visible threads", () => {
@@ -339,7 +351,7 @@ it("collects hidden group member ids across rooms and keeps pinned or explicitly
       hiddenMemberThreadIds: [],
     },
   ]);
-  assert.deepEqual([...hidden], ["t-hidden"]);
+  expect([...hidden]).toEqual(["t-hidden"]);
 
   const filtered = filterVisibleSidebarSessions(
     [
@@ -349,10 +361,7 @@ it("collects hidden group member ids across rooms and keeps pinned or explicitly
     ],
     new Set(["t-hidden", "t-hidden-pinned"]),
   );
-  assert.deepEqual(
-    filtered.map((row) => row.id),
-    ["t-hidden-pinned", "t-shared"],
-  );
+  expect(filtered.map((row) => row.id)).toEqual(["t-hidden-pinned", "t-shared"]);
 });
 
 it("prunes nested hidden group members and promotes visible non-member descendants in Recents", () => {
@@ -430,36 +439,120 @@ it("prunes nested hidden group members and promotes visible non-member descendan
   ];
 
   const result = recentSidebarWindow([standaloneParent, hiddenRoot], rooms, GROUP_INITIAL_ROWS);
-  assert.deepEqual(
+  expect(
     result.entries.map((entry) =>
       entry.kind === "group"
         ? `g:${entry.room.roomId}:${entry.updatedAt}:[${entry.members.map((m) => m.id).join(",")}]`
         : `s:${entry.node.id}:${entry.updatedAt}:[${entry.node.tree?.descendantIds.join(",") ?? ""}]`,
     ),
-    [
-      "g:room-nested:1300:[]",
-      "s:solo-child-of-hidden-root:850:[]",
-      "s:solo-parent:700:[solo-grandchild]",
-    ],
+  ).toEqual([
+    "g:room-nested:1300:[]",
+    "s:solo-child-of-hidden-root:850:[]",
+    "s:solo-parent:700:[solo-grandchild]",
+  ]);
+  const parentEntry = sessionEntry<{ node: { id: string; tree?: any } } & Record<string, any>>(
+    result.entries.find((entry) => entry.kind === "session" && entry.node.id === "solo-parent"),
   );
-  const parentEntry = result.entries.find(
-    (entry) => entry.kind === "session" && entry.node.id === "solo-parent",
-  );
-  assert.ok(parentEntry && parentEntry.kind === "session");
-  assert.deepEqual(
-    parentEntry.node.tree?.children?.map((c) => c.id),
-    ["solo-grandchild"],
-  );
-  assert.equal(parentEntry.node.tree?.children?.[0]?.tree?.depth, 1);
-  assert.equal(parentEntry.node.tree?.children?.[0]?.tree?.parentId, "solo-parent");
-  assert.equal(parentEntry.node.tree?.activity.running, 0);
+  expect(parentEntry.node.tree?.children?.map((c: { id: string }) => c.id)).toEqual([
+    "solo-grandchild",
+  ]);
+  expect(parentEntry.node.tree?.children?.[0]?.tree?.depth).toBe(1);
+  expect(parentEntry.node.tree?.children?.[0]?.tree?.parentId).toBe("solo-parent");
+  expect(parentEntry.node.tree?.activity.running).toBe(0);
 
-  const promotedEntry = result.entries.find(
-    (entry) => entry.kind === "session" && entry.node.id === "solo-child-of-hidden-root",
+  const promotedEntry = sessionEntry<{ node: { id: string; tree?: any } } & Record<string, any>>(
+    result.entries.find(
+      (entry) => entry.kind === "session" && entry.node.id === "solo-child-of-hidden-root",
+    ),
   );
-  assert.ok(promotedEntry && promotedEntry.kind === "session");
-  assert.equal(promotedEntry.node.tree?.depth, 0);
-  assert.equal(promotedEntry.node.tree?.parentId, null);
+  expect(promotedEntry.node.tree?.depth).toBe(0);
+  expect(promotedEntry.node.tree?.parentId).toBe(null);
+});
+
+it("hides hiddenMemberIds from Recents even when rooms is empty (project-assigned rooms or hidden Groups section)", () => {
+  const sessions = [
+    recentRow("hidden-member", 1000),
+    recentRow("pinned-hidden-member", 950, { pinned: true }),
+    recentRow("solo-1", 900),
+  ];
+  const result = recentSidebarWindow(sessions, [], GROUP_INITIAL_ROWS, undefined, undefined, {
+    hiddenMemberIds: new Set(["hidden-member", "pinned-hidden-member"]),
+  });
+  expect(
+    result.entries.map((entry): string =>
+      entry.kind === "session" ? entry.node.id : (entry.room as { roomId: string }).roomId,
+    ),
+  ).toEqual(["pinned-hidden-member", "solo-1"]);
+});
+
+it("hides members through the explicit option without turning extra rooms into Recents rows", () => {
+  // Regression for two coupled behaviours in the Recents window:
+  // 1. Hidden members must disappear even though `rooms` only lists rooms to render.
+  // 2. `rooms` also decides which group rows appear, so passing the full list (as a caller
+  //    might be tempted to do just for filtering) would duplicate project-assigned rooms.
+  const sessions = [recentRow("hidden-member", 1000), recentRow("solo-1", 900)];
+  const rendered = [
+    { roomId: "ungrouped-room", updatedAt: 800, memberThreadIds: [] as readonly string[] },
+  ];
+  const allRooms = [
+    ...rendered,
+    {
+      roomId: "project-room",
+      updatedAt: 700,
+      memberThreadIds: ["hidden-member"] as readonly string[],
+      hiddenMemberThreadIds: ["hidden-member"] as readonly string[],
+    },
+  ];
+  const entryIds = (
+    entries: readonly { kind: string; node?: { id: string }; room?: { roomId: string } }[],
+  ) =>
+    entries.flatMap((entry) =>
+      entry.kind === "session" && entry.node
+        ? [entry.node.id]
+        : entry.room
+          ? [`room:${entry.room.roomId}`]
+          : [],
+    );
+
+  // The explicit hidden set filters the member while `rooms` keeps only the row to render.
+  const result = recentSidebarWindow(sessions, rendered, GROUP_INITIAL_ROWS, undefined, undefined, {
+    hiddenMemberIds: collectHiddenGroupMemberIds(allRooms),
+  });
+  expect(entryIds(result.entries)).toEqual(["solo-1", "room:ungrouped-room"]);
+
+  // Passing the full room list instead would add the project room to Recents as a duplicate.
+  const leaky = recentSidebarWindow(sessions, allRooms, GROUP_INITIAL_ROWS, undefined, undefined, {
+    hiddenMemberIds: collectHiddenGroupMemberIds(allRooms),
+  });
+  expect(
+    entryIds(leaky.entries).includes("room:project-room"),
+    "rendering every room is what duplicates project rows, so callers must pass only Recents rooms",
+  ).toBe(true);
+});
+
+it("keeps project-assigned rooms out of Recents while still hiding their members", () => {
+  // The caller must never hand the full room list to recentSidebarWindow just to filter members:
+  // every room passed there becomes a Recents row, which would duplicate project-assigned rooms.
+  const unassigned = [
+    {
+      roomId: "ungrouped-room",
+      title: "Ungrouped",
+      pinned: false,
+      updatedAt: 800,
+      memberThreadIds: [] as SessionId[],
+    },
+  ];
+  expect(
+    recentGroupRoomRows(unassigned, { showGroupsSection: false, archivedOnly: false }),
+  ).toEqual(unassigned);
+  // With the Group Chats section visible, Recents renders no group rows at all.
+  expect(recentGroupRoomRows(unassigned, { showGroupsSection: true, archivedOnly: false })).toEqual(
+    [],
+  );
+  // The archived-only view never renders Recents group rows either.
+  expect(recentGroupRoomRows(unassigned, { showGroupsSection: false, archivedOnly: true })).toEqual(
+    [],
+  );
 });
 
 it("recentSidebarWindow filters hidden group members via hiddenRooms even when no rooms are interleaved", () => {
@@ -480,10 +573,9 @@ it("recentSidebarWindow filters hidden group members via hiddenRooms even when n
     GROUP_INITIAL_ROWS,
     undefined,
     undefined,
-    allRooms,
+    { hiddenMemberIds: collectHiddenGroupMemberIds(allRooms) },
   );
-  assert.deepEqual(
+  expect(
     result.entries.map((entry) => (entry.kind === "session" ? entry.node.id : entry.room.roomId)),
-    ["g-pinned", "solo"],
-  );
+  ).toEqual(["g-pinned", "solo"]);
 });

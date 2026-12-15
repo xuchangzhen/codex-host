@@ -30,16 +30,6 @@ export function handoffUnavailable(sessionId: string, message: string): never {
   throw new RpcError("session/handoff-unavailable", message, { sessionId });
 }
 
-async function supportsWatchRebind(host: ChHostClient, sourceThreadId: string): Promise<boolean> {
-  try {
-    const raw = await host.request(THREAD_HANDOFF_CAPABILITIES_METHOD, { sourceThreadId });
-    return threadHandoffCapabilitiesResultSchema.parse(raw).watchRebindV1;
-  } catch (error) {
-    if (isMethodUnavailableError(error)) return false;
-    throw error;
-  }
-}
-
 /** Read only the source message Turns that preceded the stored handoff point. */
 export async function readHandoffHistory(
   host: ChHostClient,
@@ -54,6 +44,16 @@ export async function readHandoffHistory(
   );
 }
 
+async function supportsWatchRebind(host: ChHostClient, sourceThreadId: string): Promise<boolean> {
+  try {
+    const raw = await host.request(THREAD_HANDOFF_CAPABILITIES_METHOD, { sourceThreadId });
+    return threadHandoffCapabilitiesResultSchema.parse(raw).watchRebindV1;
+  } catch (error) {
+    if (isMethodUnavailableError(error)) return false;
+    throw error;
+  }
+}
+
 export async function handoffChThread(
   host: ChHostClient,
   view: ChThreadView,
@@ -61,8 +61,8 @@ export async function handoffChThread(
 ): Promise<Omit<ThreadHandoffResult, "threadId"> & { sessionId: string }> {
   const threadId = view.thread.id;
   // Resolve boundary from the current view so a retired window cannot hand off a stale cut.
-  const lastTurnId = view.forkTurnId(input.atSeq);
-  if (!lastTurnId) {
+  const boundary = view.handoffTurnBoundary(input.atSeq);
+  if (boundary.kind === "unavailable") {
     return handoffUnavailable(
       threadId,
       "No completed Turn exists at this handoff point. Reopen the conversation.",
@@ -70,7 +70,7 @@ export async function handoffChThread(
   }
   const params = threadHandoffParamsSchema.safeParse({
     sourceThreadId: threadId,
-    lastTurnId,
+    ...(boundary.kind === "turn" ? { lastTurnId: boundary.lastTurnId } : {}),
     targetHarnessId: input.targetHarnessId,
     ...(input.rebindWatches !== undefined ? { rebindWatches: input.rebindWatches } : {}),
     ...(input.targetModel !== undefined ? { targetModel: input.targetModel } : {}),

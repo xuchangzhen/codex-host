@@ -1,4 +1,4 @@
-import { partitionProjectGroupRooms } from "./project-group-rooms.ts";
+import { partitionProjectGroupRooms, recentGroupRoomRows } from "./project-group-rooms.ts";
 import { canReorderWorkspaces, resolveWorkspaceDropAnchor } from "./workspace-reorder.ts";
 import {
   computeWorkspaceParents,
@@ -938,10 +938,7 @@ function SessionTree({
         moveWorkspaceToSection && nativeSections.length > 0
           ? allWorkspaces
               .filter(
-                (workspace) =>
-                  workspace.projectId &&
-                  !workspace.remote &&
-                  !pinnedWorkspaces.has(workspace.workspaceId),
+                (workspace) => !workspace.remote && !pinnedWorkspaces.has(workspace.workspaceId),
               )
               .map((workspace) => workspace.workspaceId)
           : [],
@@ -1336,13 +1333,14 @@ function SessionTree({
       isRecentGroup && group.expanded
         ? recentSidebarWindow(
             group.sessions,
-            showGroupsSection || rowState.archivedFilter === "only"
-              ? []
-              : projectGroupRooms.unassigned,
+            recentGroupRoomRows(projectGroupRooms.unassigned, {
+              showGroupsSection,
+              archivedOnly: rowState.archivedFilter === "only",
+            }),
             sessionLimits[group.key] ?? GROUP_INITIAL_ROWS,
             current,
             revealSessionId,
-            rowState.archivedFilter === "only" ? [] : groupRooms,
+            { hiddenMemberIds: hiddenGroupMemberIds },
           )
         : null;
     const visible = recentWindow === null ? sessionWindow(group) : null;
@@ -1658,17 +1656,24 @@ function SessionTree({
                 : undefined
             }
             actions={
-              localWorkspace
+              localWorkspace ||
+              (workspaceId !== undefined &&
+                group.remote !== undefined &&
+                !isRemoteFallbackWorkspace(group) &&
+                group.remote.state === "connected")
                 ? {
                     ...(createProjectGroup !== undefined && group.cwd
                       ? {
                           newGroup: () => {
                             phoneSidebar?.close();
-                            createProjectGroup(group.cwd!);
+                            createProjectGroup({
+                              cwd: group.cwd!,
+                              ...(group.remote ? { hostId: group.remote.hostId } : {}),
+                            });
                           },
                         }
                       : {}),
-                    ...(canMoveToSection
+                    ...(localWorkspace && canMoveToSection
                       ? { moveToSection: () => setSectionMoveId(workspaceId) }
                       : {}),
                     rename: () => onRenameRequest(workspaceId, group.label),
@@ -1755,7 +1760,7 @@ function SessionTree({
                       roomId: room.roomId,
                       rowKey: `project-group:${group.key}:${room.roomId}`,
                       placement: "project",
-                      showHost: !singleRemoteHostScoped,
+                      showHost: !group.remote && !singleRemoteHostScoped,
                     })}
                   </div>
                 ))}
@@ -1946,7 +1951,13 @@ function SessionTree({
             rowKey: `section:${GROUPS_SECTION_KEY}`,
             roomIds: projectGroupRooms.unassigned.map((room) => room.roomId),
             showHost: !singleRemoteHostScoped,
-            allowCreate: !singleRemoteHostScoped,
+            allowCreate:
+              !singleRemoteHostScoped ||
+              (scopedRemoteHostIds?.length === 1 &&
+                workspaces.some(
+                  (ws) =>
+                    ws.remote?.hostId === scopedRemoteHostIds[0] && ws.remote.state === "connected",
+                )),
             scopedRemoteHostIds,
           })}
         <NativeSections
@@ -2450,7 +2461,15 @@ function FlatList({
             rowKey: `section:${GROUPS_SECTION_KEY}`,
             roomIds: recentGroupRooms.map((room) => room.roomId),
             showHost: !singleRemoteHostScoped,
-            allowCreate: !singleRemoteHostScoped,
+            allowCreate:
+              !singleRemoteHostScoped ||
+              (scopedRemoteHostIds?.length === 1 &&
+                recentGroupRooms.some(
+                  (room) =>
+                    room.remote?.hostId === scopedRemoteHostIds[0] &&
+                    room.remote.state !== "disconnected" &&
+                    room.remote.state !== "offline",
+                )),
             scopedRemoteHostIds,
           })}
         <NativeSections
@@ -2651,7 +2670,7 @@ function SearchResults({
     query: string;
     remote: RemoteSearchState;
     resultLimit: number;
-    treeRef: RefObject<HTMLDivElement>;
+    treeRef: RefObject<HTMLDivElement | null>;
   }) {
   const panelActive = usePanelInfo((info) => info.activePanelId !== null);
   const list = useSessions((s) => s);
@@ -2806,7 +2825,10 @@ function WorkspaceBrowserContent({
   const home = useHostInfo((info) => info.home);
   const phoneSidebar = usePhoneSidebar();
   const shortcuts = useShortcuts((rows) => rows);
-  const searchShortcut = shortcuts.find((row) => row.id === "session.search");
+  const globalSearchShortcut = shortcuts.find((row) => row.id === "commandPalette.open");
+  const hasGlobalSearch = globalSearchShortcut !== undefined;
+  const searchShortcut =
+    globalSearchShortcut ?? shortcuts.find((row) => row.id === "session.search");
   const activityShortcut = shortcuts.find((row) => row.id === "session.activityView");
   const addShortcut = shortcuts.find((row) => row.id === "workspace.add");
   const shortcutState = useWorkspaceShortcuts((state) => state);
@@ -3507,7 +3529,7 @@ function WorkspaceBrowserContent({
     (normalizedQuery === "" ||
       (remoteSearch.query === normalizedQuery && remoteSearch.status !== "loading"));
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollPositions = useRef<Map<string, number>>();
+  const scrollPositions = useRef<Map<string, number> | undefined>(undefined);
   const scrollState = useRef<{ key: string; node: HTMLDivElement; pending: boolean } | null>(null);
 
   useLayoutEffect(() => {
@@ -3830,10 +3852,20 @@ function WorkspaceBrowserContent({
   // Self is excluded by identity, not by title: the draft is seeded with the
   // localized label, which for an automatically titled Workspace equals its
   // own displayed title without being a conflict with itself.
+  const renameTargetHostId =
+    renameTarget === null
+      ? undefined
+      : (workspaces.find((w) => w.workspaceId === renameTarget.workspaceId)?.remote?.hostId ??
+        "local");
   const renameDuplicate =
     renameTarget !== null &&
     renameTrimmed !== "" &&
-    workspaces.some((w) => w.workspaceId !== renameTarget.workspaceId && w.title === renameTrimmed);
+    workspaces.some(
+      (w) =>
+        w.workspaceId !== renameTarget.workspaceId &&
+        (w.remote?.hostId ?? "local") === renameTargetHostId &&
+        w.title === renameTrimmed,
+    );
   const renameBlocked =
     renaming ||
     renameTrimmed === "" ||
@@ -3964,8 +3996,19 @@ function WorkspaceBrowserContent({
             <div
               ref={searchRoot}
               className={clsx(css.search, searchExpanded && css.searchExpanded)}
-              onClick={() => {
+              onClick={(e) => {
+                if (
+                  searchExpanded ||
+                  (e.target instanceof Node && searchInput.current?.contains(e.target))
+                ) {
+                  return;
+                }
                 closeAddWorkspace();
+                if (hasGlobalSearch) {
+                  if (phoneSidebar?.open) phoneSidebar.close();
+                  requestSearch();
+                  return;
+                }
                 setSearchExpanded(true);
                 searchInput.current?.focus();
               }}
@@ -3983,7 +4026,10 @@ function WorkspaceBrowserContent({
                   aria-label={t("search.sessions.aria")}
                   aria-keyshortcuts={searchShortcut?.aria}
                   aria-expanded={searchExpanded}
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeAddWorkspace();
+                    if (hasGlobalSearch && phoneSidebar?.open) phoneSidebar.close();
                     requestSearch();
                   }}
                 >
@@ -4139,6 +4185,8 @@ function WorkspaceBrowserContent({
               aria-label={t("search.sessions.aria")}
               aria-keyshortcuts={searchShortcut?.aria}
               onClick={() => {
+                closeAddWorkspace();
+                if (hasGlobalSearch && phoneSidebar?.open) phoneSidebar.close();
                 requestSearch();
               }}
             >

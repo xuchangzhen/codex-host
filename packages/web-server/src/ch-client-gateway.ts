@@ -25,6 +25,7 @@ import {
   PEER_DELEGATION_CHANNEL_METHOD,
   PEER_WATCH_NUDGE_METHOD,
   RELATED_THREADS_HOST_READ_METHOD,
+  WATCH_SETS_HOST_LIST_METHOD,
   PRODUCT_TELEMETRY_SET_METHOD,
   PRODUCT_TELEMETRY_SIGNAL_METHOD,
 } from "@codexhost/shared-contracts";
@@ -54,7 +55,17 @@ export async function serveChClientGateway(
   host: Pick<ChHostClient, "realtime"> | undefined,
   request: IncomingMessage,
   response: ServerResponse,
-  { authenticated = false, safeMode = false, localOwner = false } = {},
+  {
+    authenticated = false,
+    safeMode = false,
+    localOwner = false,
+    subscribeLocalWorkspaces,
+  }: {
+    authenticated?: boolean;
+    safeMode?: boolean;
+    localOwner?: boolean;
+    subscribeLocalWorkspaces?: (listener: () => void) => () => void;
+  } = {},
 ): Promise<void> {
   const reply = async (status: number, value: unknown): Promise<void> => {
     const contentType = "application/json; charset=utf-8";
@@ -101,6 +112,20 @@ export async function serveChClientGateway(
         url.searchParams.get(HARNESS_ACCOUNTS_CHANGED_CAPABILITY) === "1";
       const supportsRelatedThreadsChanged =
         url.searchParams.get(RELATED_THREADS_CHANGED_CAPABILITY) === "1";
+      let lastCursor: { epoch: string; sequence: number } | undefined;
+      const writeFrame = (frame: unknown): void => {
+        if (response.destroyed || response.writableEnded) return;
+        if (!response.headersSent)
+          response.writeHead(200, {
+            "content-type": "application/x-ndjson",
+            "cache-control": "no-store",
+          });
+        if (response.writableLength > 256 * 1024) {
+          response.destroy();
+          return;
+        }
+        response.write(JSON.stringify(frame) + "\n");
+      };
       const stop = channel.subscribe((event) => {
         if (event.type === "connection") {
           if (!event.online && !response.writableEnded && !response.destroyed) {
@@ -115,16 +140,7 @@ export async function serveChClientGateway(
           }
           return;
         }
-        if (response.destroyed || response.writableEnded) return;
-        if (!response.headersSent)
-          response.writeHead(200, {
-            "content-type": "application/x-ndjson",
-            "cache-control": "no-store",
-          });
-        if (response.writableLength > 256 * 1024) {
-          response.destroy();
-          return;
-        }
+        lastCursor = event.cursor;
         // Legacy clients still need to advance the cursor for hidden capability-gated events.
         const hidden =
           (event.type === "sections-changed" && !supportsSections) ||
@@ -132,20 +148,27 @@ export async function serveChClientGateway(
           (event.type === "roles-changed" && !supportsRoles) ||
           (event.type === "group-turn-notification" && !supportsGroupTurnNotifications) ||
           (event.type === "harness-accounts-changed" && !supportsHarnessAccountsChanged) ||
+          event.type === "watch-sets-changed" ||
           (event.type === "related-threads-changed" && !supportsRelatedThreadsChanged);
         const frame = !hidden
           ? event
-          : event.type === "related-threads-changed"
+          : event.type === "related-threads-changed" || event.type === "watch-sets-changed"
             ? { type: "projects-changed", cursor: event.cursor }
             : { type: "hello", version: 1, cursor: event.cursor, reset: true };
-        response.write(JSON.stringify(frame) + "\n");
+        writeFrame(frame);
       }, after);
+      const stopWorkspaces = subscribeLocalWorkspaces?.(() => {
+        if (lastCursor !== undefined) {
+          writeFrame({ type: "projects-changed", cursor: lastCursor });
+        }
+      });
       const heartbeat = setInterval(() => {
         if (response.headersSent && !response.writableEnded) response.write("\n");
       }, 15_000);
       heartbeat.unref();
       response.on("close", () => {
         clearInterval(heartbeat);
+        stopWorkspaces?.();
         stop();
       });
       return;
@@ -166,6 +189,12 @@ export async function serveChClientGateway(
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new Error("Expected a request object");
     const input = value as Record<string, unknown>;
+    if (route === "/v1/rpc" && input.method === WATCH_SETS_HOST_LIST_METHOD) {
+      await reply(403, {
+        error: { code: -32601, message: "Watch set listing is internal to the Web server" },
+      });
+      return;
+    }
     if (route === "/v1/snapshot" && typeof input.threadId === "string") {
       const { threadId, ...options } = clientSnapshotRequestSchema.parse(input);
       await reply(200, { result: await channel.snapshot(threadId, options) });

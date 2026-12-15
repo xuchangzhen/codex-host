@@ -293,6 +293,16 @@ function isTransientRemoteTransportError(error: unknown): boolean {
 }
 
 function preserveUnknownTurnOutcome(error: unknown): never {
+  if (error instanceof RpcError && "hostCode" in error.details) {
+    const { hostCode } = error.details;
+    if (hostCode === c.PEER_GROUP_ROLE_CONFLICT || hostCode === c.PEER_GROUP_ROLE_CHECK_FAILED) {
+      throw new BridgeError(
+        hostCode === c.PEER_GROUP_ROLE_CONFLICT ? "CONFLICT" : "DELEGATION_FAILED",
+        error.message,
+        { notStarted: true },
+      );
+    }
+  }
   if (isTransientRemoteTransportError(error)) {
     throw new BridgeError(
       "RUNTIME_UNREACHABLE",
@@ -586,6 +596,107 @@ async function legacyCreateRemoteThread(
 
   if (title) {
     await peerHost.request("thread/name/set", { threadId, name: title }).catch(() => undefined);
+  }
+
+  if (harnessId === "codex" && thinkingOptionId !== undefined) {
+    const archiveAndFail = async (reason: string): Promise<never> => {
+      let archived = false;
+      try {
+        await peerHost.request("thread/archive", { threadId });
+        archived = true;
+      } catch {
+        archived = false;
+      }
+      throw new BridgeError(
+        "DELEGATION_FAILED",
+        archived
+          ? `Created Thread '${threadId}' on remote peer "${client.record.name}", but ${reason}; the Thread was archived.`
+          : `Created Thread '${threadId}' on remote peer "${client.record.name}", but ${reason} and cleanup could not be confirmed; archive or remove it on that Host.`,
+        archived
+          ? { createdThreadId: threadId, archived: true }
+          : { createdThreadId: threadId, cleanupUnconfirmed: true },
+      );
+    };
+
+    const isNoRolloutError = (error: unknown): boolean =>
+      sanitizeBridgeMessage(error, "").toLowerCase().includes("no rollout found");
+
+    let selectedEffort: string | undefined;
+    let selectUnsupported = false;
+    let missingRolloutWithoutTitle = false;
+    try {
+      const selected = await peerHost.request("codexhost/thread/thinking/select", {
+        threadId,
+        thinkingOptionId,
+      });
+      if (isPlainRecord(selected)) {
+        selectedEffort = parseOptionalString(selected.effectiveThinkingOptionId);
+      }
+    } catch (error) {
+      if (isUnsupportedRpcError(error)) {
+        selectUnsupported = true;
+      } else if (!title && isNoRolloutError(error)) {
+        missingRolloutWithoutTitle = true;
+      } else {
+        await archiveAndFail(
+          `could not persist Thinking option '${thinkingOptionId}' (${sanitizeBridgeMessage(error, "thinking select failed")})`,
+        );
+      }
+    }
+
+    if (missingRolloutWithoutTitle) {
+      if (
+        isPlainRecord(startedRaw) &&
+        Object.hasOwn(startedRaw, "reasoningEffort") &&
+        parseOptionalString(startedRaw.reasoningEffort) !== thinkingOptionId
+      ) {
+        await archiveAndFail(
+          `Codex did not confirm Thinking option '${thinkingOptionId}' on the new Thread`,
+        );
+      }
+    } else {
+      let confirmedRaw: unknown;
+      let resumeUnsupported = false;
+      try {
+        confirmedRaw = await peerHost.request("thread/resume", { threadId, excludeTurns: true });
+      } catch (error) {
+        if (isUnsupportedRpcError(error)) {
+          resumeUnsupported = true;
+        } else {
+          await archiveAndFail(
+            `could not verify persisted Thinking option '${thinkingOptionId}' (${sanitizeBridgeMessage(error, "resume failed")})`,
+          );
+        }
+      }
+      if (!resumeUnsupported) {
+        const confirmedThread =
+          isPlainRecord(confirmedRaw) && isPlainRecord(confirmedRaw.thread)
+            ? confirmedRaw.thread
+            : undefined;
+        const confirmedEffort = isPlainRecord(confirmedRaw)
+          ? parseOptionalString(confirmedRaw.reasoningEffort)
+          : undefined;
+        if (confirmedThread?.id !== threadId || confirmedEffort !== thinkingOptionId) {
+          await archiveAndFail(
+            `Codex did not confirm persisted Thinking option '${thinkingOptionId}' on the new Thread`,
+          );
+        }
+      } else if (selectUnsupported) {
+        if (
+          isPlainRecord(startedRaw) &&
+          Object.hasOwn(startedRaw, "reasoningEffort") &&
+          parseOptionalString(startedRaw.reasoningEffort) !== thinkingOptionId
+        ) {
+          await archiveAndFail(
+            `Codex did not confirm Thinking option '${thinkingOptionId}' on the new Thread`,
+          );
+        }
+      } else if (selectedEffort !== thinkingOptionId) {
+        await archiveAndFail(
+          `Codex did not confirm Thinking option '${thinkingOptionId}' on the new Thread`,
+        );
+      }
+    }
   }
 
   const roleSnapshot = role
@@ -895,6 +1006,109 @@ export async function handlePeerGroupMemberBridgeRequest(
           ok: true,
           value: c.harnessConfigurationStateSchema.parse(raw) as unknown as c.JsonValue,
         };
+      }
+
+      case "inspectMemberUsage": {
+        const { peerHost } = requireReadyPeer(deps, hostId);
+        const threadId = parseOptionalString(input.threadId);
+        if (!threadId) throw new BridgeError("INVALID_ARGUMENT", "threadId is required");
+        const harnessId = parseOptionalString(input.harnessId);
+        const [usageResult, commandsResult] = await Promise.allSettled([
+          peerHost.request("codexhost/thread/usage/inspect", { threadId }),
+          harnessId === "codex"
+            ? Promise.resolve(null)
+            : peerHost.request("codexhost/thread/commands/inspect", { threadId }),
+        ]);
+        if (usageResult.status === "rejected") {
+          const reason = sanitizeBridgeMessage(
+            usageResult.reason instanceof Error
+              ? usageResult.reason.message
+              : String(usageResult.reason),
+            "Unable to inspect remote member usage",
+          );
+          return { ok: true, value: { usage: null, error: reason } };
+        }
+        const inspectedUsage = c.threadUsageInspectionSchema.parse(usageResult.value);
+        let compactSupported: boolean | undefined;
+        if (harnessId === "codex") {
+          compactSupported = true;
+        } else if (commandsResult.status === "fulfilled" && commandsResult.value !== null) {
+          const parsedCatalog = c.harnessCommandCatalogSchema.safeParse(commandsResult.value);
+          if (parsedCatalog.success) {
+            const hasCompact = parsedCatalog.data.commands.some(
+              (command) => command.invocation === "/compact" || command.invocation === "/compress",
+            );
+            if (hasCompact) {
+              compactSupported = true;
+            } else if (parsedCatalog.data.source !== "static") {
+              compactSupported = false;
+            }
+          }
+        }
+        return {
+          ok: true,
+          value: {
+            usage: inspectedUsage.usage as unknown as c.JsonValue,
+            ...(compactSupported !== undefined ? { compactSupported } : {}),
+          },
+        };
+      }
+
+      case "compactMember": {
+        const { peerHost } = requireReadyPeer(deps, hostId);
+        const threadId = parseOptionalString(input.threadId);
+        if (!threadId) throw new BridgeError("INVALID_ARGUMENT", "threadId is required");
+        const harnessId = parseOptionalString(input.harnessId);
+        let commandId: string | undefined = harnessId === "codex" ? "compact" : undefined;
+        if (commandId === undefined) {
+          const rawCatalog = await peerHost.request("codexhost/thread/commands/inspect", {
+            threadId,
+          });
+          const catalog = c.harnessCommandCatalogSchema.safeParse(rawCatalog);
+          commandId = catalog.success
+            ? catalog.data.commands.find(
+                (command) =>
+                  command.invocation === "/compact" || command.invocation === "/compress",
+              )?.id
+            : undefined;
+          if (!commandId) {
+            throw new BridgeError(
+              "UNSUPPORTED",
+              "This Harness does not support context compaction.",
+            );
+          }
+        }
+        try {
+          const raw = await peerHost.request("codexhost/thread/command/execute", {
+            threadId,
+            commandId,
+          });
+          const parsed = c.threadCommandExecuteResultSchema.parse(raw);
+          return {
+            ok: true,
+            value: {
+              accepted: parsed.accepted,
+              ...(parsed.turnId !== undefined ? { turnId: parsed.turnId } : {}),
+            },
+          };
+        } catch (error) {
+          if (isBusyRpcError(error)) {
+            throw new BridgeError(
+              "THREAD_BUSY",
+              sanitizeBridgeMessage(
+                error instanceof Error ? error.message : String(error),
+                "Remote member Thread is busy.",
+              ),
+            );
+          }
+          if (isUnsupportedRpcError(error)) {
+            throw new BridgeError(
+              "UNSUPPORTED",
+              "This Harness does not support context compaction.",
+            );
+          }
+          throw error;
+        }
       }
 
       case "readTurnState": {
