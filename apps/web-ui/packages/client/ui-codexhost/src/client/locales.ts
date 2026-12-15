@@ -1585,6 +1585,12 @@ export const en = {
   "session.copyAsMarkdownCopied": "Conversation copied as Markdown",
   "session.copyAsMarkdownEmpty": "This conversation has no messages to copy",
   "session.copyAsMarkdownFailed": "Could not copy conversation as Markdown",
+  "opsStrip.period.fiveHour": "5h",
+  "opsStrip.period.sevenDay": "7d",
+  "opsStrip.period.weekly": "Week",
+  "opsStrip.period.monthly": "Month",
+  "opsStrip.outerRing": "{period} quota, outer ring",
+  "opsStrip.innerRing": "{period} quota, inner ring",
 } as const;
 
 export type ImportLocaleKey = keyof typeof en;
@@ -3061,4 +3067,10 @@ export const zh: Record<ImportLocaleKey, string> = {
   "session.copyAsMarkdownCopied": "已复制对话为 Markdown",
   "session.copyAsMarkdownEmpty": "该会话暂无可复制的对话内容",
   "session.copyAsMarkdownFailed": "复制对话为 Markdown 失败",
+  "opsStrip.period.fiveHour": "5 小时",
+  "opsStrip.period.sevenDay": "7 天",
+  "opsStrip.period.weekly": "周",
+  "opsStrip.period.monthly": "月",
+  "opsStrip.outerRing": "{period} 额度，外环",
+  "opsStrip.innerRing": "{period} 额度，内环",
 };

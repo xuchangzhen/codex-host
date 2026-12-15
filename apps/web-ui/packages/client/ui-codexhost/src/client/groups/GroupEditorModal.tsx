@@ -159,6 +159,8 @@ export interface GroupEditorModalProps {
   readonly existingRoom?: GroupRoom | undefined;
   readonly initialDefaultCwd?: string | undefined;
   readonly initialSessionId?: SessionId | undefined;
+  /** Owning Host for a Project group created from a remote row. */
+  readonly initialHostId?: string | undefined;
   readonly initialHostScope?: string | undefined;
   readonly initialTab?: "roles" | "harnesses" | "existing" | undefined;
   readonly focusDispatchTask?: boolean | undefined;
@@ -291,6 +293,7 @@ function GroupEditorModalContent({
   existingRoom,
   initialDefaultCwd,
   initialSessionId,
+  initialHostId,
   initialHostScope,
   initialTab,
   focusDispatchTask,
@@ -344,22 +347,53 @@ function GroupEditorModalContent({
     getSessionsSnapshot,
   );
 
-  const remoteHost = mode === "add-member" ? existingRoom?.remote : undefined;
-  const isRemoteRoom = remoteHost !== undefined;
-  const remoteHostId = remoteHost?.hostId;
-  const remoteHostDisplayName = remoteHost?.displayName ?? "";
+  // Resolve peers first: createRemoteHost reads their metadata to route a remote Project group.
+  // A group being created for a remote Host is still local to this Host, so `enabled` stays true.
   const {
     peers: remotePeers,
     byHostId: remotePeersByHostId,
     loaded: remotePeersLoaded,
     reconnectingPeerIds,
     reconnectPeer,
-  } = useRemotePeers(workspacesSnapshot, { enabled: open && !isRemoteRoom });
+  } = useRemotePeers(workspacesSnapshot, { enabled: open && true });
+  const createRemoteHost = useMemo(() => {
+    if (mode !== "create" || initialHostId === undefined) return undefined;
+    const peer = remotePeersByHostId.get(initialHostId);
+    const wsRemote = workspacesSnapshot.items.find(
+      (item) => item.remote?.hostId === initialHostId,
+    )?.remote;
+    return {
+      hostId: initialHostId,
+      displayName:
+        peer?.displayName ||
+        wsRemote?.displayName ||
+        remotePeerIdFromHostId(initialHostId) ||
+        initialHostId,
+      ...(peer?.color !== undefined
+        ? { color: peer.color }
+        : wsRemote?.color !== undefined
+          ? { color: wsRemote.color }
+          : {}),
+      online:
+        peer !== undefined
+          ? peer.online
+          : wsRemote !== undefined
+            ? wsRemote.state === "connected"
+            : true,
+    };
+  }, [mode, initialHostId, remotePeersByHostId, workspacesSnapshot.items]);
+  // Creating a Project group for a remote Host must route to that Host, not fall back to local.
+  const remoteHost = mode === "add-member" ? existingRoom?.remote : createRemoteHost;
+  const isRemoteRoom = remoteHost !== undefined;
+  const remoteHostId = remoteHost?.hostId;
+  const remoteHostDisplayName = remoteHost?.displayName ?? "";
   const supportsCrossHost = !isRemoteRoom && remotePeers.length > 0;
   const remotePeerOffline =
-    isRemoteRoom && existingRoom !== undefined
+    mode === "add-member" && existingRoom?.remote !== undefined
       ? isRemoteGroupPeerOffline(existingRoom, workspacesSnapshot)
-      : false;
+      : createRemoteHost !== undefined
+        ? !createRemoteHost.online
+        : false;
 
   const [title, setTitle] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");

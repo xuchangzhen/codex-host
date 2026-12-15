@@ -539,6 +539,14 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * blank draft so picking a local project preserves it instead of resetting to
    * the project's default Harness.
    */
+  /** The Thread a handoff handed this one off to, when it is still openable. */
+  private handoffContinuation(sourceId: SessionId): SessionId | undefined {
+    const source = this.sessions.list.getSnapshot().byId[sourceId];
+    const next = source?.projectionValues?.codexhostHandoffTarget;
+    if (!next || next === sourceId || source?.running) return undefined;
+    return this.workspaces.list.getSnapshot().archivedSessionIds.includes(next) ? undefined : next;
+  }
+
   private carriedDraftSelection(
     targetWorkspaceId: WorkspaceId | null,
   ): CarriedDraftSelection | undefined {
@@ -676,6 +684,16 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       this.replaceMain(target, navigation, continuation === undefined ? "reveal" : "preserve");
       if (continuation !== undefined) this.ctx.layout.selectPanel(null, navigation);
     };
+    // Opening a handed-off Thread continues to its target instead of stopping at the source.
+    const openWithHandoff = (): void => {
+      const next = typeof target === "string" ? this.handoffContinuation(target) : undefined;
+      if (next === undefined) {
+        openInMain();
+        return;
+      }
+      this.replaceMain(next, navigation, continuation === undefined ? "reveal" : "preserve");
+      if (continuation !== undefined) this.ctx.layout.selectPanel(null, navigation);
+    };
     this.clearOpening();
     if (
       typeof target !== "string" ||
@@ -704,7 +722,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
           return;
         }
       }
-      openInMain();
+      openWithHandoff();
       return;
     }
     void this.resolveSession(
@@ -715,7 +733,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
           this.notify({ kind: "archivedNotOpenable" });
           return;
         }
-        openInMain();
+        openWithHandoff();
       },
       () => this.openSession(target),
     );
