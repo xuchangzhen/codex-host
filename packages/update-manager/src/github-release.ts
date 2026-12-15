@@ -8,17 +8,23 @@ import type { ArtifactSource } from "./artifact.js";
 import { parseReleaseAnnouncementMarkdown } from "./release-announcement.js";
 import { requireSemanticVersion } from "./status.js";
 
-export const OFFICIAL_GITHUB_REPO = "BytePioneer-AI/codex-host";
-export const OFFICIAL_CNB_REPO = "BytePioneer-AI/codex-host";
+/**
+ * This build has its own release channel.
+ *
+ * Updates come only from our repository: CodexHost carries local Group Chat and cross-host work
+ * that the upstream releases do not, so following upstream would silently replace it.
+ */
+export const OFFICIAL_GITHUB_REPO = "xuchangzhen/codex-host";
+export const OFFICIAL_CNB_REPO = "xuchangzhen/codex-host";
 export const CODEXHOST_LATEST_RELEASE_URL =
-  "https://api.github.com/repos/BytePioneer-AI/codex-host/releases/latest";
+  "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest";
 export const CODEXHOST_CNB_LATEST_MANIFEST_URL =
-  "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/latest/download/release-manifest.json";
+  "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json";
 
 const REPO_SLUG_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const SHA256_DIGEST_PATTERN = /^sha256:([0-9a-f]{64})$/u;
 const RELEASE_NOTES_URL_PATTERN =
-  /^https:\/\/github\.com\/BytePioneer-AI\/codex-host\/releases\/tag\/(v[0-9A-Za-z.+-]+)$/u;
+  /^https:\/\/github\.com\/xuchangzhen\/codex-host\/releases\/tag\/(v[0-9A-Za-z.+-]+)$/u;
 
 export function validateRepoSlug(repo: string, label = "repository"): string {
   if (!REPO_SLUG_PATTERN.test(repo) || repo.includes("..")) {
@@ -230,7 +236,7 @@ export async function fetchGitHubReleaseAnnouncement(
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   try {
     const response = await requestGitHubRelease(
-      `https://api.github.com/repos/BytePioneer-AI/codex-host/releases/tags/${encodeURIComponent(tag)}`,
+      `https://api.github.com/repos/xuchangzhen/codex-host/releases/tags/${encodeURIComponent(tag)}`,
       { ...options, signal },
     );
     if (!response.ok) return null;

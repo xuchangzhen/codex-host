@@ -31,7 +31,7 @@ const MAX_ARTIFACT_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_FRESHNESS_WAIT_MS = 1_500;
 
 export interface CnbMirrorOptions {
-  /** CNB repository slug (`owner/repo`). Defaults to `BytePioneer-AI/codex-host`. */
+  /** CNB repository slug (`owner/repo`). Defaults to `xuchangzhen/codex-host`. */
   repo?: string;
   /** Override manifest URL (must still satisfy the CNB HTTPS host allowlist). */
   manifestUrl?: string;

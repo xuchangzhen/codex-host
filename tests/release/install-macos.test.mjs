@@ -275,7 +275,7 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
 
     const { binDir, logFile } = await createCurlStub(root, {
       "https://ext-stats.chost.dev/release/latest.json": { ok: false, exitCode: 28 },
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/latest/download/release-manifest.json":
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json":
         {
           ok: true,
           body: JSON.stringify(
@@ -293,12 +293,12 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
         exitCode: 28,
         partialBody: "partial-corrupt-gateway-bytes",
       },
-      [`https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
+      [`https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
         ok: false,
         exitCode: 22,
         partialBody: "partial-cnb-bytes",
       },
-      [`https://github.com/BytePioneer-AI/codex-host/releases/download/v0.46.0/${dmgName}`]: {
+      [`https://github.com/xuchangzhen/codex-host/releases/download/v0.46.0/${dmgName}`]: {
         ok: true,
         body: dmgPayload,
       },
@@ -324,10 +324,10 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
     const requests = (await readFile(logFile, "utf8")).trim().split("\n");
     expect(requests).toEqual([
       "https://ext-stats.chost.dev/release/latest.json",
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/latest/download/release-manifest.json",
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json",
       `https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`,
-      `https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.46.0/${dmgName}`,
-      `https://github.com/BytePioneer-AI/codex-host/releases/download/v0.46.0/${dmgName}`,
+      `https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`,
+      `https://github.com/xuchangzhen/codex-host/releases/download/v0.46.0/${dmgName}`,
     ]);
   });
 
@@ -343,7 +343,7 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
         ok: true,
         body: "corrupted-edge-response",
       },
-      [`https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
+      [`https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
         ok: true,
         body: goodPayload,
       },
@@ -365,7 +365,7 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
     const requests = (await readFile(logFile, "utf8")).trim().split("\n");
     expect(requests).toEqual([
       `https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`,
-      `https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.46.0/${dmgName}`,
+      `https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`,
     ]);
   });
 
@@ -377,11 +377,11 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
 
     const { binDir } = await createCurlStub(root, {
       [`https://ext-stats.chost.dev/dl/v0.46.0/${dmgName}`]: { ok: true, body: "bad-1" },
-      [`https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
+      [`https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.46.0/${dmgName}`]: {
         ok: true,
         body: "bad-2",
       },
-      [`https://github.com/BytePioneer-AI/codex-host/releases/download/v0.46.0/${dmgName}`]: {
+      [`https://github.com/xuchangzhen/codex-host/releases/download/v0.46.0/${dmgName}`]: {
         ok: true,
         body: "bad-3",
       },
@@ -415,11 +415,11 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
           assets: [{ name: dmgName, size: 1, sha256: "f".repeat(64) }],
         }),
       },
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.40.0/release-manifest.json":
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.40.0/release-manifest.json":
         { ok: false, exitCode: 22 },
-      "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.40.0/release-manifest.json":
+      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/release-manifest.json":
         { ok: false, exitCode: 22 },
-      "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.40.0/SHA256SUMS.txt": {
+      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/SHA256SUMS.txt": {
         ok: true,
         body: `${legacySha.toUpperCase()}  ${dmgName}\n`,
       },
@@ -442,9 +442,9 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
     const requests = (await readFile(logFile, "utf8")).trim().split("\n");
     expect(requests).toEqual([
       "https://ext-stats.chost.dev/release/latest.json",
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.40.0/release-manifest.json",
-      "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.40.0/release-manifest.json",
-      "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.40.0/SHA256SUMS.txt",
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.40.0/release-manifest.json",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/release-manifest.json",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v0.40.0/SHA256SUMS.txt",
     ]);
   });
 
@@ -456,12 +456,12 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
         ok: true,
         body: '{"tagName":"../bad/version"}',
       },
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/latest/download/release-manifest.json":
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json":
         {
           ok: true,
           body: '{"tagName":"v"}',
         },
-      "https://api.github.com/repos/BytePioneer-AI/codex-host/releases/latest": {
+      "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest": {
         ok: true,
         body: '{"tag_name": "v0.46.1-rc.1+build.2"}',
       },

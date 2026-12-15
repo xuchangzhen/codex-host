@@ -56,7 +56,7 @@ function cnbManifest(overrides: Record<string, unknown> = {}) {
 
 function githubReleasePayload(
   version = "1.3.0",
-  repo = "BytePioneer-AI/codex-host",
+  repo = "xuchangzhen/codex-host",
   bytes = Buffer.from("installer-binary-v1.3.0"),
 ) {
   return {
@@ -116,7 +116,7 @@ describe("safe redirect fetch whitelist", () => {
           status: 302,
           headers: {
             location:
-              "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/release-manifest.json",
+              "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/release-manifest.json",
           },
         });
       }
@@ -158,7 +158,7 @@ describe("safe redirect fetch whitelist", () => {
     ["disallowed third-party host", "https://evil.example.com/file.dmg"],
     ["CNB arbitrary subdomain", "https://evil.cnb.cool/file.dmg"],
     ["CNB nested asset subdomain", "https://sub.asset.cnb.cool/file.dmg"],
-    ["cross-provider redirect CNB -> GitHub", "https://github.com/BytePioneer-AI/codex-host"],
+    ["cross-provider redirect CNB -> GitHub", "https://github.com/xuchangzhen/codex-host"],
   ])("rejects %s during CNB redirect following", async (_label, targetLocation) => {
     const fetchImpl = vi.fn(async () => {
       return new Response(null, {
@@ -188,7 +188,7 @@ describe("safe redirect fetch whitelist", () => {
 
     await expect(
       fetchWithAllowedRedirects(
-        "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+        "https://github.com/xuchangzhen/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
         { fetch: fetchImpl },
       ),
     ).rejects.toThrow();
@@ -219,14 +219,14 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     expect(parsed.publishedAt).toBe("2026-12-13T00:00:00.000Z");
     expect(parsed.releaseNotes).toBe("## Changes\n\n- CNB mirror support");
     expect(parsed.releaseNotesUrl).toBe(
-      "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.3.0",
+      "https://github.com/xuchangzhen/codex-host/releases/tag/v1.3.0",
     );
 
     const selected = selectInstallerReleaseArtifact(parsed, "macos-arm64");
     expect(selected.source).toEqual({
-      url: "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      url: "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
       alternateUrls: [
-        "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+        "https://github.com/xuchangzhen/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
       ],
       sha256: manifest.assets[0]!.sha256,
       size: manifest.assets[0]!.size,
@@ -276,7 +276,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     expect(release.version).toBe("1.3.0");
     expect(release.discoverySource).toBe("github");
     expect(release.assets[0]?.alternateDownloadUrls).toEqual([
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     ]);
   });
 
@@ -303,10 +303,10 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     expect(release.version).toBe("1.3.0");
     expect(release.discoverySource).toBe("cnb");
     expect(release.assets[0]?.downloadUrl).toBe(
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     );
     expect(release.assets[0]?.alternateDownloadUrls).toEqual([
-      "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     ]);
   });
 
@@ -337,10 +337,10 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     expect(release.version).toBe("1.3.0");
     expect(release.discoverySource).toBe("cnb");
     expect(release.assets[0]?.downloadUrl).toBe(
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     );
     expect(release.assets[0]?.alternateDownloadUrls).toEqual([
-      "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     ]);
   });
 
@@ -402,7 +402,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
     expect(release.version).toBe("1.3.0");
     expect(release.assets[0]?.downloadUrl).toContain("https://github.com/");
     expect(release.assets[0]?.alternateDownloadUrls).toEqual([
-      "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
+      "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg",
     ]);
   });
 
@@ -461,7 +461,7 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
       }
       if (
         url ===
-        "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg"
+        "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg"
       ) {
         return new Response(null, {
           status: 307,
@@ -524,9 +524,9 @@ describe("CNB manifest parsing and dual-source version discovery", () => {
 
 describe("concurrent speed-racing download and automatic fallback", () => {
   const ghUrl =
-    "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg";
+    "https://github.com/xuchangzhen/codex-host/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg";
   const cnbUrl =
-    "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg";
+    "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.3.0/codexhost-1.3.0-macos-arm64.dmg";
 
   it("races Range: bytes=0-0 probes, cancels the losing probe, and downloads from the fastest source", async () => {
     const root = await temporaryDirectory();
@@ -761,9 +761,9 @@ describe("concurrent speed-racing download and automatic fallback", () => {
 
 describe("zero-ID release download counter ping", () => {
   const officialGhUrl =
-    "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.45.0/codexhost-0.45.0-macos-arm64.dmg";
+    "https://github.com/xuchangzhen/codex-host/releases/download/v0.45.0/codexhost-0.45.0-macos-arm64.dmg";
   const officialCnbUrl =
-    "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.45.0/codexhost-0.45.0-macos-arm64.dmg";
+    "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.45.0/codexhost-0.45.0-macos-arm64.dmg";
   const payloadBytes = Buffer.from("verified-installer-0.45.0");
   const officialSource = {
     url: officialGhUrl,

@@ -7,7 +7,7 @@ set -euo pipefail
 # if /Applications is not writable), and clears com.apple.quarantine without
 # requiring sudo or touching your Keychain.
 
-OFFICIAL_REPO="BytePioneer-AI/codex-host"
+OFFICIAL_REPO="xuchangzhen/codex-host"
 EXT_STATS_BASE_URL="https://ext-stats.chost.dev"
 CNB_BASE_URL="https://cnb.cool/${OFFICIAL_REPO}/-/releases"
 

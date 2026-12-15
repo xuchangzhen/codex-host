@@ -401,10 +401,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-            -ldflags="-s -w -X github.com/BytePioneer-AI/codex-host/services/relay-v2/internal/relay.Version=${VERSION}" \
+            -ldflags="-s -w -X github.com/xuchangzhen/codex-host/services/relay-v2/internal/relay.Version=${VERSION}" \
             -o dist/codexhost-relay-v2-linux-amd64 ./cmd/codexhost-relay-v2
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
-            -ldflags="-s -w -X github.com/BytePioneer-AI/codex-host/services/relay-v2/internal/relay.Version=${VERSION}" \
+            -ldflags="-s -w -X github.com/xuchangzhen/codex-host/services/relay-v2/internal/relay.Version=${VERSION}" \
             -o dist/codexhost-relay-v2-linux-arm64 ./cmd/codexhost-relay-v2
 
       - name: Upload Relay v2 binaries

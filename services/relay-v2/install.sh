@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="BytePioneer-AI/codex-host"
+REPO="xuchangzhen/codex-host"
 BIN_NAME="codexhost-relay-v2"
 BIN_DIR="/usr/local/bin"
 BIN_PATH="${BIN_DIR}/${BIN_NAME}"
@@ -21,8 +21,8 @@ usage() {
 CodexHost Relay v2 Linux Installer
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/services/relay-v2/install.sh | sudo bash
-  curl -fsSL https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/services/relay-v2/install.sh | sudo bash -s -- [options]
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/main/services/relay-v2/install.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/main/services/relay-v2/install.sh | sudo bash -s -- [options]
 
 Options:
   --domain <host>       Run in reverse-proxy mode (127.0.0.1:<port>, https://<host>)

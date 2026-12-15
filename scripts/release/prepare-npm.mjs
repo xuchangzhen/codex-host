@@ -366,12 +366,12 @@ export function createNpmPackageManifest({ version, target }) {
     keywords: ["codex", "codexhost", "pi", "claude-code", "agent", "harness"],
     repository: {
       type: "git",
-      url: "git+https://github.com/BytePioneer-AI/codex-host.git",
+      url: "git+https://github.com/xuchangzhen/codex-host.git",
     },
     bugs: {
-      url: "https://github.com/BytePioneer-AI/codex-host/issues",
+      url: "https://github.com/xuchangzhen/codex-host/issues",
     },
-    homepage: "https://github.com/BytePioneer-AI/codex-host#readme",
+    homepage: "https://github.com/xuchangzhen/codex-host#readme",
     publishConfig: {
       access: "public",
     },
@@ -409,7 +409,7 @@ const userArguments = process.argv.slice(2);
     process.exit(1);
   }
 }
-const repositoryUrl = "https://github.com/BytePioneer-AI/codex-host";
+const repositoryUrl = "https://github.com/xuchangzhen/codex-host";
 const startupTraceStartedAt = Date.now();
 function startupTrace(stage) {
   if (process.env.CODEXHOST_STARTUP_TRACE !== "1") return;

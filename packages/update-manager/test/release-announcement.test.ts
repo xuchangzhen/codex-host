@@ -29,7 +29,7 @@ Desktop and Web share one set of plugins, and Widgets and Pages work on both; in
 const markdown = `${zh}\n\n---\n\n${en}`;
 const version = "0.24.0";
 const publishedAt = "2026-11-22T00:00:00Z";
-const url = `https://github.com/BytePioneer-AI/codex-host/releases/tag/v${version}`;
+const url = `https://github.com/xuchangzhen/codex-host/releases/tag/v${version}`;
 
 test.each([
   {
@@ -136,7 +136,7 @@ test.each([
   );
   const announcement = await fetchGitHubReleaseAnnouncement(version, { fetch });
   expect(fetch).toHaveBeenCalledWith(
-    `https://api.github.com/repos/BytePioneer-AI/codex-host/releases/tags/v${version}`,
+    `https://api.github.com/repos/xuchangzhen/codex-host/releases/tags/v${version}`,
     expect.objectContaining({ redirect: "error", signal: expect.any(AbortSignal) }),
   );
   if (available) expect(announcement).toMatchObject({ version, publishedAt, url });
