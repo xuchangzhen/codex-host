@@ -65,6 +65,8 @@ describe("Group Chat contracts", () => {
     const schema = contracts.groupCreateMemberInputSchema;
     for (const input of [
       { ...roleInput, permissionModeId: "acceptEdits" },
+      { ...roleInput, includeRecentHistory: true },
+      { ...harnessInput, includeRecentHistory: false },
       { ...harnessInput, permissionModeId: ":read-only" },
       existingInput,
     ]) {
@@ -76,7 +78,8 @@ describe("Group Chat contracts", () => {
     for (const input of [
       { kind: "preset" },
       { kind: "role", harnessId: "pi" },
-      { ...roleInput, includeRecentHistory: true },
+      { ...roleInput, includeRecentHistory: "true" },
+      { ...roleInput, threadId: "existing" },
       { ...harnessInput, futureOption: true },
       { ...existingInput, worktree: true },
       { ...existingInput, permissionModeId: ":read-only" },

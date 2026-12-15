@@ -784,18 +784,7 @@ export function deriveThreadForest(
     rowState.archivedFilter,
   ).flatMap((id) => {
     const summary = list.byId[id];
-    const continuation = summary?.projectionValues?.codexhostHandoffTarget;
-    if (
-      continuation &&
-      list.byId[continuation] &&
-      !archived.has(continuation) &&
-      !archived.has(id) &&
-      !pinned.has(id) &&
-      !summary?.running &&
-      statuses.get(id)?.pendingInteraction === undefined
-    ) {
-      return [];
-    }
+    // Navigation follows handoffs. The forest still owns both rows and their delegated children.
     return summary === undefined
       ? []
       : [
