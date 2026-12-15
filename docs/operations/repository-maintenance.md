@@ -108,6 +108,8 @@ CODEXHOST_TEST_SCOPE=platform npm run test:typescript -- \
 5. 手动发布可显式启用 `skip_ci`，跳过准备阶段的 CI 等待和发布前的 CI 复验；默认关闭，Tag push 不能启用。该选择记录在 `release-evidence.json` 和 Actions Summary，并产生警告，不伪造 CI 成功证据。Tag、版本、Release Notes、提交归属、构建和产物校验仍执行。
 6. 未明确跳过的校验失败就停止发布，不自动改版本或放宽条件；维护者核实后手动重新准备发布。
 
+若 GitHub 无法分配 macOS 构建机器，可从已核实的标签在本地构建并验证两个 DMG。在默认分支手动运行 `Release packages`，填写原始标签推送任务的 `source_run` 和以逗号分隔的 `dmg_hashes`（ARM64、x64 的小写 SHA-256），开启 `skip_npm`，关闭 `skip_ci` 与 `github_prerelease`。仅支持稳定版。工作流从同一标签及提交的原始任务校验并提取 Windows、Linux 安装包，创建未公开草稿。草稿出现后用 `gh release upload <tag> <arm64.dmg> <x64.dmg>` 上传标准文件名的安装包。工作流按输入摘要校验两个 DMG，复核标签和 CI，并比对草稿全部文件名与摘要后才公开。若校验未通过，保留草稿排查。
+
 从默认分支手动运行 `Release packages`，指定已有 annotated tag：`skip_ci=false`（默认）等待并校验 CI，`skip_ci=true` 不查询 CI，即使 CI 缺失、运行中、失败或仅有手动单平台结果，也可继续构建发布。后者不代表通过 CI。此选项可与 `github_prerelease`、`skip_npm` 组合，重启发布时需重新明确选择。新 Tag 推送仍自动触发默认门禁；若要让新 Tag 只走手动发布，须经维护者授权临时禁用发布工作流后推送 Tag、恢复工作流，再手动运行，不靠推送后取消规避竞态。
 
 如需让用户手动获取新版、但不向现有安装推送更新提示，可从默认分支手动运行 `Release packages`，指定原 annotated tag 并启用 `github_prerelease`。此选项只将新建的 GitHub Release 标记为 Prerelease 且不设为 latest；npm dist-tag 仍由版本决定，稳定 SemVer 发布到 `latest`。现有更新检查只读取 GitHub 正式 latest Release，因此不会提示这个预览发行。它不修改已有 Release 的状态，也不移动标签；默认要求确切标签提交的 CI 成功，显式选择 `skip_ci` 时例外。

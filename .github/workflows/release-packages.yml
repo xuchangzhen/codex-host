@@ -26,6 +26,15 @@ on:
         default: false
         type: boolean
 
+      source_run:
+        description: "Recovery only: original tag push run containing Windows and Linux packages"
+        required: false
+        type: string
+      dmg_hashes:
+        description: "Recovery only: SHA-256 of local macOS DMGs (arm64,x64)"
+        required: false
+        type: string
+
 permissions:
   contents: read
 
@@ -116,7 +125,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  local-packages:
+    name: Collect verified local DMGs and tagged installers
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.source_run && inputs.dmg_hashes &&
+      inputs.skip_npm && !inputs.skip_ci && !inputs.github_prerelease &&
+      needs.prepare.outputs.npm_tag == 'latest' && needs.prepare.outputs.prerelease == 'false'
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      draft_id: ${{ steps.collect.outputs.draft_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes
+      - id: collect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.commit_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          DMG_HASHES: ${{ inputs.dmg_hashes }}
+        run: bash scripts/release/local-macos.sh collect
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: codexhost-recovered
+          path: recovered/
+          if-no-files-found: error
+          retention-days: 7
+
   package:
+    if: ${{ !inputs.source_run && !inputs.dmg_hashes }}
     name: Build ${{ matrix.target }}
     needs: prepare
     runs-on: ${{ matrix.runner }}
@@ -536,11 +585,11 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.package.result == 'success' &&
+      !cancelled() && needs.prepare.result == 'success' && (needs.package.result == 'success' || needs.local-packages.result == 'success') &&
       needs.android-apk.result == 'success' && needs.relay-v2-binaries.result == 'success' &&
       needs.prepare.outputs.npm_tag != 'test' &&
       (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped')
-    needs: [prepare, package, android-apk, relay-v2-binaries, publish-npm]
+    needs: [prepare, package, local-packages, android-apk, relay-v2-binaries, publish-npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -611,6 +660,7 @@ jobs:
           PRERELEASE: ${{ needs.prepare.outputs.prerelease == 'true' || (github.event_name == 'workflow_dispatch' && inputs.github_prerelease) }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          DRAFT_ID: ${{ needs.local-packages.outputs.draft_id }}
           ANDROID_APK_BUILT: ${{ needs.android-apk.outputs.built }}
         run: |
           set -euo pipefail
@@ -664,7 +714,16 @@ jobs:
             "${files[@]}"
           files+=("release-metadata/release-manifest.json")
 
-          if [[ "$RELEASE_EXISTS" == "true" ]]; then
+          if [[ -n "$DRAFT_ID" ]]; then
+            for file in "${files[@]}"; do
+              if [[ $file != *.dmg ]]; then
+                gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY" --clobber
+              fi
+            done
+            bash .release-automation/scripts/release/local-macos.sh verify-draft "${files[@]}"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" -F draft=false \
+              -F prerelease=false -f make_latest=true --jq .html_url
+          elif [[ "$RELEASE_EXISTS" == "true" ]]; then
             gh release upload "$TAG" "${files[@]}" --clobber --repo "${{ github.repository }}"
           else
             flags=(

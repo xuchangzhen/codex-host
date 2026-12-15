@@ -88,6 +88,13 @@ describe("workflow and form contracts", () => {
     expect(publishRelease).toContain("await verifyRelease(");
   });
 
+  it("restricts local DMG recovery to verified installer-only releases", async () => {
+    const workflow = await read(".github/workflows/release-packages.yml");
+    expect(workflow).toContain("inputs.skip_npm && !inputs.skip_ci && !inputs.github_prerelease");
+    expect(workflow).toContain("needs.local-packages.result == 'success'");
+    expect(workflow).toContain("verify-draft");
+  });
+
   it("limits CI skipping to explicit manual input and carries it through publication checks", async () => {
     const workflow = await read(".github/workflows/release-packages.yml");
     expect(workflow).toMatch(
