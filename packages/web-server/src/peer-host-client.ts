@@ -601,7 +601,9 @@ export class PeerHostClient {
         ? {
             supportsPeerPairing: capabilities?.peerPairing === 1,
             supportsSshPeerPairing: capabilities?.sshPeerPairing === 1,
-            supportsSelfUpdate: capabilities?.selfUpdate === 1,
+            supportsSelfUpdate:
+              capabilities?.selfUpdate === 1 &&
+              this.manifest.updateChannel === c.SELF_HOSTED_UPDATE_CHANNEL,
             supportsRelayV2: capabilities?.relayV2 === 1,
           }
         : {}),

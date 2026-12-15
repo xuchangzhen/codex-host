@@ -14,9 +14,40 @@ import type { PeerHostClient } from "./peer-host-client.ts";
 import { sanitizePairingError } from "./peer-pairing.ts";
 import type { SshUpgradeResult } from "./peer-ssh-tunnel.ts";
 
-export const LEGACY_RECOMMENDED_UPGRADE_COMMAND = "codexhost update";
-export const LEGACY_NPM_UPGRADE_COMMAND =
-  "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash";
+export const SELF_HOSTED_RELEASES_LATEST_URL =
+  "https://github.com/xuchangzhen/codex-host/releases/latest";
+export const LEGACY_MACOS_UPGRADE_COMMAND =
+  "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-macos.sh | bash";
+export const LEGACY_LINUX_UPGRADE_COMMAND =
+  "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash -s -- --restart-web";
+export const LEGACY_WINDOWS_UPGRADE_COMMAND = SELF_HOSTED_RELEASES_LATEST_URL;
+
+export function resolveManualUpgradeGuide(platform?: string): {
+  recommendedCommand: string;
+  fallbackCommand?: string;
+} {
+  const normalized = platform?.trim().toLowerCase() ?? "";
+  if (normalized === "darwin" || normalized === "macos" || normalized === "mac") {
+    return {
+      recommendedCommand: LEGACY_MACOS_UPGRADE_COMMAND,
+      fallbackCommand: SELF_HOSTED_RELEASES_LATEST_URL,
+    };
+  }
+  if (normalized === "win32" || normalized === "windows" || normalized === "win") {
+    return {
+      recommendedCommand: LEGACY_WINDOWS_UPGRADE_COMMAND,
+    };
+  }
+  if (normalized === "linux") {
+    return {
+      recommendedCommand: LEGACY_LINUX_UPGRADE_COMMAND,
+      fallbackCommand: SELF_HOSTED_RELEASES_LATEST_URL,
+    };
+  }
+  return {
+    recommendedCommand: SELF_HOSTED_RELEASES_LATEST_URL,
+  };
+}
 
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
 const DEFAULT_POLL_TIMEOUT_MS = 10 * 60_000;
@@ -198,6 +229,22 @@ export class PeerUpgradeCoordinator {
         return true;
       };
 
+      // Require the peer to advertise our self-hosted update channel before invoking
+      // `POST /api/peer/v1/update`. Existing legacy/upstream peers (such as 0.44.1) already
+      // implement `/api/peer/v1/update` against upstream BytePioneer-AI, so calling it during the
+      // initial migration would overwrite them with an official upstream build.
+      if (client.manifest?.updateChannel !== c.SELF_HOSTED_UPDATE_CHANNEL) {
+        const guide = resolveManualUpgradeGuide(client.manifest?.platform);
+        return c.remotePeerUpgradeResultSchema.parse({
+          status: "unsupported-legacy",
+          peer: this.deps.summarize(client),
+          ...(previousVersion ? { currentVersion: previousVersion } : {}),
+          ...(knownLatest ? { targetVersion: knownLatest } : {}),
+          recommendedCommand: guide.recommendedCommand,
+          ...(guide.fallbackCommand ? { fallbackCommand: guide.fallbackCommand } : {}),
+        });
+      }
+
       // Path A: Attempt peer native self-update endpoint (`POST /api/peer/v1/update`).
       const native = await client.triggerSelfUpdate(
         confirmRunningTasks === undefined ? {} : { confirmRunningTasks },
@@ -288,14 +335,15 @@ export class PeerUpgradeCoordinator {
       }
 
       if (native.kind === "unsupported") {
+        const guide = resolveManualUpgradeGuide(client.manifest?.platform);
         return c.remotePeerUpgradeResultSchema.parse({
           status: "unsupported",
           path: "peer-api",
           peer: this.deps.summarize(client),
           ...(previousVersion ? { currentVersion: previousVersion } : {}),
           ...(knownLatest ? { targetVersion: knownLatest } : {}),
-          recommendedCommand: LEGACY_RECOMMENDED_UPGRADE_COMMAND,
-          fallbackCommand: LEGACY_NPM_UPGRADE_COMMAND,
+          recommendedCommand: guide.recommendedCommand,
+          ...(guide.fallbackCommand ? { fallbackCommand: guide.fallbackCommand } : {}),
           error: this.sanitizeError(native.message, client),
         });
       }
@@ -346,14 +394,15 @@ export class PeerUpgradeCoordinator {
 
       // HTTP 404 -> legacy peer without `/api/peer/v1/update`.
       // Never auto-run `npm install -g @codexhost/cli@latest` (which pulls upstream official builds);
-      // degrade gracefully with copyable self-hosted upgrade commands instead.
+      // degrade gracefully with platform-specific self-hosted upgrade guidance instead.
+      const guide = resolveManualUpgradeGuide(client.manifest?.platform);
       return c.remotePeerUpgradeResultSchema.parse({
         status: "unsupported-legacy",
         peer: this.deps.summarize(client),
         ...(previousVersion ? { currentVersion: previousVersion } : {}),
         ...(knownLatest ? { targetVersion: knownLatest } : {}),
-        recommendedCommand: LEGACY_RECOMMENDED_UPGRADE_COMMAND,
-        fallbackCommand: LEGACY_NPM_UPGRADE_COMMAND,
+        recommendedCommand: guide.recommendedCommand,
+        ...(guide.fallbackCommand ? { fallbackCommand: guide.fallbackCommand } : {}),
       });
     } finally {
       this.starting.delete(peerId);

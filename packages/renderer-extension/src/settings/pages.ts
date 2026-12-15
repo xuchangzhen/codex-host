@@ -97,7 +97,7 @@ export { CODEXHOST_GITHUB_REPOSITORY_URL };
 export const CODEXHOST_RELEASES_URL = `${CODEXHOST_GITHUB_REPOSITORY_URL}/releases`;
 export const CODEXHOST_RELEASES_LATEST_URL = `${CODEXHOST_RELEASES_URL}/latest`;
 export const CODEXHOST_ISSUES_URL = `${CODEXHOST_GITHUB_REPOSITORY_URL}/issues`;
-export const CODEXHOST_NPM_MANUAL_UPDATE_COMMAND = "npm install -g @codexhost/cli@latest";
+export const CODEXHOST_NPM_MANUAL_UPDATE_COMMAND = CODEXHOST_RELEASES_LATEST_URL;
 
 interface RendererUserAgentData {
   readonly platform?: string;

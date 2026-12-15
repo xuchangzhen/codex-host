@@ -399,6 +399,10 @@ download_and_verify_dmg() {
   local actual_sha=""
   local last_error=""
 
+  if ! is_valid_sha256 "$expected_sha"; then
+    die "refusing to install ${dmg_name}: missing or invalid SHA-256 checksum for ${REPO} release ${tag}"
+  fi
+
   urls=(
     "https://github.com/${REPO}/releases/download/${tag}/${dmg_name}"
   )
@@ -416,18 +420,16 @@ download_and_verify_dmg() {
       continue
     fi
 
-    if [[ -n "$expected_sha" ]]; then
-      actual_sha="$(sha256_file "$dmg_path")"
-      if [[ "$actual_sha" != "$expected_sha" ]]; then
-        rm -f "$dmg_path"
-        last_error="SHA-256 mismatch for ${dmg_name} (expected ${expected_sha}, got ${actual_sha})"
-        if (( index < total )); then
-          echo "codexhost install: ${last_error}, trying fallback mirror..." >&2
-        fi
-        continue
+    actual_sha="$(sha256_file "$dmg_path")"
+    if [[ "$actual_sha" != "$expected_sha" ]]; then
+      rm -f "$dmg_path"
+      last_error="SHA-256 mismatch for ${dmg_name} (expected ${expected_sha}, got ${actual_sha})"
+      if (( index < total )); then
+        echo "codexhost install: ${last_error}, trying fallback mirror..." >&2
       fi
-      echo "==> Verified SHA-256 checksum."
+      continue
     fi
+    echo "==> Verified SHA-256 checksum."
 
     return 0
   done
@@ -451,7 +453,7 @@ choose_install_dir() {
 }
 
 cleanup() {
-  if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]] && mount | grep -Fq "on ${MOUNT_DIR} "; then
+  if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]] && /sbin/mount | grep -Fq "on ${MOUNT_DIR} "; then
     /usr/bin/hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || /usr/bin/hdiutil detach "$MOUNT_DIR" -force -quiet 2>/dev/null || true
   fi
   if [[ -n "$TMP_DIR" ]]; then
@@ -484,7 +486,9 @@ main() {
   BACKUP_APP="${target_dir}/.codexhost-backup-$$.app"
 
   echo "==> Downloading CodexHost ${tag} (macos-${arch})..."
-  expected_sha="$(resolve_expected_sha256 "$tag" "$dmg_name" "$TMP_DIR" "$latest_manifest" || true)"
+  if ! expected_sha="$(resolve_expected_sha256 "$tag" "$dmg_name" "$TMP_DIR" "$latest_manifest")" || ! is_valid_sha256 "$expected_sha"; then
+    die "could not retrieve verified SHA-256 checksum for ${dmg_name} from ${REPO} release ${tag}"
+  fi
   download_and_verify_dmg "$tag" "$dmg_name" "$dmg_path" "$expected_sha"
 
   echo "==> Installing to ${target_app}..."

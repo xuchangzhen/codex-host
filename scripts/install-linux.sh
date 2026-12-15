@@ -340,20 +340,22 @@ download_and_verify_archive() {
   local url="https://github.com/${REPO}/releases/download/${tag}/${archive_name}"
   local actual_sha=""
 
+  if ! is_valid_sha256 "$expected_sha"; then
+    die "refusing to install ${archive_name}: missing or invalid SHA-256 checksum for ${REPO} release ${tag}"
+  fi
+
   rm -f "$archive_path"
   if ! curl -fL --connect-timeout 10 --progress-bar "$url" -o "$archive_path"; then
     rm -f "$archive_path"
     die "failed to download ${url}"
   fi
 
-  if [[ -n "$expected_sha" ]]; then
-    actual_sha="$(sha256_file "$archive_path")"
-    if [[ "$actual_sha" != "$expected_sha" ]]; then
-      rm -f "$archive_path"
-      die "SHA-256 mismatch for ${archive_name} (expected ${expected_sha}, got ${actual_sha})"
-    fi
-    echo "==> Verified SHA-256 checksum."
+  actual_sha="$(sha256_file "$archive_path")"
+  if [[ "$actual_sha" != "$expected_sha" ]]; then
+    rm -f "$archive_path"
+    die "SHA-256 mismatch for ${archive_name} (expected ${expected_sha}, got ${actual_sha})"
   fi
+  echo "==> Verified SHA-256 checksum."
 }
 
 cleanup() {
@@ -383,7 +385,9 @@ main() {
   archive_path="${TMP_DIR}/${archive_name}"
 
   echo "==> Downloading CodexHost ${tag} (linux-${arch}) from ${REPO}..."
-  expected_sha="$(resolve_expected_sha256 "$tag" "$archive_name" "$TMP_DIR" || true)"
+  if ! expected_sha="$(resolve_expected_sha256 "$tag" "$archive_name" "$TMP_DIR")" || ! is_valid_sha256 "$expected_sha"; then
+    die "could not retrieve verified SHA-256 checksum for ${archive_name} from ${REPO} release ${tag}"
+  fi
   download_and_verify_archive "$tag" "$archive_name" "$archive_path" "$expected_sha"
 
   install_parent="$(dirname "$INSTALL_DIR")"

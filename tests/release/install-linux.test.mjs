@@ -210,4 +210,54 @@ describe.skipIf(process.platform === "win32")("scripts/install-linux.sh", () => 
       "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/codexhost-1.0.0-linux-x64.tar.gz",
     ]);
   });
+
+  it("refuses installation when SHA-256 checksum cannot be retrieved from release metadata", async () => {
+    const root = await makeTempWorkspace();
+    const fakeHome = path.join(root, "home");
+    await mkdir(fakeHome, { recursive: true });
+
+    const { binDir, logFile } = await createCurlStub(root, {
+      "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest": {
+        ok: true,
+        body: '{"tag_name":"v1.0.0"}',
+      },
+      "https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/codexhost-1.0.0-linux-x64.tar.gz":
+        {
+          ok: true,
+          body: "unverified-archive-bytes",
+        },
+    });
+
+    const unamePath = path.join(binDir, "uname");
+    await writeFile(
+      unamePath,
+      '#!/usr/bin/env bash\nif [[ "${1:-}" == "-m" ]]; then echo x86_64; else echo Linux; fi\n',
+      "utf8",
+    );
+    await chmodAsync(unamePath, 0o755);
+
+    const installDir = path.join(fakeHome, ".local", "share", "codexhost");
+    const userBinDir = path.join(fakeHome, ".local", "bin");
+
+    const result = spawnSync(
+      BASH_BIN,
+      [INSTALL_SCRIPT, "--install-dir", installDir, "--bin-dir", userBinDir],
+      {
+        env: {
+          ...process.env,
+          HOME: fakeHome,
+          PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        },
+        encoding: "utf8",
+      },
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("SHA-256");
+    expect(existsSync(installDir)).toBe(false);
+    expect(existsSync(path.join(userBinDir, "codexhost"))).toBe(false);
+
+    const requests = (await readFile(logFile, "utf8")).trim().split("\n");
+    expect(requests.some((url) => url.endsWith(".tar.gz"))).toBe(false);
+  });
 });

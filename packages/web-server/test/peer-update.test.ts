@@ -476,6 +476,7 @@ it("executes Path A native peer upgrade end-to-end across restart and auto-recon
         JSON.stringify({
           version: peerVersion,
           epoch,
+          updateChannel: c.SELF_HOSTED_UPDATE_CHANNEL,
           platform: "darwin",
           hostname: "home-mac",
           homeDir: root,
@@ -774,17 +775,164 @@ it("falls back to Path C graceful degradation for legacy non-SSH peers returning
   assert.equal(parsed.status, "unsupported-legacy");
   assert.equal(parsed.currentVersion, "0.35.0");
   assert.equal(parsed.targetVersion, "0.38.0");
-  assert.equal(parsed.recommendedCommand, "codexhost update");
   assert.equal(
-    parsed.fallbackCommand,
-    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash",
+    parsed.recommendedCommand,
+    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-macos.sh | bash",
   );
+  assert.equal(parsed.fallbackCommand, "https://github.com/xuchangzhen/codex-host/releases/latest");
+});
+
+it("blocks triggerSelfUpdate on legacy 0.44.1 peers lacking self-hosted updateChannel and returns platform-specific commands", async (t) => {
+  const platforms = [
+    {
+      platform: "linux",
+      name: "m73-linux",
+      expectedRecommended:
+        "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash -s -- --restart-web",
+      expectedFallback: "https://github.com/xuchangzhen/codex-host/releases/latest",
+    },
+    {
+      platform: "darwin",
+      name: "mini-mac",
+      expectedRecommended:
+        "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-macos.sh | bash",
+      expectedFallback: "https://github.com/xuchangzhen/codex-host/releases/latest",
+    },
+    {
+      platform: "win32",
+      name: "thinkbook-win",
+      expectedRecommended: "https://github.com/xuchangzhen/codex-host/releases/latest",
+      expectedFallback: undefined,
+    },
+  ] as const;
+
+  for (const spec of platforms) {
+    const root = mkdtempSync(join(tmpdir(), `peer-upgrade-channel-${spec.platform}-`));
+    const token = `legacy-token-${spec.platform}`;
+    const epoch = randomUUID();
+    let selfUpdateHits = 0;
+    const openStreams = new Set<ServerResponse>();
+
+    const server = createServer((req, res) => {
+      if (req.headers.authorization !== `Bearer ${token}`) {
+        res.writeHead(401).end();
+        return;
+      }
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.pathname === "/api/peer/v1/manifest") {
+        // Legacy 0.44.1 peer advertises selfUpdate: 1 and implements /api/peer/v1/update against
+        // upstream BytePioneer-AI, so it omits our self-hosted `updateChannel`.
+        res.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            version: "0.44.1",
+            epoch,
+            platform: spec.platform,
+            hostname: spec.name,
+            homeDir: root,
+            nodeId: `node-${spec.name}`,
+            projects: [],
+            capabilities: { selfUpdate: 1 },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/ch/v1/events") {
+        openStreams.add(res);
+        res.on("close", () => openStreams.delete(res));
+        res.writeHead(200);
+        res.write(
+          `${JSON.stringify({ type: "hello", version: 1, cursor: { epoch, sequence: 1 }, reset: true })}\n`,
+        );
+        return;
+      }
+      if (url.pathname === "/api/peer/v1/update") {
+        selfUpdateHits += 1;
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ outcome: "started" }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${String((server.address() as { port: number }).port)}`;
+
+    const latestRelease = new PeerLatestReleaseCache({
+      disableGitHubFallback: true,
+      checkLocalUpdate: async () => ({
+        currentVersion: "1.0.0",
+        installation: "macos-dmg",
+        latestVersion: "1.0.0",
+        updateAvailable: false,
+        installationAvailable: false,
+        releaseNotes: null,
+        releaseNotesUrl: null,
+        status: null,
+        error: null,
+      }),
+    });
+    const manager = new PeerHostManager(
+      new PeerHostStore(new DataDir(root)),
+      async () => [],
+      new EventHub(root),
+      { allowLoopback: true, latestRelease },
+    );
+    t.after(() => {
+      manager.close();
+      for (const s of openStreams) s.destroy();
+      server.closeAllConnections();
+      server.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    const rpc = new RpcRegistry();
+    manager.register(rpc);
+    const authCtx = { local: true, credential: "local", release() {} };
+
+    const added = await rpc.dispatch(
+      c.REMOTE_PEERS_METHODS.add,
+      { args: { connectionUrl: `${origin}/#token=${token}`, name: spec.name } },
+      authCtx,
+    );
+    assert.equal(added.ok, true);
+    const peerId = (added.value as { peer: c.RemotePeerSummary }).peer.peerId;
+
+    await latestRelease.resolve();
+    let listed!: c.RemotePeerListResult;
+    for (let i = 0; i < 60; i++) {
+      listed = (await rpc.dispatch(c.REMOTE_PEERS_METHODS.list, { args: {} }, authCtx))
+        .value as c.RemotePeerListResult;
+      if (listed.peers[0]?.state === "connected") break;
+      await sleep(25);
+    }
+    assert.equal(listed.peers[0]?.supportsSelfUpdate, false);
+
+    const res = await rpc.dispatch(c.REMOTE_PEERS_METHODS.upgrade, { args: { peerId } }, authCtx);
+    assert.equal(res.ok, true);
+    const parsed = c.remotePeerUpgradeResultSchema.parse(res.value);
+    assert.equal(
+      selfUpdateHits,
+      0,
+      `${spec.platform} legacy peer must never receive triggerSelfUpdate`,
+    );
+    assert.equal(parsed.status, "unsupported-legacy");
+    assert.equal(parsed.currentVersion, "0.44.1");
+    assert.equal(parsed.targetVersion, "1.0.0");
+    assert.equal(parsed.recommendedCommand, spec.expectedRecommended);
+    assert.equal(parsed.fallbackCommand, spec.expectedFallback);
+  }
 });
 
 it("degrades legacy SSH peers returning 404 to self-hosted instructions without falling back to upstream npm @codexhost/cli", async (t) => {
-  // 1. Verify SSH remote command builder & strict version validation prevent command injection.
-  const cmd = buildRemoteUpgradeCommand("0.38.0", "/srv/codexhost data");
-  assert.ok(cmd.includes("'@codexhost/cli@0.38.0'"));
+  // 1. Verify SSH remote command builder uses self-hosted installers & strict version validation.
+  const cmd = buildRemoteUpgradeCommand("1.0.0", "/srv/codexhost data");
+  assert.ok(cmd.includes("xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh"));
+  assert.ok(cmd.includes("xuchangzhen/codex-host/custom/daily/scripts/install-macos.sh"));
+  assert.ok(!cmd.includes("@codexhost/cli"));
+  assert.ok(!cmd.includes("npm install"));
+  assert.ok(cmd.includes("'1.0.0'"));
   assert.ok(cmd.includes("'/srv/codexhost data'"));
   assert.ok(cmd.includes("web --background"));
   assert.ok(cmd.includes(SSH_INSTALL_VERSION_MARKER));
@@ -927,8 +1075,12 @@ it("degrades legacy SSH peers returning 404 to self-hosted instructions without 
   const upgradeVal = c.remotePeerUpgradeResultSchema.parse(upgradeReply.value);
   assert.equal(upgradeVal.status, "unsupported-legacy");
   assert.equal(
+    upgradeVal.recommendedCommand,
+    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash -s -- --restart-web",
+  );
+  assert.equal(
     upgradeVal.fallbackCommand,
-    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh | bash",
+    "https://github.com/xuchangzhen/codex-host/releases/latest",
   );
   assert.equal(sshUpgradeCalls, 0);
 });

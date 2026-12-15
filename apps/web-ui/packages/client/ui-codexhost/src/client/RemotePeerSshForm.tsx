@@ -144,7 +144,7 @@ export function RemotePeerSshSetupView({
           version: `v${setup.installedVersion.replace(/^v/iu, "")}`,
         })
       : t("remotePeers.ssh.setup.stepDoneNoVersion")
-    : "npm install -g @codexhost/cli";
+    : "xuchangzhen/codex-host (GitHub Releases)";
 
   return (
     <div className={css.sshSetupView} role="region" aria-live="polite">

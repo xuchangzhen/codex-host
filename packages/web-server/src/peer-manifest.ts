@@ -109,6 +109,7 @@ export async function peerEndpoint(
     return c.remotePeerManifestSchema.parse({
       version,
       epoch,
+      updateChannel: c.SELF_HOSTED_UPDATE_CHANNEL,
       platform: process.platform,
       hostname: hostname(),
       homeDir: homedir(),

@@ -608,7 +608,9 @@ export function RemotePeersPanel({
                   (view.kind === "ready" ? (view.latestVersion ?? undefined) : undefined),
               }
             : {}),
-          recommendedCommand: result.recommendedCommand ?? "codexhost update",
+          recommendedCommand:
+            result.recommendedCommand ??
+            "https://github.com/xuchangzhen/codex-host/releases/latest",
           ...(result.fallbackCommand ? { fallbackCommand: result.fallbackCommand } : {}),
         });
         return;
@@ -620,7 +622,9 @@ export function RemotePeersPanel({
           ...(result.currentVersion ? { currentVersion: result.currentVersion } : {}),
           ...(result.targetVersion ? { targetVersion: result.targetVersion } : {}),
           ...(result.error ? { reason: result.error } : {}),
-          recommendedCommand: result.recommendedCommand ?? "codexhost update",
+          recommendedCommand:
+            result.recommendedCommand ??
+            "https://github.com/xuchangzhen/codex-host/releases/latest",
           ...(result.fallbackCommand ? { fallbackCommand: result.fallbackCommand } : {}),
         });
         return;

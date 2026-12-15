@@ -2963,7 +2963,10 @@ describe("Renderer Updates page", () => {
         expect(update).toBeDefined();
       });
       if (installation === "npm") {
-        expect(visibleText(content)).toContain("npm install -g @codexhost/cli@latest");
+        expect(visibleText(content)).toContain(
+          "https://github.com/xuchangzhen/codex-host/releases/latest",
+        );
+        expect(visibleText(content)).not.toContain("@codexhost/cli");
       } else {
         const link = descendants(content).find(
           ({ tagName, href }) =>
@@ -3127,7 +3130,10 @@ describe("Renderer Updates page", () => {
     expect(elementWithClass(content, "settings-update-controls").className).toBe(
       "settings-update-controls",
     );
-    expect(visibleText(content)).toContain("npm install -g @codexhost/cli@latest");
+    expect(visibleText(content)).toContain(
+      "https://github.com/xuchangzhen/codex-host/releases/latest",
+    );
+    expect(visibleText(content)).not.toContain("@codexhost/cli");
 
     const retryButton = descendants(panel).find(
       ({ tagName, children }) => tagName === "button" && children.includes("重试"),

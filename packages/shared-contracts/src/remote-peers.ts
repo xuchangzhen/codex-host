@@ -521,12 +521,15 @@ export const remotePeerCapabilitiesSchema = z.object({
 });
 export type RemotePeerCapabilities = z.infer<typeof remotePeerCapabilitiesSchema>;
 
+export const SELF_HOSTED_UPDATE_CHANNEL = "xuchangzhen/codex-host";
+
 export const remotePeerManifestSchema = z.object({
   version: z.string().max(128),
   platform: z.string().max(64),
   hostname: z.string().max(255),
   homeDir: z.string().max(4096).optional(),
   epoch: z.string().min(1).max(256),
+  updateChannel: z.string().min(1).max(128).optional(),
   nodeId: remotePeerNodeIdSchema.optional(),
   peerNodes: z
     .record(remotePeerHostIdSchema, remotePeerNodeIdSchema)

@@ -152,64 +152,12 @@ describe("runtime maintenance", () => {
     });
     await expect(f.control.start("0.11.0")).rejects.toThrow("npm installation");
   });
-  it.skipIf(process.platform === "win32")(
-    "immediately launches a restart without checking active sessions",
-    async () => {
-      const f = await fixture(true);
-      let finishActive: (() => void) | undefined;
-      const activeOperation = f.control.operation(
-        () =>
-          new Promise<void>((resolve) => {
-            finishActive = resolve;
-          }),
-      );
-      await writeFile(f.runtimePath, "// build two");
-      const statusPath = path.join(f.root, "data/remote-update.json");
-      spawn.mockImplementation(() => helperStartedBy(statusPath, "0.11.0", process.pid));
-      expect((await f.control.start("0.11.0")).update.phase).toBe("installing");
-      expect(spawn).toHaveBeenCalledOnce();
-      assert(finishActive);
-      finishActive();
-      await activeOperation;
-      await expect(f.control.operation(async () => "turn")).rejects.toThrow("updating");
-      const call = spawn.mock.calls[0];
-      assert(call);
-      // The helper is started through a shell that exits, so the service is not its parent.
-      const [command, args, options] = call;
-      expect(command).toBe("/bin/sh");
-      expect(args[1]).toMatch(/& echo \$!$/u);
-      expect(options).toMatchObject({ detached: true });
-      const request = JSON.parse(await readFile(args[3], "utf8"));
-      expect(request).toMatchObject({ version: "0.11.0", restartOnly: true });
-      // A helper that dies without reporting is noticed through its PID, and requests resume.
-      await writeFile(
-        statusPath,
-        JSON.stringify({
-          phase: "restarting",
-          targetVersion: "0.11.0",
-          error: null,
-          updaterPid: 999999999,
-        }),
-      );
-      expect((await f.control.status()).update).toMatchObject({
-        phase: "failed",
-        error: expect.stringContaining("interrupted"),
-      });
-      expect(await f.control.operation(async () => "turn")).toBe("turn");
-    },
-  );
-  it.skipIf(process.platform === "win32")(
-    "rejects a downgrade and coalesces duplicate scheduling",
-    async () => {
-      const f = await fixture(true);
-      const statusPath = path.join(f.root, "data/remote-update.json");
-      spawn.mockImplementation(() => helperStartedBy(statusPath, "0.12.0", process.pid));
-      await expect(f.control.start("0.10.0")).rejects.toThrow("downgrades");
-      const result = await Promise.all([f.control.start("0.12.0"), f.control.start("0.12.0")]);
-      expect(result.map((r) => r.update.phase)).toEqual(["installing", "installing"]);
-      await expect(f.control.start("0.13.0")).rejects.toThrow("already pending");
-    },
-  );
+  it("disables remote npm self-updates so remote hosts never install upstream @codexhost/cli", async () => {
+    const f = await fixture(true);
+    expect((await f.control.status()).updateSupported).toBe(false);
+    await expect(f.control.start("0.12.0")).rejects.toThrow("npm installation");
+    expect(spawn).not.toHaveBeenCalled();
+  });
   it("reports an interrupted updater instead of waiting forever after a service restart", async () => {
     const f = await fixture();
     await mkdir(path.join(f.root, "data"), { recursive: true });
@@ -233,92 +181,4 @@ describe("runtime maintenance", () => {
     await writeFile(path.join(path.dirname(f.runtimePath), "plugins/enabled.json"), '["pi"]');
     expect((await f.control.status()).restartRequired).toBe(true);
   });
-  it.skipIf(process.platform === "win32")(
-    "kills the detached helper when start times out before updaterPid is written",
-    async () => {
-      // A short real deadline instead of a fake clock: start() does real filesystem work before
-      // it arms the deadline, so fake time could run out before the deadline even exists.
-      const f = await fixture(true, 100);
-      const statusPath = path.join(f.root, "data/remote-update.json");
-      const helperPid = 42_424;
-      const kill = vi.spyOn(process, "kill").mockImplementation(((
-        pid: number,
-        signal?: number | string,
-      ) => {
-        if (pid === helperPid) return true;
-        // Preserve liveliness probes used by status().
-        if (signal === 0) return true;
-        return true;
-      }) as typeof process.kill);
-      spawn.mockImplementation(() => {
-        const starter = new EventEmitter() as EventEmitter & { stdout: EventEmitter };
-        starter.stdout = new EventEmitter();
-        // Defer close past the Host attaching listeners (same race the real shell avoids).
-        queueMicrotask(() => {
-          starter.stdout.emit("data", `${helperPid}\n`);
-          queueMicrotask(() => {
-            starter.emit("exit", 0);
-            starter.emit("close", 0);
-          });
-        });
-        return starter;
-      });
-      await expect(f.control.start("0.12.0")).rejects.toThrow("Remote updater did not start");
-      expect(kill).toHaveBeenCalledWith(helperPid);
-      expect(JSON.parse(await readFile(statusPath, "utf8"))).toMatchObject({
-        phase: "failed",
-        error: "Remote updater did not start",
-      });
-      expect(
-        JSON.parse(await readFile(path.join(f.root, "data/remote-update.cancel"), "utf8")),
-      ).toEqual({
-        targetVersion: "0.12.0",
-      });
-      // A late helper write still surfaces through status() after the recorded failure.
-      await writeFile(
-        statusPath,
-        JSON.stringify({
-          phase: "installing",
-          targetVersion: "0.12.0",
-          error: null,
-          updaterPid: helperPid,
-        }),
-      );
-      expect((await f.control.status()).update.phase).toBe("installing");
-      expect(f.control.blocked).toBe(true);
-      kill.mockRestore();
-    },
-    15_000,
-  );
-  it.skipIf(process.platform === "win32")(
-    "still reads helper PID when exit precedes stdout data",
-    async () => {
-      const f = await fixture(true);
-      const statusPath = path.join(f.root, "data/remote-update.json");
-      spawn.mockImplementation(() => {
-        const starter = new EventEmitter() as EventEmitter & { stdout: EventEmitter };
-        starter.stdout = new EventEmitter();
-        queueMicrotask(() => {
-          starter.emit("exit", 0);
-          queueMicrotask(() => {
-            starter.stdout.emit("data", `${process.pid}\n`);
-            starter.emit("close", 0);
-            void writeFile(
-              statusPath,
-              JSON.stringify({
-                phase: "installing",
-                targetVersion: "0.12.0",
-                error: null,
-                updaterPid: process.pid,
-              }),
-            );
-          });
-        });
-        return starter;
-      });
-      await expect(f.control.start("0.12.0")).resolves.toMatchObject({
-        update: { phase: "installing", targetVersion: "0.12.0" },
-      });
-    },
-  );
 });

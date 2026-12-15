@@ -709,15 +709,15 @@ export const en = {
   "remotePeers.ssh.setup.workingDesc":
     "Installation and connection will complete automatically. Keep this dialog open.",
   "remotePeers.ssh.setup.descAdd":
-    "SSH connected, but @codexhost/cli is needed on this host. Installing will continue connecting automatically.",
+    "SSH connected, but CodexHost is needed on this host. Installing will continue connecting automatically.",
   "remotePeers.ssh.setup.descOutdatedAdd":
-    "SSH connected, but the remote @codexhost/cli is outdated. Updating will continue connecting automatically.",
+    "SSH connected, but the remote CodexHost is outdated. Updating will continue connecting automatically.",
   "remotePeers.ssh.setup.descTest":
-    "SSH connected, but @codexhost/cli is needed on this host. Installing will re-verify the connection automatically.",
+    "SSH connected, but CodexHost is needed on this host. Installing will re-verify the connection automatically.",
   "remotePeers.ssh.setup.descOutdatedTest":
-    "SSH connected, but the remote @codexhost/cli is outdated. Updating will re-verify the connection automatically.",
-  "remotePeers.ssh.setup.stepInstall": "Install @codexhost/cli on remote host",
-  "remotePeers.ssh.setup.stepUpdate": "Update @codexhost/cli on remote host",
+    "SSH connected, but the remote CodexHost is outdated. Updating will re-verify the connection automatically.",
+  "remotePeers.ssh.setup.stepInstall": "Install CodexHost on remote host",
+  "remotePeers.ssh.setup.stepUpdate": "Update CodexHost on remote host",
   "remotePeers.ssh.setup.stepConnectAdd": "Connect and add remote host",
   "remotePeers.ssh.setup.stepConnectTest": "Verify connection",
   "remotePeers.ssh.setup.stepDone": "Ready ({version})",
@@ -816,9 +816,13 @@ export const en = {
   "remotePeers.upgrade.unsupported.description":
     "“{name}” could not start an automatic update: {reason}",
   "remotePeers.upgrade.legacy.commandLabel": "Run on the remote host",
-  "remotePeers.upgrade.legacy.npmLabel": "Or upgrade global npm CLI",
+  "remotePeers.upgrade.legacy.windowsLabel":
+    "Download Windows installer (.exe) from GitHub Releases",
+  "remotePeers.upgrade.legacy.npmLabel": "Or download from GitHub Releases",
   "remotePeers.upgrade.legacy.macosHint":
-    "On macOS Desktop, you can also open Settings → Updates directly on that Mac.",
+    "On macOS, you can also download and install the .dmg package directly from xuchangzhen/codex-host Releases.",
+  "remotePeers.upgrade.legacy.windowsHint":
+    "On Windows, download and run codexhost-<version>-windows-x64.exe from xuchangzhen/codex-host Releases on that PC.",
   "remotePeers.upgrade.legacy.copy": "Copy",
   "remotePeers.upgrade.legacy.copied": "Copied",
   "remotePeers.syncMesh.button": "Sync connections",
@@ -2718,15 +2722,15 @@ export const zh: Record<ImportLocaleKey, string> = {
   "remotePeers.ssh.setup.workingTitle": "正在准备远端主机…",
   "remotePeers.ssh.setup.workingDesc": "安装完成后将自动继续，期间请保持窗口开启。",
   "remotePeers.ssh.setup.descAdd":
-    "SSH 登录已通，但远端需要安装 @codexhost/cli。点击安装后将自动继续连接并添加主机。",
+    "SSH 登录已通，但远端需要安装 CodexHost。点击安装后将自动继续连接并添加主机。",
   "remotePeers.ssh.setup.descOutdatedAdd":
-    "SSH 登录已通，但远端 @codexhost/cli 版本过旧。点击更新后将自动继续连接并添加主机。",
+    "SSH 登录已通，但远端 CodexHost 版本过旧。点击更新后将自动继续连接并添加主机。",
   "remotePeers.ssh.setup.descTest":
-    "SSH 登录已通，但远端需要安装 @codexhost/cli。点击安装后将自动重新测试连接。",
+    "SSH 登录已通，但远端需要安装 CodexHost。点击安装后将自动重新测试连接。",
   "remotePeers.ssh.setup.descOutdatedTest":
-    "SSH 登录已通，但远端 @codexhost/cli 版本过旧。点击更新后将自动重新测试连接。",
-  "remotePeers.ssh.setup.stepInstall": "在远端安装 @codexhost/cli",
-  "remotePeers.ssh.setup.stepUpdate": "更新远端 @codexhost/cli",
+    "SSH 登录已通，但远端 CodexHost 版本过旧。点击更新后将自动重新测试连接。",
+  "remotePeers.ssh.setup.stepInstall": "在远端安装 CodexHost",
+  "remotePeers.ssh.setup.stepUpdate": "更新远端 CodexHost",
   "remotePeers.ssh.setup.stepConnectAdd": "自动建立连接并添加主机",
   "remotePeers.ssh.setup.stepConnectTest": "自动重新验证连接",
   "remotePeers.ssh.setup.stepDone": "已就绪（{version}）",
@@ -2821,9 +2825,12 @@ export const zh: Record<ImportLocaleKey, string> = {
   "remotePeers.upgrade.unsupported.title": "暂不支持自动更新",
   "remotePeers.upgrade.unsupported.description": "「{name}」无法自动触发更新：{reason}",
   "remotePeers.upgrade.legacy.commandLabel": "在远端终端执行",
-  "remotePeers.upgrade.legacy.npmLabel": "若通过 npm 全局安装",
+  "remotePeers.upgrade.legacy.windowsLabel": "从 GitHub Releases 下载 Windows 安装包（.exe）",
+  "remotePeers.upgrade.legacy.npmLabel": "或从 GitHub Releases 手动下载",
   "remotePeers.upgrade.legacy.macosHint":
-    "若为 macOS 桌面版，也可直接在该 Mac 的「设置 → 更新」中点击更新。",
+    "若为 macOS，也可直接从 xuchangzhen/codex-host Releases 下载并安装 .dmg 安装包。",
+  "remotePeers.upgrade.legacy.windowsHint":
+    "请在该 Windows 电脑上从 xuchangzhen/codex-host Releases 下载并运行 codexhost-<版本>-windows-x64.exe。",
   "remotePeers.upgrade.legacy.copy": "复制",
   "remotePeers.upgrade.legacy.copied": "已复制",
   "remotePeers.syncMesh.button": "一键互通",

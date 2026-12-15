@@ -1118,51 +1118,64 @@ it(
       new RegExp(`PATH=${basePath.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}\\n`, "u"),
     );
 
-    // 2. Without nvm default alias, skip 18.x and 23.x and pick highest compatible (24.2.0) with paired npm.
+    // 2. Without nvm default alias, skip 18.x and 23.x and pick highest compatible (24.2.0) for legacy handshake.
     rmSync(join(home, ".nvm/alias/default"));
-    const v24Prefix = join(home, ".nvm/versions/node/v24.2.0");
+    const hsRun24 = spawnSync("/bin/sh", ["-c", handshakeCmd], {
+      env: { HOME: home, PATH: basePath },
+      encoding: "utf8",
+    });
+    assert.equal(hsRun24.status, 0, hsRun24.stderr);
+    assert.match(hsRun24.stdout, /INTERPRETER=24/u);
+
+    // 3. SSH remote install downloads our verified self-hosted Linux installer (never npm @codexhost/cli).
+    const stubBin = join(root, "stub-bin");
+    mkdirSync(stubBin, { recursive: true });
+    writeExecutable(join(stubBin, "uname"), '#!/bin/sh\necho "Linux"\n');
     writeExecutable(
-      join(v24Prefix, "bin/npm"),
+      join(stubBin, "curl"),
       [
         "#!/bin/sh",
-        'if [ "$1" = "prefix" ] && [ "$2" = "-g" ]; then echo "' + v24Prefix + '"; exit 0; fi',
-        'if [ "$1" = "install" ] && [ "$2" = "-g" ] && [ "$3" = "--include=optional" ]; then',
-        '  printf "#!/usr/bin/env node\\n// installed %s\\n" "$4" > "' +
-          join(v24Prefix, "bin/codexhost") +
-          '"',
-        '  chmod +x "' + join(v24Prefix, "bin/codexhost") + '"',
-        "  exit 0",
-        "fi",
-        "exit 1",
+        'url=""',
+        'for arg in "$@"; do url="$arg"; done',
+        'printf "%s\\n" "$url" >> "$HOME/curl-urls.log"',
+        "cat <<'EOF'",
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        'mkdir -p "$HOME/.local/bin"',
+        'ver="1.0.0"',
+        'if [ "${1:-}" = "--version" ] && [ -n "${2:-}" ]; then ver="$2"; fi',
+        'cat > "$HOME/.local/bin/codexhost" <<BIN',
+        "#!/bin/sh",
+        'if [ "\\$1" = "--version" ]; then echo "$ver"; exit 0; fi',
+        'if [ "${BROKEN_REMOTE_BIN:-0}" = "1" ]; then echo "codexhost: broken native launcher" >&2; exit 1; fi',
+        "exit 0",
+        "BIN",
+        'chmod +x "$HOME/.local/bin/codexhost"',
+        "EOF",
       ].join("\n") + "\n",
     );
 
-    const installCmd = buildRemoteInstallCommand("0.33.0");
+    const installCmd = buildRemoteInstallCommand("1.0.0");
+    assert.ok(!installCmd.includes("@codexhost/cli"));
+    assert.ok(!installCmd.includes("npm install"));
     const installRun = spawnSync("/bin/sh", ["-c", installCmd], {
-      env: { HOME: home, PATH: basePath },
+      env: { HOME: home, PATH: `${stubBin}:${basePath}` },
       encoding: "utf8",
     });
     assert.equal(installRun.status, 0, installRun.stderr);
-    assert.match(installRun.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__=0\.33\.0-24/u);
-
-    // 3. Do not swallow post-install native launcher failure even if `--version` exits 0.
-    writeExecutable(
-      join(v24Prefix, "bin/node"),
-      [
-        "#!/bin/sh",
-        'if [ "$1" = "-v" ]; then echo "v24.2.0"; exit 0; fi',
-        "shift",
-        'if [ "$1" = "--version" ]; then echo "0.33.0-24"; exit 0; fi',
-        "echo \"codexhost: missing optional platform package '@codexhost/cli-linux-x64'.\" >&2",
-        "exit 1",
-      ].join("\n") + "\n",
+    assert.match(installRun.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__=1\.0\.0/u);
+    assert.equal(
+      readFileSync(join(home, "curl-urls.log"), "utf8").trim(),
+      "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh",
     );
+
+    // 4. Do not swallow post-install native launcher failure even if `--version` exits 0.
     const brokenInstallRun = spawnSync("/bin/sh", ["-c", installCmd], {
-      env: { HOME: home, PATH: basePath },
+      env: { HOME: home, PATH: `${stubBin}:${basePath}`, BROKEN_REMOTE_BIN: "1" },
       encoding: "utf8",
     });
     assert.notEqual(brokenInstallRun.status, 0);
-    assert.match(brokenInstallRun.stderr, /missing optional platform package/u);
+    assert.match(brokenInstallRun.stderr, /broken native launcher/u);
     assert.doesNotMatch(brokenInstallRun.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__/u);
   },
 );

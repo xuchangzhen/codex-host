@@ -897,12 +897,13 @@ const ENGLISH_MESSAGES: RendererSettingsMessages = Object.freeze({
   updateWaitingForRegistry:
     "This version is released, but your npm registry does not have it yet. Try again later.",
   updateRetry: "Retry",
-  updateManualNpmDescription: "To update manually, quit codexhost and run this command:",
+  updateManualNpmDescription:
+    "Automatic npm updates are disabled in this build. Download and install the latest release from GitHub Releases instead:",
   updateWindowsInstallerDescription:
     "To update manually, download and run the installer for this system.",
   updateManualTitle: "Manual update",
   updateManualFallbackDescription:
-    "The automatic update did not complete. Run this command in a terminal instead, then quit Codex and relaunch it with codexhost.",
+    "The automatic update did not complete. Download and install the latest release from GitHub Releases instead, then quit Codex and relaunch it with codexhost.",
   updateCopyCommand: "Copy",
   updateCommandCopied: "Copied",
   updateCopyFailed: "Copy failed",
@@ -1278,11 +1279,11 @@ const CHINESE_MESSAGES: RendererSettingsMessages = Object.freeze({
   updateWaitingForRegistry: "新版本已发布，你使用的 npm 源还没有同步，同步后即可更新，请稍后再试。",
   updateRetry: "重试",
   updateManualNpmDescription:
-    "如需手动更新，请在终端运行以下命令。更新完成后，请退出 Codex 并通过 codexhost 重新启动。",
+    "本自有构建已停用 npm 自动更新，请改为从 GitHub Releases 下载并安装对应平台安装包：",
   updateWindowsInstallerDescription: "如需手动更新，请下载并运行适用于当前系统的安装包。",
   updateManualTitle: "手动更新",
   updateManualFallbackDescription:
-    "自动更新未能完成，请改用下列命令在终端手动更新。完成后请退出 Codex 并通过 codexhost 重新启动。",
+    "自动更新未能完成，请改为从 GitHub Releases 下载并安装最新版本。完成后请退出 Codex 并通过 codexhost 重新启动。",
   updateCopyCommand: "复制",
   updateCommandCopied: "已复制",
   updateCopyFailed: "复制失败",

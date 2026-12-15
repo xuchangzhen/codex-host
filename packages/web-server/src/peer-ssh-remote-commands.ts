@@ -240,6 +240,8 @@ export function buildRemoteHandshakeCommand(remoteDataDir?: string): string {
     'if [ -z "$_ch_bin" ]; then',
     "  for _ch_b in \\",
     '    "$HOME/.local/bin/codexhost" \\',
+    '    "/Applications/codexhost.app/Contents/MacOS/codexhost" \\',
+    '    "$HOME/Applications/codexhost.app/Contents/MacOS/codexhost" \\',
     '    "$HOME/.npm-global/bin/codexhost" \\',
     '    "/usr/local/bin/codexhost" \\',
     '    "/opt/homebrew/bin/codexhost" \\',
@@ -321,77 +323,85 @@ export function buildRemoteHandshakeCommand(remoteDataDir?: string): string {
   return remoteDataDir ? wrapPosixSh(script, [remoteDataDir]) : wrapPosixSh(script);
 }
 
+const SELF_HOSTED_LINUX_INSTALL_SCRIPT_URL =
+  "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh";
+const SELF_HOSTED_MACOS_INSTALL_SCRIPT_URL =
+  "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-macos.sh";
+
+const SELF_HOSTED_SSH_INSTALL_SNIPPET = [
+  '_ch_ver="${1:-}"',
+  'if [ "$_ch_ver" = "latest" ]; then _ch_ver=""; fi',
+  '_ch_os=$(uname -s 2>/dev/null || echo "")',
+  "command -v curl >/dev/null 2>&1 || { echo 'curl is required on the remote host to install CodexHost' >&2; exit 127; }",
+  "command -v bash >/dev/null 2>&1 || { echo 'bash is required on the remote host to install CodexHost' >&2; exit 127; }",
+  'case "$_ch_os" in',
+  "  Linux)",
+  '    if [ -n "$_ch_ver" ]; then',
+  `      curl -fsSL "${SELF_HOSTED_LINUX_INSTALL_SCRIPT_URL}" | bash -s -- --version "$_ch_ver" || exit $?`,
+  "    else",
+  `      curl -fsSL "${SELF_HOSTED_LINUX_INSTALL_SCRIPT_URL}" | bash || exit $?`,
+  "    fi",
+  '    _ch_bin=""',
+  '    if [ -x "$HOME/.local/bin/codexhost" ]; then',
+  '      _ch_bin="$HOME/.local/bin/codexhost"',
+  "    else",
+  "      _ch_bin=$(command -v codexhost 2>/dev/null || true)",
+  "    fi",
+  "    ;;",
+  "  Darwin)",
+  '    if [ -n "$_ch_ver" ]; then',
+  `      CODEXHOST_VERSION="$_ch_ver" bash -c 'curl -fsSL "${SELF_HOSTED_MACOS_INSTALL_SCRIPT_URL}" | bash' || exit $?`,
+  "    else",
+  `      curl -fsSL "${SELF_HOSTED_MACOS_INSTALL_SCRIPT_URL}" | bash || exit $?`,
+  "    fi",
+  '    _ch_bin=""',
+  '    if [ -n "${CODEXHOST_INSTALL_DIR:-}" ] && [ -x "${CODEXHOST_INSTALL_DIR}/codexhost.app/Contents/MacOS/codexhost" ]; then',
+  '      _ch_bin="${CODEXHOST_INSTALL_DIR}/codexhost.app/Contents/MacOS/codexhost"',
+  "    fi",
+  '    if [ -z "$_ch_bin" ]; then',
+  '      for _ch_c in "/Applications/codexhost.app/Contents/MacOS/codexhost" "$HOME/Applications/codexhost.app/Contents/MacOS/codexhost" "$HOME/.local/bin/codexhost"; do',
+  '        if [ -x "$_ch_c" ]; then',
+  '          _ch_bin="$_ch_c"',
+  "          break",
+  "        fi",
+  "      done",
+  "    fi",
+  '    if [ -z "$_ch_bin" ]; then',
+  "      _ch_bin=$(command -v codexhost 2>/dev/null || true)",
+  "    fi",
+  "    ;;",
+  "  *)",
+  '    echo "Unsupported remote OS for SSH install: $_ch_os" >&2',
+  "    exit 1",
+  "    ;;",
+  "esac",
+  'if [ -z "$_ch_bin" ]; then',
+  "  exit 1",
+  "fi",
+].join("\n");
+
 export function buildRemoteInstallCommand(version?: string): string {
-  const pkgSpec = version ? `@codexhost/cli@${version}` : "@codexhost/cli";
+  const targetVersion = version && version !== "latest" ? version : "";
   const script = [
-    REMOTE_NODE_HELPERS,
-    "if ! _ch_select_node 1; then",
-    '  if [ "$_ch_has_compat_node" != "1" ] && [ -n "$_ch_max_seen_ver" ]; then',
-    `    printf "${SSH_NODE_UNSUPPORTED_MARKER}%s\\n" "$_ch_max_seen_ver"`,
-    "    exit 1",
-    "  fi",
-    `  printf "${SSH_NPM_MISSING_MARKER}\\n"`,
-    "  exit 127",
-    "fi",
-    '_ch_ndir=$(dirname "$_ch_node")',
-    'PATH="$_ch_ndir:$PATH" "$_ch_npm" install -g --include=optional "$1" || exit $?',
-    '_ch_bin=""',
-    '_ch_prefix=$(PATH="$_ch_ndir:$PATH" "$_ch_npm" prefix -g 2>/dev/null || true)',
-    'if [ -n "$_ch_prefix" ] && [ -x "$_ch_prefix/bin/codexhost" ]; then',
-    '  _ch_bin="$_ch_prefix/bin/codexhost"',
-    'elif [ -x "$_ch_ndir/codexhost" ]; then',
-    '  _ch_bin="$_ch_ndir/codexhost"',
-    "else",
-    "  _ch_bin=$(command -v codexhost 2>/dev/null || true)",
-    "fi",
-    'if [ -z "$_ch_bin" ]; then',
-    "  exit 1",
-    "fi",
-    'if _ch_is_node_script "$_ch_bin"; then',
-    '  "$_ch_node" "$_ch_bin" web ssh-handshake --help >/dev/null || exit $?',
-    '  _ch_ver_out=$("$_ch_node" "$_ch_bin" --version) || exit $?',
-    "else",
-    '  "$_ch_bin" web ssh-handshake --help >/dev/null || exit $?',
-    '  _ch_ver_out=$("$_ch_bin" --version) || exit $?',
-    "fi",
+    SELF_HOSTED_SSH_INSTALL_SNIPPET,
+    '"$_ch_bin" web ssh-handshake --help >/dev/null || exit $?',
+    '_ch_ver_out=$("$_ch_bin" --version) || exit $?',
     '_ch_ver_line=$(printf "%s\\n" "$_ch_ver_out" | head -n 1)',
     `printf "${SSH_INSTALL_VERSION_MARKER}%s\\n" "$_ch_ver_line"`,
   ].join("\n");
 
-  return wrapPosixSh(script, [pkgSpec]);
+  return wrapPosixSh(script, [targetVersion]);
 }
 
 /**
- * Upgrade `@codexhost/cli` globally on an SSH-managed remote host and restart its
- * background Web + Host services via the newly installed binary (`codexhost web --background`).
+ * Upgrade CodexHost on an SSH-managed remote host from our verified self-hosted GitHub Releases
+ * (`xuchangzhen/codex-host`) and restart its background Web + Host services via
+ * `codexhost web --background`.
  */
 export function buildRemoteUpgradeCommand(version?: string, remoteDataDir?: string): string {
-  const pkgSpec =
-    version && version !== "latest" ? `@codexhost/cli@${version}` : "@codexhost/cli@latest";
+  const targetVersion = version && version !== "latest" ? version : "";
   const script = [
-    REMOTE_NODE_HELPERS,
-    "if ! _ch_select_node 1; then",
-    '  if [ "$_ch_has_compat_node" != "1" ] && [ -n "$_ch_max_seen_ver" ]; then',
-    `    printf "${SSH_NODE_UNSUPPORTED_MARKER}%s\\n" "$_ch_max_seen_ver"`,
-    "    exit 1",
-    "  fi",
-    `  printf "${SSH_NPM_MISSING_MARKER}\\n"`,
-    "  exit 127",
-    "fi",
-    '_ch_ndir=$(dirname "$_ch_node")',
-    'PATH="$_ch_ndir:$PATH" "$_ch_npm" install -g --include=optional "$1" || exit $?',
-    '_ch_bin=""',
-    '_ch_prefix=$(PATH="$_ch_ndir:$PATH" "$_ch_npm" prefix -g 2>/dev/null || true)',
-    'if [ -n "$_ch_prefix" ] && [ -x "$_ch_prefix/bin/codexhost" ]; then',
-    '  _ch_bin="$_ch_prefix/bin/codexhost"',
-    'elif [ -x "$_ch_ndir/codexhost" ]; then',
-    '  _ch_bin="$_ch_ndir/codexhost"',
-    "else",
-    "  _ch_bin=$(command -v codexhost 2>/dev/null || true)",
-    "fi",
-    'if [ -z "$_ch_bin" ]; then',
-    "  exit 1",
-    "fi",
+    SELF_HOSTED_SSH_INSTALL_SNIPPET,
     '_ch_data="${2:-}"',
     'if [ -n "$_ch_data" ]; then',
     '  case "$_ch_data" in',
@@ -399,20 +409,11 @@ export function buildRemoteUpgradeCommand(version?: string, remoteDataDir?: stri
     '    *) mkdir -p -- "$_ch_data" && _ch_data=$(CDPATH= cd -- "$_ch_data" && pwd) || exit $? ;;',
     "  esac",
     "fi",
-    'if _ch_is_node_script "$_ch_bin"; then',
-    '  _ch_ver_out=$("$_ch_node" "$_ch_bin" --version) || exit $?',
-    '  if [ -n "$_ch_data" ]; then',
-    '    "$_ch_node" "$_ch_bin" web --background --data "$_ch_data" || exit $?',
-    "  else",
-    '    "$_ch_node" "$_ch_bin" web --background || exit $?',
-    "  fi",
+    '_ch_ver_out=$("$_ch_bin" --version) || exit $?',
+    'if [ -n "$_ch_data" ]; then',
+    '  "$_ch_bin" web --background --data "$_ch_data" || exit $?',
     "else",
-    '  _ch_ver_out=$("$_ch_bin" --version) || exit $?',
-    '  if [ -n "$_ch_data" ]; then',
-    '    "$_ch_bin" web --background --data "$_ch_data" || exit $?',
-    "  else",
-    '    "$_ch_bin" web --background || exit $?',
-    "  fi",
+    '  "$_ch_bin" web --background || exit $?',
     "fi",
     '_ch_ver_line=$(printf "%s\\n" "$_ch_ver_out" | head -n 1)',
     `printf "${SSH_INSTALL_VERSION_MARKER}%s\\n" "$_ch_ver_line"`,
@@ -420,6 +421,6 @@ export function buildRemoteUpgradeCommand(version?: string, remoteDataDir?: stri
   ].join("\n");
 
   return remoteDataDir
-    ? wrapPosixSh(script, [pkgSpec, remoteDataDir])
-    : wrapPosixSh(script, [pkgSpec]);
+    ? wrapPosixSh(script, [targetVersion, remoteDataDir])
+    : wrapPosixSh(script, [targetVersion]);
 }

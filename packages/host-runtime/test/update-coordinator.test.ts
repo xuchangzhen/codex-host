@@ -168,12 +168,63 @@ async function macFixture(): Promise<{
   return { root, hostRuntimePath, environment };
 }
 
+async function windowsFixture(): Promise<{
+  root: string;
+  hostRuntimePath: string;
+  environment: NodeJS.ProcessEnv;
+}> {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codexhost-host-win-update-"));
+  roots.push(root);
+  const installRoot = path.join(root, "installed");
+  const hostRuntimePath = path.join(installRoot, "app", "host-runtime.mjs");
+  const environment = {
+    HOME: path.join(root, "home"),
+    LOCALAPPDATA: path.join(root, "local-app-data"),
+    CODEXHOST_LAUNCHER_PID: "4321",
+    CODEXHOST_LAUNCHER_EXECUTABLE: path.join(root, "codexhost.exe"),
+    CODEXHOST_RUNTIME_DESCRIPTOR_PATH: path.join(root, "runtime", "desktop-runtime-v1.json"),
+    CODEXHOST_CONTROL_PORT: "43124",
+    CODEXHOST_CONTROL_NONCE: "0123456789abcdef0123456789abcdef",
+  };
+  await Promise.all([
+    file(hostRuntimePath),
+    file(path.join(installRoot, "libexec", "codexhost-updater.exe")),
+    file(environment.CODEXHOST_LAUNCHER_EXECUTABLE),
+    file(
+      path.join(installRoot, "app", "codexhost-distribution.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        version: "1.2.2",
+        distribution: "installer",
+        target: "windows-x64",
+      }),
+    ),
+  ]);
+  return { root, hostRuntimePath, environment };
+}
+
+const MACOS_DMG_BYTES = Buffer.from("macos-dmg-release-fixture");
+const WINDOWS_EXE_BYTES = Buffer.from("windows-exe-release-fixture");
+
 function release(version = "1.2.3"): CodexhostLatestRelease {
   return {
     version,
     releaseNotes: `Release ${version}`,
     releaseNotesUrl: `https://github.com/xuchangzhen/codex-host/releases/tag/v${version}`,
-    assets: [],
+    assets: [
+      {
+        name: `codexhost-${version}-macos-arm64.dmg`,
+        downloadUrl: `https://github.com/xuchangzhen/codex-host/releases/download/v${version}/codexhost-${version}-macos-arm64.dmg`,
+        digest: `sha256:${digest(MACOS_DMG_BYTES)}`,
+        size: MACOS_DMG_BYTES.length,
+      },
+      {
+        name: `codexhost-${version}-windows-x64.exe`,
+        downloadUrl: `https://github.com/xuchangzhen/codex-host/releases/download/v${version}/codexhost-${version}-windows-x64.exe`,
+        digest: `sha256:${digest(WINDOWS_EXE_BYTES)}`,
+        size: WINDOWS_EXE_BYTES.length,
+      },
+    ],
   };
 }
 
@@ -181,7 +232,7 @@ describe("Host update coordinator", () => {
   it.each([true, false])(
     "prefers gh and only falls back when needed (CLI available: %s)",
     async (available) => {
-      const fixture = await npmFixture();
+      const fixture = await macFixture();
       discovery.cli.mockResolvedValue(available ? release() : null);
       discovery.http.mockResolvedValue(release());
       const coordinator = createHostUpdateCoordinator({
@@ -204,26 +255,8 @@ describe("Host update coordinator", () => {
     },
   );
 
-  it.each([
-    [
-      "waits for an npm registry that has not synced the release",
-      async () => false,
-      { updateAvailable: true, installationAvailable: false, error: null },
-    ],
-    [
-      "reports an npm registry it cannot query",
-      async () => {
-        throw new Error("Could not query the npm registry: npm error code ENOTFOUND");
-      },
-      {
-        updateAvailable: true,
-        installationAvailable: false,
-        error: "Could not query the npm registry: npm error code ENOTFOUND",
-      },
-    ],
-  ])("%s", async (_case, installable, expected) => {
+  it("disables automatic npm updates and refuses start without querying upstream @codexhost/cli", async () => {
     const fixture = await npmFixture();
-    npmRegistry.installable.mockImplementationOnce(installable);
     const coordinator = createHostUpdateCoordinator({
       ...fixture,
       platform: "darwin",
@@ -231,15 +264,15 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => release(),
     });
     await expect(coordinator.check()).resolves.toMatchObject({
+      currentVersion: "1.2.2",
+      installation: "npm",
       latestVersion: "1.2.3",
-      ...expected,
+      updateAvailable: true,
+      installationAvailable: false,
+      error: expect.stringContaining("Automatic npm updates are disabled"),
     });
-    expect(npmRegistry.installable).toHaveBeenCalledWith({
-      nodePath: fixture.environment.CODEXHOST_NPM_NODE_PATH,
-      npmCliPath: fixture.environment.CODEXHOST_NPM_CLI_PATH,
-      packageRoot: fixture.environment.CODEXHOST_NPM_PACKAGE_ROOT,
-      version: "1.2.3",
-    });
+    expect(npmRegistry.installable).not.toHaveBeenCalled();
+    await expect(coordinator.start()).rejects.toThrow("Automatic npm updates are disabled");
   });
 
   it("does not fall back to upstream npm registry or CNB when GitHub Release discovery fails", async () => {
@@ -313,7 +346,7 @@ describe("Host update coordinator", () => {
   });
 
   it("coalesces concurrent check() calls into a single in-flight discovery and respects shared abort signals", async () => {
-    const fixture = await npmFixture();
+    const fixture = await macFixture();
     const firstGate = Promise.withResolvers<CodexhostLatestRelease | null>();
     let cliSignal: AbortSignal | undefined;
     discovery.cli
@@ -357,17 +390,23 @@ describe("Host update coordinator", () => {
   });
 
   it("hands a macOS update to Launcher without starting the Helper", async () => {
-    const fixture = await npmFixture();
-    const platformDownload = Promise.withResolvers<undefined>();
+    const fixture = await macFixture();
+    const downloadGate = Promise.withResolvers<undefined>();
     const spawnUpdater = vi.fn(() => ({ pid: 777 }) as unknown as ChildProcess);
     const manager = createBackgroundUpdateManager({
       platform: "darwin",
       randomId: () => "one",
       spawnUpdater,
       now: () => 10_000,
-      prefetchNpm: async (_target, report) => {
-        await report({ completed: 1, total: 2 });
-        await platformDownload.promise;
+      download: async (_source, destination, onProgress) => {
+        await onProgress?.({ downloadedBytes: 1, totalBytes: MACOS_DMG_BYTES.length });
+        await downloadGate.promise;
+        await writeFile(destination, MACOS_DMG_BYTES, { flag: "wx", mode: 0o600 });
+        await onProgress?.({
+          downloadedBytes: MACOS_DMG_BYTES.length,
+          totalBytes: MACOS_DMG_BYTES.length,
+        });
+        return { bytes: MACOS_DMG_BYTES.length, finalUrl: "https://downloads.example.test/dmg" };
       },
     });
     const coordinator = createHostUpdateCoordinator({
@@ -381,27 +420,28 @@ describe("Host update coordinator", () => {
 
     await expect(coordinator.check()).resolves.toMatchObject({
       currentVersion: "1.2.2",
-      installation: "npm",
+      installation: "macos-dmg",
       latestVersion: "1.2.3",
       updateAvailable: true,
       installationAvailable: true,
     });
     await expect(coordinator.start()).resolves.toMatchObject({
-      status: { version: "1.2.3", installation: "npm", phase: "downloading" },
+      status: { version: "1.2.3", installation: "macos-dmg", phase: "downloading" },
     });
     try {
       await vi.waitFor(async () =>
         expect((await coordinator.status()).status).toMatchObject({
           phase: "downloading",
-          npmDownload: { completed: 1, total: 2 },
+          downloadedBytes: 1,
+          totalBytes: MACOS_DMG_BYTES.length,
         }),
       );
       // A second request joins the operation in progress.
       await expect(coordinator.start()).resolves.toMatchObject({
-        status: { version: "1.2.3", installation: "npm", phase: "downloading" },
+        status: { version: "1.2.3", installation: "macos-dmg", phase: "downloading" },
       });
     } finally {
-      platformDownload.resolve(undefined);
+      downloadGate.resolve(undefined);
     }
     const home = fixture.environment.HOME;
     if (!home) throw new Error("fixture HOME is missing");
@@ -422,13 +462,20 @@ describe("Host update coordinator", () => {
   });
 
   it("hands a Windows update to Launcher instead of starting the Helper in the Host Job", async () => {
-    const fixture = await npmFixture("win32");
+    const fixture = await windowsFixture();
     const spawnUpdater = vi.fn(() => ({ pid: 777 }) as unknown as ChildProcess);
     const manager = createBackgroundUpdateManager({
       platform: "win32",
       randomId: () => "one",
       spawnUpdater,
       now: () => 10_000,
+      download: async (_source, destination) => {
+        await writeFile(destination, WINDOWS_EXE_BYTES, { flag: "wx", mode: 0o600 });
+        return {
+          bytes: WINDOWS_EXE_BYTES.length,
+          finalUrl: "https://downloads.example.test/windows.exe",
+        };
+      },
     });
     const coordinator = createHostUpdateCoordinator({
       hostRuntimePath: fixture.hostRuntimePath,
@@ -440,7 +487,7 @@ describe("Host update coordinator", () => {
     });
 
     await expect(coordinator.start()).resolves.toMatchObject({
-      status: { version: "1.2.3", installation: "npm", phase: "downloading" },
+      status: { version: "1.2.3", installation: "windows-installer", phase: "downloading" },
     });
     const localAppData = fixture.environment.LOCALAPPDATA;
     if (!localAppData) throw new Error("fixture LOCALAPPDATA is missing");

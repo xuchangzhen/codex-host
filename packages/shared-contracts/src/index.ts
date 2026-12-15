@@ -721,6 +721,7 @@ export {
   type RemotePeerUpgradePhase,
 } from "./remote-peers-pure.js";
 export {
+  SELF_HOSTED_UPDATE_CHANNEL,
   REMOTE_PEER_USAGE_FORWARDED_METHODS,
   remotePeerIdSchema,
   remotePeerNodeIdSchema,

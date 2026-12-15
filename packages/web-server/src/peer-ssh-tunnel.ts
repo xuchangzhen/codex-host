@@ -1,6 +1,6 @@
 /**
  * Managed SSH Peer transport: remote handshake, optional dedicated ed25519 key installation,
- * one-click remote `@codexhost/cli` installation, and supervised `-L` local port forwarding.
+ * one-click remote CodexHost installation from self-hosted releases, and supervised `-L` local port forwarding.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -445,7 +445,7 @@ export function classifySshExecFailure(
     return {
       codexhostInstalled: false,
       errorCode: "remote/ssh-failed",
-      error: `Remote Node.js ${unsupportedNodeVersion} is not supported; @codexhost/cli requires Node.js 22.19.0 or later, except 23.x.`,
+      error: `Remote Node.js ${unsupportedNodeVersion} is not supported; legacy Node-based CodexHost installs require Node.js 22.19.0 or later, except 23.x.`,
     };
   }
   const brokenPlatformPackage =
@@ -799,7 +799,7 @@ export function removeSshKeyFiles(keyPath: string | undefined): void {
   }
 }
 
-/** Install `@codexhost/cli` globally on the remote host over SSH without modifying shell profiles. */
+/** Install CodexHost on the remote host over SSH from our verified self-hosted GitHub Releases. */
 export async function installRemoteCodexhost(
   config: c.RemotePeerSshConfig,
   options: SshRuntimeOverrides & {
@@ -845,7 +845,7 @@ export async function installRemoteCodexhost(
     if (result.stdout.includes(SSH_NPM_MISSING_MARKER)) {
       return {
         ok: false,
-        message: "Node.js and npm are required on the remote host to install @codexhost/cli",
+        message: "curl and bash are required on the remote host to install CodexHost",
       };
     }
     if (result.spawnError || result.code !== 0) {
@@ -862,8 +862,8 @@ export async function installRemoteCodexhost(
       ok: true,
       ...(installedVersion !== undefined ? { version: installedVersion } : {}),
       message: installedVersion
-        ? `Installed @codexhost/cli (${installedVersion})`
-        : "Installed @codexhost/cli",
+        ? `Installed CodexHost (${installedVersion})`
+        : "Installed CodexHost",
     };
   } finally {
     askpassSession.close();
@@ -879,8 +879,9 @@ export interface SshUpgradeResult {
 }
 
 /**
- * Upgrade `@codexhost/cli` globally on an existing SSH-managed remote host and restart
- * its background Web + Host services cleanly via `codexhost web --background`.
+ * Upgrade CodexHost on an existing SSH-managed remote host from our verified self-hosted GitHub
+ * Releases (`xuchangzhen/codex-host`) and restart its background Web + Host services cleanly via
+ * `codexhost web --background`.
  */
 export async function upgradeRemoteCodexhost(
   config: c.RemotePeerSshConfig,
@@ -939,17 +940,17 @@ export async function upgradeRemoteCodexhost(
       return {
         ok: false,
         errorCode: "remote/ssh-npm-missing",
-        message: "Node.js and npm are required on the remote host to upgrade @codexhost/cli",
+        message: "curl and bash are required on the remote host to upgrade CodexHost",
       };
     }
     if (result.spawnError || result.code !== 0) {
       const combined = `${result.stdout}\n${result.stderr}`;
-      if (/EACCES|EPERM|permission denied.*npm/iu.test(combined)) {
+      if (/EACCES|EPERM|permission denied/iu.test(combined)) {
         return {
           ok: false,
           errorCode: "remote/ssh-permission-denied",
           message:
-            "Permission denied upgrading @codexhost/cli globally on the remote host; run `codexhost update` or `npm install -g @codexhost/cli@latest` manually on that machine.",
+            "Permission denied upgrading CodexHost on the remote host; install from https://github.com/xuchangzhen/codex-host/releases/latest manually on that machine.",
         };
       }
       const failure = classifySshExecFailure(result, {
@@ -966,9 +967,7 @@ export async function upgradeRemoteCodexhost(
       ok: true,
       ...(installedVersion !== undefined ? { version: installedVersion } : {}),
       restarted,
-      message: installedVersion
-        ? `Upgraded @codexhost/cli (${installedVersion})`
-        : "Upgraded @codexhost/cli",
+      message: installedVersion ? `Upgraded CodexHost (${installedVersion})` : "Upgraded CodexHost",
     };
   } finally {
     askpassSession?.close();

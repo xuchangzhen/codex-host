@@ -414,4 +414,71 @@ describe.skipIf(process.platform === "win32")("scripts/install-macos.sh", () => 
       expect(url).not.toContain("cnb.cool");
     }
   });
+
+  it("refuses download when expected SHA-256 checksum is missing or invalid", async () => {
+    const root = await makeTempWorkspace();
+    const dmgName = "codexhost-1.0.0-macos-arm64.dmg";
+    const dmgPath = path.join(root, dmgName);
+
+    const { binDir, logFile } = await createCurlStub(root, {
+      [`https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/${dmgName}`]: {
+        ok: true,
+        body: "unverified-dmg-bytes",
+      },
+    });
+
+    const result = runInstallerSnippet(
+      `
+      source "${INSTALL_SCRIPT}"
+      download_and_verify_dmg "v1.0.0" "${dmgName}" "${dmgPath}" ""
+      `,
+      { binDir },
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("SHA-256");
+    expect(existsSync(dmgPath)).toBe(false);
+    expect((await readFile(logFile, "utf8")).trim()).toBe("");
+  });
+
+  it("stops installation in main when release metadata cannot provide a SHA-256 checksum", async () => {
+    const root = await makeTempWorkspace();
+    const installDir = path.join(root, "Applications");
+    const dmgName = "codexhost-1.0.0-macos-arm64.dmg";
+
+    const { binDir, logFile } = await createCurlStub(root, {
+      "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest": {
+        ok: true,
+        body: '{"tag_name":"v1.0.0"}',
+      },
+      [`https://github.com/xuchangzhen/codex-host/releases/download/v1.0.0/${dmgName}`]: {
+        ok: true,
+        body: "unverified-dmg-bytes",
+      },
+    });
+
+    const unamePath = path.join(binDir, "uname");
+    await writeFile(
+      unamePath,
+      '#!/usr/bin/env bash\nif [[ "${1:-}" == "-m" ]]; then echo arm64; else echo Darwin; fi\n',
+      "utf8",
+    );
+    await chmodAsync(unamePath, 0o755);
+
+    const result = spawnSync(BASH_BIN, [INSTALL_SCRIPT], {
+      env: {
+        ...process.env,
+        CODEXHOST_INSTALL_DIR: installDir,
+        PATH: `${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      },
+      encoding: "utf8",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("SHA-256");
+    expect(existsSync(path.join(installDir, "codexhost.app"))).toBe(false);
+
+    const requests = (await readFile(logFile, "utf8")).trim().split("\n");
+    expect(requests.some((url) => url.endsWith(".dmg"))).toBe(false);
+  });
 });
