@@ -86,6 +86,8 @@ describe("platform packagers", () => {
     expect(workflow).not.toContain("types: [published]");
     expect(workflow).toContain("Resolve release metadata");
     expect(workflow).toContain("local_macos_arm64:");
+    expect(workflow).toContain("skip_android:");
+    expect(workflow).toContain("inputs.skip_android && needs.android-apk.result == 'skipped'");
     expect(workflow).toContain("matrix.target == 'macos-arm64' && inputs.local_macos_arm64");
     expect(workflow).toContain(
       'fromJSON(\'["self-hosted","codexhost-local-release-arm64"]\') || matrix.runner',

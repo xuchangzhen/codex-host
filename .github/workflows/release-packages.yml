@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      skip_android:
+        description: "Skip the optional Android APK for this release"
+        required: false
+        default: false
+        type: boolean
 
       source_run:
         description: "Recovery only: original tag push run containing Windows and Linux packages"
@@ -378,7 +383,7 @@ jobs:
   android-apk:
     name: Build Signed Android APK
     if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
+      !cancelled() && !inputs.skip_android && needs.prepare.result == 'success' &&
       needs.prepare.outputs.npm_tag != 'test'
     needs: [prepare]
     runs-on: ubuntu-latest
@@ -736,7 +741,7 @@ jobs:
     name: Publish GitHub Release
     if: >-
       !cancelled() && needs.prepare.result == 'success' && (needs.package.result == 'success' || needs.local-packages.result == 'success') &&
-      needs.android-apk.result == 'success' && needs.relay-v2-binaries.result == 'success' &&
+      (needs.android-apk.result == 'success' || (inputs.skip_android && needs.android-apk.result == 'skipped')) && needs.relay-v2-binaries.result == 'success' &&
       needs.prepare.outputs.npm_tag != 'test' &&
       (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped')
     needs: [prepare, package, local-packages, android-apk, relay-v2-binaries, publish-npm]
