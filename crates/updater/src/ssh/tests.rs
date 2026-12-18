@@ -12,10 +12,14 @@ fn executable(path: &std::path::Path, source: &str) {
 fn missing_tools_report_specific_failures_before_installation_or_service_changes() {
     let root = std::env::temp_dir().join(format!("codexhost-ssh-missing-{}", std::process::id()));
     for (action, missing, expected) in [
+        ("install", "node", 45),
+        ("install", "codex", 57),
+        ("install", "curl", 56),
         ("restart", "node", 45),
         ("restart", "codexhost", 58),
         ("repair", "node", 45),
         ("repair", "codexhost", 58),
+        ("update", "node", 45),
     ] {
         let home = root.join(format!("{action}-{missing}"));
         let bin = home.join("bin");
@@ -34,7 +38,7 @@ fn missing_tools_report_specific_failures_before_installation_or_service_changes
                 .unwrap();
             std::os::unix::fs::symlink(source, bin.join(tool)).unwrap();
         }
-        for tool in ["node", "npm", "codex", "codexhost"] {
+        for tool in ["node", "npm", "codex", "codexhost", "curl"] {
             if tool != missing {
                 let source = if tool == "node" {
                     "#!/bin/sh\nexit 0\n"
@@ -751,19 +755,29 @@ fn takes_over_a_lock_left_by_an_interrupted_run() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
-fn install_and_update_refuse_upstream_npm_installation_over_ssh() {
+fn install_and_update_use_self_hosted_release_source_without_upstream_npm() {
     for action in ["install", "update"] {
         let mut r = request();
         r.action = action.into();
         r.version = Some("1.2.3".into());
-        let error = script(&r).unwrap_err().to_string();
+        let script = script(&r).unwrap();
         assert!(
-            error.contains("Automatic npm installation over SSH is disabled"),
-            "{action}: {error}"
+            script.contains("https://github.com/xuchangzhen/codex-host/releases/download/"),
+            "{action}"
         );
+        assert!(script.contains("release-manifest.json"), "{action}");
+        assert!(script.contains("CH_VERSION='1.2.3'"), "{action}");
+        assert!(script.contains("codexhost self-hosted wrapper"), "{action}");
+        assert!(!script.contains("@codexhost/cli"), "{action}");
+        assert!(!script.contains("npm install"), "{action}");
+        let syntax = Command::new("/bin/sh")
+            .args(["-n", "-c", &script])
+            .output()
+            .unwrap();
         assert!(
-            error.contains("https://github.com/xuchangzhen/codex-host/releases/latest"),
-            "{action}: {error}"
+            syntax.status.success(),
+            "{action}: sh -n failed: {}",
+            String::from_utf8_lossy(&syntax.stderr)
         );
     }
 }

@@ -74,13 +74,23 @@ fn script(request: &Request) -> Result<String, Box<dyn Error>> {
 command -v node >/dev/null 2>&1 || exit 45;
 node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major >= 24 || (major === 22 && minor >= 19) ? 0 : 1)' >/dev/null 2>&1 || exit 55;
 "#;
+    // Prefer the CLI installed by the self-hosted release package; fall back to PATH for
+    // existing npm-based or manual installations.
+    let cli_fn = r#"ch_codexhost() {
+  if [ -x "$HOME/.local/bin/codexhost" ]; then
+    "$HOME/.local/bin/codexhost" "$@"
+  else
+    codexhost "$@"
+  fi
+}
+"#;
     // With a damaged installation SSH sessions fall through to stock Codex, which then owns the
     // control socket. There is no managed service to stop in that case; starting replaces it.
-    let stock = "codexhost remote status 2>/dev/null | grep -q '\"protocol\": \"stock-codex\"'";
+    let stock = "ch_codexhost remote status 2>/dev/null | grep -q '\"protocol\": \"stock-codex\"'";
     // The desktop reconnects while the service starts, and on a slow computer the two can replace
     // each other's listener for a while, outlasting the start command's own wait. What matters
     // is that a managed service ends up running, so look again before reporting a failed start.
-    let started = "{ sleep 20; codexhost remote status 2>/dev/null | grep -q '\"protocol\": \"codexhost\"'; } || { sleep 20; codexhost remote status 2>/dev/null | grep -q '\"protocol\": \"codexhost\"'; }";
+    let started = "{ sleep 20; ch_codexhost remote status 2>/dev/null | grep -q '\"protocol\": \"codexhost\"'; } || { sleep 20; ch_codexhost remote status 2>/dev/null | grep -q '\"protocol\": \"codexhost\"'; }";
     // One installation at a time. A dropped connection can kill the script before it releases
     // the lock, and nothing else would ever remove it, so a lock older than any run can last
     // (runs are limited to five minutes) is taken over.
@@ -89,17 +99,132 @@ node -e 'const [major, minor] = process.versions.node.split(".").map(Number); pr
     let platform_pkg_missing_patterns = r#"*"missing optional platform package"*|*"cannot read platform package metadata"*|*"platform package version mismatch"*|*"missing launcher:"*"#;
     match request.action.as_str() {
         "inspect" => Ok(probe.into()),
-        // Self-hosted builds do not publish `@codexhost/cli` to npm; block npm-based SSH install
-        // and update so remote machines never pull upstream BytePioneer-AI packages.
         "install" | "update" => {
-            let _ = release_version(request)?;
-            Err("Automatic npm installation over SSH is disabled in this self-hosted build; install CodexHost from https://github.com/xuchangzhen/codex-host/releases/latest instead".into())
+            let version = release_version(request)?;
+            let action = request.action.as_str();
+            let guard = if action == "update" {
+                r#"[ -f "$HOME/.codexhost/remote/manifest.json" ] || exit 52"#
+            } else {
+                r#"[ ! -f "$HOME/.codexhost/remote/manifest.json" ] || exit 43"#
+            };
+            let codex_check = if action == "update" {
+                ""
+            } else {
+                "command -v codex >/dev/null 2>&1 || exit 57;\n"
+            };
+            let stop_before = if action == "update" {
+                r#"if [ -f "$HOME/.codexhost/remote/manifest.json" ]; then ch_codexhost remote stop >/dev/null 2>&1 || true; fi"#
+            } else {
+                ""
+            };
+            let post_install = if action == "update" {
+                format!("ch_codexhost remote stop >/dev/null 2>&1 || {stock} || exit 50")
+            } else {
+                String::new()
+            };
+            let template = r#"__CLI_FN____NODE__set -e; __LOCK__
+__GUARD__
+__CODEX_CHECK__CH_VERSION='__VERSION__'
+CH_TAG="v${CH_VERSION}"
+case "$(uname -s)" in
+  Linux) CH_OS=linux; CH_EXT=tar.gz ;;
+  Darwin) CH_OS=macos; CH_EXT=dmg ;;
+  *) exit 44 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) CH_ARCH=x64 ;;
+  arm64|aarch64) CH_ARCH=arm64 ;;
+  *) exit 44 ;;
+esac
+if [ "$CH_OS" = macos ] && [ "$CH_ARCH" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then CH_ARCH=arm64; fi
+command -v curl >/dev/null 2>&1 || exit 56
+CH_ASSET="codexhost-${CH_VERSION}-${CH_OS}-${CH_ARCH}.${CH_EXT}"
+CH_TMP=$(mktemp -d "${TMPDIR:-/tmp}/codexhost-ssh.XXXXXX") || exit 46
+CH_MNT=""
+trap 'rm -rf "$CH_TMP"; if [ -n "$CH_MNT" ]; then /usr/bin/hdiutil detach "$CH_MNT" -quiet 2>/dev/null || true; fi; rmdir "$L" 2>/dev/null || true' EXIT
+curl -fsSL --proto '=https' --connect-timeout 10 --max-time 30 "https://github.com/__REPO__/releases/download/${CH_TAG}/release-manifest.json" -o "$CH_TMP/release-manifest.json" 2>/dev/null || { CH_ERR=$?; [ "$CH_ERR" = 28 ] && exit 63; exit 62; }
+CH_SHA=$(node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const a=(m.assets||[]).find(x=>x.name===process.argv[2]);const s=String(a&&a.sha256||"").toLowerCase();if(!/^[a-f0-9]{64}$/.test(s))process.exit(1);process.stdout.write(s)' "$CH_TMP/release-manifest.json" "$CH_ASSET") || exit 62
+curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "https://github.com/__REPO__/releases/download/${CH_TAG}/${CH_ASSET}" -o "$CH_TMP/${CH_ASSET}" 2>/dev/null || { CH_ERR=$?; [ "$CH_ERR" = 28 ] && exit 63; [ "$CH_ERR" = 22 ] && exit 62; exit 53; }
+if command -v sha256sum >/dev/null 2>&1; then CH_ACTUAL=$(sha256sum "$CH_TMP/${CH_ASSET}" | awk '{print tolower($1)}'); else CH_ACTUAL=$(shasum -a 256 "$CH_TMP/${CH_ASSET}" | awk '{print tolower($1)}'); fi
+[ "$CH_ACTUAL" = "$CH_SHA" ] || exit 53
+if [ "$CH_OS" = linux ]; then
+  CH_ROOT="$HOME/.local/share/codexhost"
+  CH_PARENT=$(dirname "$CH_ROOT")
+  mkdir -p "$CH_PARENT" "$HOME/.local/bin"
+  CH_STAGE="$CH_PARENT/.codexhost-install-$$"
+  CH_BACKUP="$CH_PARENT/.codexhost-backup-$$"
+  rm -rf "$CH_STAGE"
+  mkdir -p "$CH_STAGE"
+  tar -xzf "$CH_TMP/${CH_ASSET}" -C "$CH_STAGE" || exit 46
+  CH_SRC=$(find "$CH_STAGE" -mindepth 1 -maxdepth 3 -type f -path '*/bin/codexhost' | head -n 1)
+  CH_SRC=${CH_SRC%/bin/codexhost}
+  if [ -z "$CH_SRC" ] || [ ! -x "$CH_SRC/bin/codexhost" ] || [ ! -f "$CH_SRC/app/host-runtime.mjs" ]; then exit 46; fi
+  __STOP_BEFORE__
+  if [ -e "$CH_ROOT" ]; then rm -rf "$CH_BACKUP"; mv "$CH_ROOT" "$CH_BACKUP" || exit 46; fi
+  if ! mv "$CH_SRC" "$CH_ROOT"; then if [ -e "$CH_BACKUP" ]; then mv "$CH_BACKUP" "$CH_ROOT" || true; fi; exit 46; fi
+  rm -rf "$CH_BACKUP" "$CH_STAGE"
+else
+  mkdir -p "$CH_TMP/mount"
+  /usr/bin/hdiutil attach "$CH_TMP/${CH_ASSET}" -nobrowse -readonly -mountpoint "$CH_TMP/mount" -quiet || exit 46
+  CH_MNT="$CH_TMP/mount"
+  [ -d "$CH_MNT/codexhost.app" ] || exit 46
+  /usr/bin/ditto "$CH_MNT/codexhost.app" "$CH_TMP/app" || exit 46
+  /usr/bin/hdiutil detach "$CH_MNT" -quiet || true
+  CH_MNT=""
+  /usr/bin/xattr -dr com.apple.quarantine "$CH_TMP/app" 2>/dev/null || true
+  /usr/bin/codesign --verify --deep --strict "$CH_TMP/app" >/dev/null 2>&1 || exit 46
+  mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+  CH_APP="$HOME/Applications/codexhost.app"
+  CH_BACKUP="$HOME/Applications/.codexhost-backup-$$.app"
+  __STOP_BEFORE__
+  if [ -e "$CH_APP" ]; then rm -rf "$CH_BACKUP"; mv "$CH_APP" "$CH_BACKUP" || exit 46; fi
+  if ! mv "$CH_TMP/app" "$CH_APP"; then if [ -e "$CH_BACKUP" ]; then mv "$CH_BACKUP" "$CH_APP" || true; fi; exit 46; fi
+  rm -rf "$CH_BACKUP"
+fi
+cat > "$HOME/.local/bin/codexhost" <<'CODEXHOST_WRAPPER'
+#!/bin/sh
+# codexhost self-hosted wrapper
+ROOT="$HOME/.local/share/codexhost"
+if [ ! -f "$ROOT/app/host-runtime.mjs" ] && [ -f "$HOME/Applications/codexhost.app/Contents/Resources/app/host-runtime.mjs" ]; then
+  ROOT="$HOME/Applications/codexhost.app/Contents/Resources"
+fi
+case "$1" in
+  remote)
+    shift
+    exec "$ROOT/runtime/node" "$ROOT/app/host-runtime.mjs" --codexhost-remote "$@" --node "$ROOT/runtime/node" --shim "$ROOT/libexec/codexhost-shim" --host-runtime "$ROOT/app/host-runtime.mjs"
+    ;;
+  *)
+    if [ -x "$ROOT/bin/codexhost" ]; then exec "$ROOT/bin/codexhost" "$@"; fi
+    if [ -x "$HOME/Applications/codexhost.app/Contents/MacOS/codexhost" ]; then exec "$HOME/Applications/codexhost.app/Contents/MacOS/codexhost" "$@"; fi
+    echo "codexhost: installation is incomplete" >&2
+    exit 1
+    ;;
+esac
+CODEXHOST_WRAPPER
+chmod +x "$HOME/.local/bin/codexhost"
+set -- remote install
+case "${CODEX_HOME:-}" in ""|"$HOME/.codex") set -- "$@" --native-host shared ;; esac
+ch_codexhost "$@" >/dev/null 2>&1 || exit 47
+__POST_INSTALL__
+ch_codexhost remote start >/dev/null 2>&1 || __STARTED__ || exit 48
+printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#;
+            Ok(template
+                .replace("__CLI_FN__", cli_fn)
+                .replace("__NODE__", &node)
+                .replace("__LOCK__", &lock)
+                .replace("__GUARD__", guard)
+                .replace("__CODEX_CHECK__", codex_check)
+                .replace("__VERSION__", version)
+                .replace("__REPO__", "xuchangzhen/codex-host")
+                .replace("__STOP_BEFORE__", stop_before)
+                .replace("__POST_INSTALL__", &post_install)
+                .replace("__STARTED__", &started))
         }
         "restart" => Ok(format!(
-            r#"{node}set -e; {lock}
+            r#"{cli_fn}{node}set -e; {lock}
 [ -f "$HOME/.codexhost/remote/manifest.json" ] || exit 52
-command -v codexhost >/dev/null 2>&1 || exit 58
-CH_RESTART_ERR=$(codexhost remote restart 2>&1) || {{
+if [ ! -x "$HOME/.local/bin/codexhost" ] && ! command -v codexhost >/dev/null 2>&1; then exit 58; fi
+CH_RESTART_ERR=$(ch_codexhost remote restart 2>&1) || {{
   CH_RESTART_DETAIL=$(printf '%s\n' "$CH_RESTART_ERR" | tail -n 1 | tr -d '\r' | cut -c 1-1024)
   printf '\n{RESTART_ERROR_MARKER}%s\n' "$CH_RESTART_DETAIL"
   exit 64
@@ -137,37 +262,40 @@ CH_SHARED=$(printf '%s\n' "$CH_OPT_INS" | sed -n 2p)
 CH_NATIVE=$(printf '%s\n' "$CH_OPT_INS" | sed -n 3p)
 "#;
             Ok(format!(
-                r#"{node}set -e; command -v codexhost >/dev/null 2>&1 || exit 58; {lock}{opt_ins}set -- remote install
+                r#"{cli_fn}{node}set -e; if [ ! -x "$HOME/.local/bin/codexhost" ] && ! command -v codexhost >/dev/null 2>&1; then exit 58; fi; {lock}{opt_ins}set -- remote install
 [ "$CH_SESSION" != desktop ] || set -- "$@" --session desktop
 [ -z "$CH_SHARED" ] || set -- "$@" --shared-data "$CH_SHARED"
 [ "$CH_NATIVE" != shared ] || set -- "$@" --native-host shared
-CH_STOP_ERR=$(codexhost remote stop 2>&1) || {{ case "$CH_STOP_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; esac; }}
-CH_UNINSTALL_ERR=$(codexhost remote uninstall 2>&1) || {{ case "$CH_UNINSTALL_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; *) exit 51 ;; esac; }}
-codexhost "$@" >/dev/null 2>&1 || exit 47
-codexhost remote stop >/dev/null 2>&1 || {stock} || exit 50
-codexhost remote start >/dev/null 2>&1 || {started} || exit 48
+CH_STOP_ERR=$(ch_codexhost remote stop 2>&1) || {{ case "$CH_STOP_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; esac; }}
+CH_UNINSTALL_ERR=$(ch_codexhost remote uninstall 2>&1) || {{ case "$CH_UNINSTALL_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; *) exit 51 ;; esac; }}
+ch_codexhost "$@" >/dev/null 2>&1 || exit 47
+ch_codexhost remote stop >/dev/null 2>&1 || {stock} || exit 50
+ch_codexhost remote start >/dev/null 2>&1 || {started} || exit 48
 printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#
             ))
         }
         "uninstall" => {
             let package_check = if request.uninstall_package {
-                r#"command -v npm >/dev/null 2>&1 || exit 56;
+                r#"if [ -f "$HOME/.local/bin/codexhost" ] && grep -q 'codexhost self-hosted wrapper' "$HOME/.local/bin/codexhost" 2>/dev/null; then :; else
+command -v npm >/dev/null 2>&1 || exit 56;
 NPM_ROOT=$(npm root --global 2>/dev/null) || exit 59;
 CLI=$(command -v codexhost) || exit 58;
 node -e 'const fs = require("node:fs"), path = require("node:path"); try { const expected = path.join(process.argv[1], "@codexhost/cli/bin/codexhost.js"); process.exit(fs.realpathSync(expected) === fs.realpathSync(process.argv[2]) ? 0 : 1); } catch { process.exit(1); }' "$NPM_ROOT" "$CLI" >/dev/null 2>&1 || exit 59;
+fi
 "#
             } else {
                 ""
             };
             let package_remove = if request.uninstall_package {
-                "npm uninstall --global @codexhost/cli >/dev/null 2>&1 || exit 60; [ ! -e \"$NPM_ROOT/@codexhost/cli/package.json\" ] || exit 60;"
+                r#"if [ -f "$HOME/.local/bin/codexhost" ] && grep -q 'codexhost self-hosted wrapper' "$HOME/.local/bin/codexhost" 2>/dev/null; then rm -f "$HOME/.local/bin/codexhost" || exit 60; rm -rf "$HOME/.local/share/codexhost" "$HOME/Applications/codexhost.app" || exit 60; else npm uninstall --global @codexhost/cli >/dev/null 2>&1 || exit 60; [ ! -e "$NPM_ROOT/@codexhost/cli/package.json" ] || exit 60; fi;"
             } else {
                 ""
             };
+
             // Keep the npm package until its CLI has stopped the service and removed the
             // managed entrypoint/profile (and the macOS broker). No user data is deleted.
             Ok(format!(
-                r#"{node}set -e; {lock}command -v codexhost >/dev/null 2>&1 || exit 58; {package_check}if [ -f "$HOME/.codexhost/remote/manifest.json" ]; then CH_STOP_ERR=$(codexhost remote stop 2>&1) || {{ case "$CH_STOP_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; esac; {stock} || exit 50; }}; fi; CH_UNINSTALL_ERR=$(codexhost remote uninstall 2>&1) || {{ case "$CH_UNINSTALL_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; *) exit 51 ;; esac; }}; [ ! -f "$HOME/.codexhost/remote/manifest.json" ] || exit 51; {package_remove}printf '\n__CODEXHOST_SSH_STATE__=not-installed\n'"#
+                r#"{cli_fn}{node}set -e; if [ ! -x "$HOME/.local/bin/codexhost" ] && ! command -v codexhost >/dev/null 2>&1; then exit 58; fi; {lock}{package_check}if [ -f "$HOME/.codexhost/remote/manifest.json" ]; then CH_STOP_ERR=$(ch_codexhost remote stop 2>&1) || {{ case "$CH_STOP_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; esac; {stock} || exit 50; }}; fi; CH_UNINSTALL_ERR=$(ch_codexhost remote uninstall 2>&1) || {{ case "$CH_UNINSTALL_ERR" in {platform_pkg_missing_patterns}) exit 61 ;; *) exit 51 ;; esac; }}; [ ! -f "$HOME/.codexhost/remote/manifest.json" ] || exit 51; {package_remove}printf '\n__CODEXHOST_SSH_STATE__=not-installed\n'"#
             ))
         }
         _ => Err("Unknown SSH action".into()),
@@ -281,19 +409,19 @@ pub fn apply() -> Result<(), Box<dyn Error>> {
         return Err(match status.code() {
             Some(43) => "Remote service is already installed. Connect and use its update button",
             Some(52) => "Remote service is not installed. Use Install and connect instead",
-            Some(53) => "This release is not published on npm, or the remote computer cannot reach the registry",
-            Some(62) => "The requested release packages are not all available on npm yet; retry later",
-            Some(63) => "Checking or downloading the release from npm timed out; retry later",
+            Some(53) => "The release package could not be downloaded or verified from the self-hosted release source; check network access and retry",
+            Some(62) => "The requested release package is not available from the self-hosted release source; retry later",
+            Some(63) => "Downloading the release from the self-hosted release source timed out; retry later",
             Some(54) => "codexhost was installed but is not on the remote PATH. Update this remote manually",
             Some(44) => "Only Mac and Linux remote computers are supported",
             Some(45) => "Node.js was not detected over SSH. Install it on the remote computer or add it to the login shell PATH, then retry",
-            Some(56) => "npm was not detected over SSH. Install it on the remote computer or add it to the login shell PATH, then retry",
+            Some(56) => "curl was not detected over SSH. Install curl on the remote computer or add it to the login shell PATH, then retry",
             Some(57) => "Codex CLI was not detected over SSH. Install the command-line tool on the remote computer or add it to the login shell PATH, then retry. Codex Desktop is not required",
             Some(58) => "codexhost was not detected over SSH. Install it on the remote computer or add it to the login shell PATH, then retry",
             Some(59) => "The active codexhost does not match the global npm installation. Uninstall only the remote service, or remove the package manually on the remote computer",
             Some(60) => "The remote service was uninstalled, but removing the codexhost package failed. Check npm permissions on the remote computer and retry",
             Some(55) => "Remote Node.js is unsupported. Select Node.js 22.19 or later, except 23.x",
-            Some(46) => "npm installation failed. Check network access and global installation permissions",
+            Some(46) => "Release installation failed. Check network access and installation permissions",
             Some(47) => "Remote service configuration failed. Check Codex CLI and the remote desktop login",
             Some(50) => "Remote service could not stop. Check the remote service before retrying",
             Some(51) => "Remote connection configuration could not be removed. Check file permissions",

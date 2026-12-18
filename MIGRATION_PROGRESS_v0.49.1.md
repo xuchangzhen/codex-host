@@ -29,6 +29,7 @@ Notes:
 - `npx vitest run --config tests/vitest.config.js tests/release/install-macos.test.mjs` → **10/10 passed**
 - Conflict markers: none (`git grep '^<<<<<<<'` clean)
 - Not run: Android Kotlin build/tests, full Rust workspace tests, full repo `npm test`/`npm run check`, manual GUI E2E.
+- SSH follow-up: restored `crates/updater/src/ssh.rs` install/update to use GitHub release archives from `xuchangzhen/codex-host` (manifest SHA-256 verification, self-hosted wrapper, no upstream npm); shell syntax and install/update flow verified with local sh simulation; Rust unit tests not run because `cargo` is unavailable in this environment.
 
 ## Known issues / residual risks
 
