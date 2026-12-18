@@ -768,10 +768,19 @@ fn install_and_update_use_self_hosted_release_source_without_upstream_npm() {
         assert!(script.contains("release-manifest.json"), "{action}");
         assert!(script.contains("CH_VERSION='1.2.3'"), "{action}");
         assert!(script.contains("codexhost self-hosted wrapper"), "{action}");
-        assert!(script.contains("[ -L \"$HOME/.local/bin/codexhost\" ]"), "{action}");
-        assert!(script.contains("mv -f \"$CH_WRAP\" \"$HOME/.local/bin/codexhost\""), "{action}");
+        assert!(
+            script.contains("[ -L \"$HOME/.local/bin/codexhost\" ]"),
+            "{action}"
+        );
+        assert!(
+            script.contains("mv -f \"$CH_WRAP\" \"$HOME/.local/bin/codexhost\""),
+            "{action}"
+        );
         assert!(script.contains("run_macos_brokers"), "{action}");
-        assert!(script.contains("claude-code antigravity codebuddy workbuddy workbuddy-cn cursor-cli"), "{action}");
+        assert!(
+            script.contains("claude-code antigravity codebuddy workbuddy workbuddy-cn cursor-cli"),
+            "{action}"
+        );
         assert!(!script.contains("@codexhost/cli"), "{action}");
         assert!(!script.contains("npm install"), "{action}");
         if action == "update" {
@@ -1046,8 +1055,14 @@ case "$url" in
 esac
 "#,
     );
-    executable(&bin.join("sha256sum"), "#!/bin/sh\nprintf '%s  %s\\n' \"$FAKE_SHA\" \"$1\"\n");
-    executable(&bin.join("uname"), "#!/bin/sh\ncase \"$1\" in -m) echo x86_64 ;; *) echo Linux ;; esac\n");
+    executable(
+        &bin.join("sha256sum"),
+        "#!/bin/sh\nprintf '%s  %s\\n' \"$FAKE_SHA\" \"$1\"\n",
+    );
+    executable(
+        &bin.join("uname"),
+        "#!/bin/sh\ncase \"$1\" in -m) echo x86_64 ;; *) echo Linux ;; esac\n",
+    );
     executable(&bin.join("codex"), "#!/bin/sh\nexit 0\n");
     executable(&bin.join("codexhost"), "#!/bin/sh\nexit 0\n");
 
@@ -1060,10 +1075,7 @@ esac
             .args(["-c", &script(&r).unwrap()])
             .env_clear()
             .env("HOME", &home)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", bin.display()),
-            )
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("FAKE_ARCHIVE", &archive)
             .env("FAKE_SHA", &sha)
             .output()
@@ -1076,7 +1088,12 @@ esac
         "{}",
         String::from_utf8_lossy(&installed.stderr)
     );
-    assert!(!std::fs::symlink_metadata(&cli).unwrap().file_type().is_symlink());
+    assert!(
+        !std::fs::symlink_metadata(&cli)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     assert!(
         std::fs::read_to_string(&cli)
             .unwrap()
@@ -1108,7 +1125,12 @@ esac
         "{}",
         String::from_utf8_lossy(&updated.stderr)
     );
-    assert!(!std::fs::symlink_metadata(&cli).unwrap().file_type().is_symlink());
+    assert!(
+        !std::fs::symlink_metadata(&cli)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     assert!(
         std::fs::read_to_string(&cli)
             .unwrap()
@@ -1245,7 +1267,10 @@ exit 0
             .collect();
         assert_eq!(lines.len(), 6, "{action}: {calls}");
         assert_eq!(
-            lines.iter().filter(|line| !line.contains("--harness")).count(),
+            lines
+                .iter()
+                .filter(|line| !line.contains("--harness"))
+                .count(),
             1,
             "{action}: {calls}"
         );
@@ -1259,7 +1284,13 @@ exit 0
                 "{line}"
             );
         }
-        for harness in ["antigravity", "codebuddy", "workbuddy", "workbuddy-cn", "cursor-cli"] {
+        for harness in [
+            "antigravity",
+            "codebuddy",
+            "workbuddy",
+            "workbuddy-cn",
+            "cursor-cli",
+        ] {
             assert!(
                 calls.lines().any(|line| {
                     line.starts_with(&format!("broker {action} "))

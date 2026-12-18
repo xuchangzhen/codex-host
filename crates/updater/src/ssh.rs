@@ -127,7 +127,8 @@ node -e 'const [major, minor] = process.versions.node.split(".").map(Number); pr
             } else {
                 r#"set -- remote install
 case "${CODEX_HOME:-}" in ""|"$HOME/.codex") set -- "$@" --native-host shared ;; esac
-ch_codexhost "$@" >/dev/null 2>&1 || exit 47"#.to_owned()
+ch_codexhost "$@" >/dev/null 2>&1 || exit 47"#
+                    .to_owned()
             };
             let template = r#"__CLI_FN____NODE__set -e; __LOCK__
 __GUARD__
@@ -265,8 +266,8 @@ ch_codexhost remote start >/dev/null 2>&1 || __STARTED__ || exit 48
 printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#;
             Ok(template
                 .replace("__CLI_FN__", cli_fn)
-                .replace("__NODE__", &node)
-                .replace("__LOCK__", &lock)
+                .replace("__NODE__", node)
+                .replace("__LOCK__", lock)
                 .replace("__GUARD__", guard)
                 .replace("__CODEX_CHECK__", codex_check)
                 .replace("__VERSION__", version)
@@ -274,7 +275,7 @@ printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#;
                 .replace("__STOP_BEFORE__", stop_before)
                 .replace("__REMOTE_INSTALL__", &remote_install)
                 .replace("__POST_INSTALL__", &post_install)
-                .replace("__STARTED__", &started))
+                .replace("__STARTED__", started))
         }
         "restart" => Ok(format!(
             r#"{cli_fn}{node}set -e; {lock}
