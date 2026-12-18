@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      local_macos_arm64:
+        description: "Build macOS arm64 on the temporary local release runner"
+        required: false
+        default: false
+        type: boolean
 
       source_run:
         description: "Recovery only: original tag push run containing Windows and Linux packages"
@@ -168,7 +173,7 @@ jobs:
     if: ${{ !inputs.source_run && !inputs.dmg_hashes }}
     name: Build ${{ matrix.target }}
     needs: prepare
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.target == 'macos-arm64' && inputs.local_macos_arm64 && fromJSON('["self-hosted","codexhost-local-release-arm64"]') || matrix.runner }}
     env:
       # Skip rust-toolchain.toml component installs (rustfmt/clippy); they conflict with the
       # runner-provided toolchain on Linux ARM64 and the release build does not need them.

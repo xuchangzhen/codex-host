@@ -85,6 +85,11 @@ describe("platform packagers", () => {
     expect(workflow).toContain('tags:\n      - "v*"');
     expect(workflow).not.toContain("types: [published]");
     expect(workflow).toContain("Resolve release metadata");
+    expect(workflow).toContain("local_macos_arm64:");
+    expect(workflow).toContain("matrix.target == 'macos-arm64' && inputs.local_macos_arm64");
+    expect(workflow).toContain(
+      'fromJSON(\'["self-hosted","codexhost-local-release-arm64"]\') || matrix.runner',
+    );
     expect(releaseValidation).toContain("does not match package.json version");
     expect(releaseValidation).toContain("does not match Cargo workspace version");
     expect(releaseValidation).toContain("must be an annotated tag with release notes");
