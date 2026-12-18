@@ -226,6 +226,7 @@ it("caches latest formal release across callers, reuses local update check, and 
   assert.equal(await offlineInstalledCache.resolve(), "0.38.0");
 
   // 4. CNB fallback resolves latest version when GitHub is unreachable, and prefers newer GitHub within freshness window.
+  let cnbRequests = 0;
   const cnbFallbackCache = new PeerLatestReleaseCache({
     now: () => currentTime,
     freshnessWaitMs: 50,
@@ -236,12 +237,14 @@ it("caches latest formal release across callers, reuses local update check, and 
         throw new Error("ECONNREFUSED github.com");
       }
       if (url.includes("cnb.cool")) {
+        cnbRequests += 1;
         return new Response(JSON.stringify(manifestPayload("0.45.0")), { status: 200 });
       }
       throw new Error(`unexpected url: ${url}`);
     }) as typeof fetch,
   });
-  assert.equal(await cnbFallbackCache.resolve(), "0.45.0");
+  assert.equal(await cnbFallbackCache.resolve(), null);
+  assert.equal(cnbRequests, 0);
 
   const freshnessCache = new PeerLatestReleaseCache({
     now: () => currentTime,
@@ -345,9 +348,6 @@ it("caches latest formal release across callers, reuses local update check, and 
   assert.equal(localMonotonicCalls, 3);
   assert.equal(localMonotonicNotifications, 1);
 
-  // 7. Monotonicity (lagging GitHub static manifest): when GitHub served 0.45.0 while CNB won with 0.46.0,
-  //    a later CNB failure + stale GitHub 0.45.0 must not downgrade cache and must retry after failureTtlMs.
-  let cnbAvailable = true;
   let githubLaggingAttempts = 0;
   let githubLaggingNotifications = 0;
   let githubUpgraded = false;
@@ -364,24 +364,19 @@ it("caches latest formal release across callers, reuses local update check, and 
       assert.equal(url.includes("api.github.com"), false);
       if (url === CODEXHOST_GITHUB_LATEST_MANIFEST_URL) {
         githubLaggingAttempts += 1;
-        return new Response(JSON.stringify(manifestPayload(githubUpgraded ? "0.46.0" : "0.45.0")), {
+        const version = githubLaggingAttempts === 1 || githubUpgraded ? "0.46.0" : "0.45.0";
+        return new Response(JSON.stringify(manifestPayload(version)), {
           status: 200,
         });
       }
-      if (!cnbAvailable) {
-        throw new Error("CNB unavailable");
-      }
-      return new Response(JSON.stringify(manifestPayload("0.46.0")), { status: 200 });
+      throw new Error(`unexpected url: ${url}`);
     }) as typeof fetch,
   });
 
-  // First refresh: GitHub returns v0.45.0 while CNB returns v0.46.0 -> confirms 0.46.0.
   assert.equal(await githubLaggingCache.resolve(), "0.46.0");
   assert.equal(githubLaggingAttempts, 1);
   assert.equal(githubLaggingNotifications, 1);
 
-  // Second refresh: CNB fails and GitHub returns stale 0.45.0 -> must keep 0.46.0.
-  cnbAvailable = false;
   currentTime += 65_000;
   assert.equal(await githubLaggingCache.resolve(), "0.46.0");
   assert.equal(githubLaggingAttempts, 2);
@@ -399,7 +394,7 @@ it("caches latest formal release across callers, reuses local update check, and 
   assert.equal(await githubLaggingCache.resolve(), "0.46.0");
   assert.equal(githubLaggingAttempts, 3);
 
-  // 8. R2 (dl.chost.dev) fallback resolves latest version when both GitHub and CNB fail.
+  let r2Requests = 0;
   const r2FallbackCache = new PeerLatestReleaseCache({
     now: () => currentTime,
     freshnessWaitMs: 50,
@@ -410,12 +405,14 @@ it("caches latest formal release across callers, reuses local update check, and 
         throw new Error(`mirror unavailable: ${url}`);
       }
       if (url === CODEXHOST_R2_LATEST_MANIFEST_URL) {
+        r2Requests += 1;
         return new Response(JSON.stringify(manifestPayload("0.47.0")), { status: 200 });
       }
       throw new Error(`unexpected url: ${url}`);
     }) as typeof fetch,
   });
-  assert.equal(await r2FallbackCache.resolve(), "0.47.0");
+  assert.equal(await r2FallbackCache.resolve(), null);
+  assert.equal(r2Requests, 0);
 });
 
 it("enforces strict validation, active-task protection, and idempotency on /api/peer/v1/update", async (t) => {
@@ -615,6 +612,7 @@ it("executes Path A native peer upgrade end-to-end across restart and auto-recon
           hostname: "home-mac",
           homeDir: root,
           nodeId: "node-home-mac",
+          updateChannel: c.SELF_HOSTED_UPDATE_CHANNEL,
           projects: [],
           capabilities: { selfUpdate: 1 },
         }),
@@ -909,14 +907,23 @@ it("falls back to Path C graceful degradation for legacy non-SSH peers returning
   assert.equal(parsed.status, "unsupported-legacy");
   assert.equal(parsed.currentVersion, "0.35.0");
   assert.equal(parsed.targetVersion, "0.38.0");
-  assert.equal(parsed.recommendedCommand, "codexhost update");
-  assert.equal(parsed.fallbackCommand, "npm install -g @codexhost/cli@latest");
+  assert.equal(
+    parsed.recommendedCommand,
+    "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-macos.sh | bash",
+  );
+  assert.equal(parsed.fallbackCommand, "https://github.com/xuchangzhen/codex-host/releases/latest");
 });
 
 it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 404 and guards version input", async (t) => {
   // 1. Verify SSH remote command builder & strict version validation prevent command injection.
   const cmd = buildRemoteUpgradeCommand("0.38.0", "/srv/codexhost data");
-  assert.ok(cmd.includes("'@codexhost/cli@0.38.0'"));
+  assert.ok(
+    cmd.includes(
+      "raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh",
+    ),
+  );
+  assert.ok(cmd.includes("'0.38.0'"));
+  assert.ok(!cmd.includes("@codexhost/cli"));
   assert.ok(cmd.includes("'/srv/codexhost data'"));
   assert.ok(cmd.includes("web --background"));
   assert.ok(cmd.includes(SSH_INSTALL_VERSION_MARKER));
@@ -937,6 +944,7 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
   let remoteToken = "ssh-token-v1";
   let epoch = randomUUID();
   let sshUpgradeCalls = 0;
+  let nativeUpdatePosts = 0;
   let lastUpgradedVersion: string | undefined;
   const openStreams = new Set<ServerResponse>();
 
@@ -982,12 +990,13 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
             releaseNotesUrl: null,
             status: null,
             error: null,
+            runningTaskCount: 1,
           },
         }),
       );
       return;
     }
-    // Legacy SSH peer has no /api/peer/v1/update -> 404 triggers Path B.
+    if (url.pathname === "/api/peer/v1/update" && req.method === "POST") nativeUpdatePosts += 1;
     res
       .writeHead(404, { "content-type": "application/json" })
       .end(JSON.stringify({ error: "Unknown peer endpoint" }));
@@ -1098,9 +1107,22 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
   assert.equal(listed!.peers[0]?.state, "connected");
   assert.equal(listed!.peers[0]?.version, "0.36.0");
 
-  const upgradeReply = await rpc.dispatch(
+  const confirmReply = await rpc.dispatch(
     c.REMOTE_PEERS_METHODS.upgrade,
     { args: { peerId: "us-vps-ssh" } },
+    authCtx,
+  );
+  assert.equal(confirmReply.ok, true);
+  assert.equal(
+    c.remotePeerUpgradeResultSchema.parse(confirmReply.value).status,
+    "confirm-running-tasks",
+  );
+  assert.equal(sshUpgradeCalls, 0);
+  assert.equal(nativeUpdatePosts, 0);
+
+  const upgradeReply = await rpc.dispatch(
+    c.REMOTE_PEERS_METHODS.upgrade,
+    { args: { peerId: "us-vps-ssh", confirmRunningTasks: true } },
     authCtx,
   );
   assert.equal(upgradeReply.ok, true);
@@ -1117,7 +1139,7 @@ it("falls back to Path B SSH upgrade + restart for legacy SSH peers returning 40
   }
 
   assert.equal(sshUpgradeCalls, 1);
-  // SSH fallback always installs npm `latest` rather than pinning cached latestVersion.
+  assert.equal(nativeUpdatePosts, 0);
   assert.equal(lastUpgradedVersion, undefined);
   assert.equal(listed!.peers[0]?.upgrade?.phase, "succeeded");
   assert.equal(listed!.peers[0]?.upgrade?.path, "ssh");

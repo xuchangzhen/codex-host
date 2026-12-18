@@ -11,6 +11,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import * as c from "@codexhost/shared-contracts";
 import type { PeerHostClient } from "./peer-host-client.ts";
+import { isSshPeerRecord } from "./peer-host-store.ts";
 import { sanitizePairingError } from "./peer-pairing.ts";
 import type { SshUpgradeResult } from "./peer-ssh-tunnel.ts";
 
@@ -52,6 +53,8 @@ export function resolveManualUpgradeGuide(platform?: string): {
 const DEFAULT_POLL_INTERVAL_MS = 1_500;
 const DEFAULT_POLL_TIMEOUT_MS = 10 * 60_000;
 const DEFAULT_TERMINAL_CLEAR_MS = 60_000;
+const LEGACY_RUNNING_TASK_CHECK_TIMEOUT_MS = 3_000;
+const SSH_VERSION_VERIFY_TIMEOUT_MS = 15_000;
 
 interface TrackedUpgrade {
   state: c.RemotePeerUpgradeState;
@@ -171,11 +174,35 @@ export class PeerUpgradeCoordinator {
     }
   }
 
+  private async checkLegacyRunningTaskCount(
+    client: PeerHostClient,
+    signal?: AbortSignal,
+  ): Promise<number> {
+    if (!client.isHttpReady) return 0;
+    const timeout = AbortSignal.timeout(LEGACY_RUNNING_TASK_CHECK_TIMEOUT_MS);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    if (combined.aborted) return 0;
+    try {
+      const result = await client.post<unknown>(
+        "rpc",
+        { method: "codexhost/update/check", params: {} },
+        { timeoutMs: LEGACY_RUNNING_TASK_CHECK_TIMEOUT_MS },
+      );
+      if (result && typeof result === "object" && "runningTaskCount" in result) {
+        const count = (result as { runningTaskCount?: unknown }).runningTaskCount;
+        if (typeof count === "number" && Number.isInteger(count) && count > 0) return count;
+      }
+    } catch {
+      return 0;
+    }
+    return 0;
+  }
+
   async upgrade(
     params: c.RemotePeerUpgradeParams,
     signal?: AbortSignal,
   ): Promise<c.RemotePeerUpgradeResult> {
-    const { peerId, confirmRunningTasks } = params;
+    const { peerId, confirmRunningTasks, sessionId } = params;
     const client = this.deps.getClient(peerId);
     if (!client) {
       throw new Error("Unknown remote peer");
@@ -229,11 +256,72 @@ export class PeerUpgradeCoordinator {
         return true;
       };
 
+      const startLegacySshUpgrade = async (): Promise<c.RemotePeerUpgradeResult | null> => {
+        signal?.throwIfAborted();
+        if (!isSshPeerRecord(client.record) || !client.record.ssh) return null;
+        if (confirmRunningTasks !== true) {
+          const runningTaskCount = await this.checkLegacyRunningTaskCount(client, signal);
+          signal?.throwIfAborted();
+          if (runningTaskCount > 0) {
+            return c.remotePeerUpgradeResultSchema.parse({
+              status: "confirm-running-tasks",
+              path: "ssh",
+              peer: this.deps.summarize(client),
+              runningTaskCount,
+              ...(previousVersion ? { currentVersion: previousVersion } : {}),
+              ...(knownLatest ? { targetVersion: knownLatest } : {}),
+            });
+          }
+        }
+        if (this.closed || this.deps.getClient(peerId) !== client) {
+          return c.remotePeerUpgradeResultSchema.parse({
+            status: "failed",
+            path: "ssh",
+            peer: this.deps.summarize(client),
+            error: "Remote peer changed before upgrade started",
+          });
+        }
+        const initialState: c.RemotePeerUpgradeState = {
+          phase: "installing",
+          path: "ssh",
+          ...(knownLatest ? { targetVersion: knownLatest } : {}),
+          ...(previousVersion ? { previousVersion } : {}),
+          installation: "archive",
+          updatedAt: Math.floor(Date.now() / 1000),
+        };
+        this.clearPeer(peerId);
+        const entry: TrackedUpgrade = {
+          state: initialState,
+          abort: new AbortController(),
+          expectedOrigin,
+          expectedNodeId,
+        };
+        this.tracked.set(peerId, entry);
+        this.deps.changed(client.hostId);
+        void this.runSshLegacyUpgrade(
+          peerId,
+          client,
+          entry,
+          knownLatest,
+          previousVersion,
+          sessionId,
+        );
+        return c.remotePeerUpgradeResultSchema.parse({
+          status: "started",
+          path: "ssh",
+          peer: this.deps.summarize(client),
+          ...(previousVersion ? { currentVersion: previousVersion } : {}),
+          ...(knownLatest ? { targetVersion: knownLatest } : {}),
+        });
+      };
+
       // Require the peer to advertise our self-hosted update channel before invoking
       // `POST /api/peer/v1/update`. Existing legacy/upstream peers (such as 0.44.1) already
       // implement `/api/peer/v1/update` against upstream BytePioneer-AI, so calling it during the
       // initial migration would overwrite them with an official upstream build.
       if (client.manifest?.updateChannel !== c.SELF_HOSTED_UPDATE_CHANNEL) {
+        const sshUpgrade = await startLegacySshUpgrade();
+        if (sshUpgrade) return sshUpgrade;
         const guide = resolveManualUpgradeGuide(client.manifest?.platform);
         return c.remotePeerUpgradeResultSchema.parse({
           status: "unsupported-legacy",
@@ -395,6 +483,8 @@ export class PeerUpgradeCoordinator {
       // HTTP 404 -> legacy peer without `/api/peer/v1/update`.
       // Never auto-run `npm install -g @codexhost/cli@latest` (which pulls upstream official builds);
       // degrade gracefully with platform-specific self-hosted upgrade guidance instead.
+      const sshUpgrade = await startLegacySshUpgrade();
+      if (sshUpgrade) return sshUpgrade;
       const guide = resolveManualUpgradeGuide(client.manifest?.platform);
       return c.remotePeerUpgradeResultSchema.parse({
         status: "unsupported-legacy",
@@ -406,6 +496,124 @@ export class PeerUpgradeCoordinator {
       });
     } finally {
       this.starting.delete(peerId);
+    }
+  }
+
+  private async runSshLegacyUpgrade(
+    peerId: string,
+    initialClient: PeerHostClient,
+    entry: TrackedUpgrade,
+    knownLatest: string | undefined,
+    previousVersion: string | undefined,
+    sessionId: string | undefined,
+  ): Promise<void> {
+    const signal = entry.abort.signal;
+    try {
+      const outcome = await this.deps.upgradeSshRemote(initialClient, {
+        ...(sessionId ? { sessionId } : {}),
+        signal,
+      });
+      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
+      if (!outcome.ok) {
+        this.setTrackedState(
+          peerId,
+          entry,
+          {
+            ...entry.state,
+            phase: "failed",
+            error: this.sanitizeError(outcome.message, initialClient),
+            updatedAt: Math.floor(Date.now() / 1000),
+          },
+          initialClient.hostId,
+        );
+        return;
+      }
+      const upgradedTarget = c.formatRemotePeerVersion(outcome.version) ?? knownLatest;
+      this.setTrackedState(
+        peerId,
+        entry,
+        {
+          ...entry.state,
+          phase: "reconnecting",
+          ...(upgradedTarget ? { targetVersion: upgradedTarget } : {}),
+          updatedAt: Math.floor(Date.now() / 1000),
+        },
+        initialClient.hostId,
+      );
+      const reconnected = await this.deps.reconnectSshPeer(peerId, initialClient, {
+        ...(sessionId ? { sessionId } : {}),
+        signal,
+      });
+      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
+      let liveVersion = c.formatRemotePeerVersion(reconnected.manifest?.version);
+      const verifyDeadline =
+        Date.now() + Math.min(SSH_VERSION_VERIFY_TIMEOUT_MS, this.pollTimeoutMs);
+      while (
+        !versionReachedTarget(liveVersion, upgradedTarget, previousVersion) &&
+        Date.now() < verifyDeadline &&
+        !signal.aborted &&
+        !this.closed &&
+        this.tracked.get(peerId) === entry &&
+        this.deps.getClient(peerId) === reconnected
+      ) {
+        try {
+          await delay(this.pollIntervalMs, undefined, { signal });
+        } catch {
+          return;
+        }
+        if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
+        await reconnected.probe(signal).catch(() => undefined);
+        liveVersion = c.formatRemotePeerVersion(reconnected.manifest?.version);
+      }
+      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
+      if (!versionReachedTarget(liveVersion, upgradedTarget, previousVersion)) {
+        const expectedLabel = upgradedTarget ? `v${upgradedTarget}` : "the new version";
+        const detail = liveVersion
+          ? `Remote peer reconnected on v${liveVersion} instead of ${expectedLabel}; restart codexhost on that host to finish upgrading`
+          : `Could not verify the upgraded version (${expectedLabel}) after reconnecting`;
+        this.setTrackedState(
+          peerId,
+          entry,
+          {
+            ...entry.state,
+            phase: "failed",
+            ...(upgradedTarget ? { targetVersion: upgradedTarget } : {}),
+            ...(previousVersion ? { previousVersion } : {}),
+            error: detail,
+            updatedAt: Math.floor(Date.now() / 1000),
+          },
+          reconnected.hostId,
+        );
+        return;
+      }
+      this.setTrackedState(
+        peerId,
+        entry,
+        {
+          ...entry.state,
+          phase: "succeeded",
+          ...(upgradedTarget ? { targetVersion: upgradedTarget } : {}),
+          ...(liveVersion ? { updatedVersion: liveVersion } : {}),
+          ...(previousVersion ? { previousVersion } : {}),
+          updatedAt: Math.floor(Date.now() / 1000),
+        },
+        reconnected.hostId,
+      );
+    } catch (error) {
+      if (signal.aborted || this.closed || this.tracked.get(peerId) !== entry) return;
+      const message =
+        error instanceof Error && error.message ? error.message : "SSH remote upgrade failed";
+      this.setTrackedState(
+        peerId,
+        entry,
+        {
+          ...entry.state,
+          phase: "failed",
+          error: this.sanitizeError(message, initialClient),
+          updatedAt: Math.floor(Date.now() / 1000),
+        },
+        initialClient.hostId,
+      );
     }
   }
 
