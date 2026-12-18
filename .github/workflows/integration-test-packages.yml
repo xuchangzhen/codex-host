@@ -1,0 +1,106 @@
+name: Integration Test Packages
+
+on:
+  push:
+    branches:
+      - integration/upstream-v0.49.1-custom
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-test-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Build test ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.1
+      NODE_OPTIONS: --max-old-space-size=4096
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-26
+            rustTarget: aarch64-apple-darwin
+          - target: macos-x64
+            runner: macos-15-intel
+            rustTarget: x86_64-apple-darwin
+          - target: windows-x64
+            runner: windows-latest
+            rustTarget: x86_64-pc-windows-msvc
+          - target: windows-arm64
+            runner: windows-latest
+            rustTarget: aarch64-pc-windows-msvc
+          - target: linux-x64
+            runner: ubuntu-22.04
+            rustTarget: x86_64-unknown-linux-gnu
+          - target: linux-arm64
+            runner: ubuntu-22.04-arm
+            rustTarget: aarch64-unknown-linux-gnu
+    steps:
+      - name: Checkout integration commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Setup npm
+        run: npm install --global npm@11.8.0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0 # master
+        with:
+          toolchain: 1.97.1
+          targets: ${{ matrix.rustTarget }}
+
+      - name: Setup Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Install create-dmg
+        if: runner.os == 'macOS'
+        run: brew install create-dmg
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript prerequisites
+        run: npm run build:typescript
+
+      - name: Build installer package
+        if: runner.os != 'Linux'
+        run: npm run release:package -- --target ${{ matrix.target }}
+
+      - name: Setup cargo-zigbuild
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          "$RUNNER_TEMP/zigbuild/bin/python" -m pip install --disable-pip-version-check \
+            --require-hashes --only-binary :all: -r scripts/release/linux-zigbuild-requirements.txt
+          echo "$RUNNER_TEMP/zigbuild/bin" >> "$GITHUB_PATH"
+
+      - name: Build Linux archive
+        if: runner.os == 'Linux'
+        run: npm run release:package -- --target ${{ matrix.target }}
+
+      - name: Upload test package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: codexhost-test-${{ matrix.target }}
+          path: |
+            build/release/*/${{ matrix.target }}/codexhost-*.dmg
+            build/release/*/${{ matrix.target }}/codexhost-*.exe
+            build/release/*/${{ matrix.target }}/codexhost-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
