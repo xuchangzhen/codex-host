@@ -5,7 +5,6 @@ import {
 } from "@codexhost/shared-contracts";
 
 import {
-  OFFICIAL_CNB_REPO,
   OFFICIAL_GITHUB_REPO,
   OFFICIAL_R2_MIRROR_ORIGIN,
   cnbAssetDownloadUrl,

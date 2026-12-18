@@ -17,16 +17,18 @@ export const REMOTE_FAILURE_CHINESE: Readonly<Record<string, string>> = Object.f
   // SSH helper: installing, updating and repairing over SSH.
   "Invalid SSH address or port": "SSH 地址或端口无效",
   "Install requires a published stable version": "只能安装已发布的正式版本",
-  "Automatic npm installation over SSH is disabled in this self-hosted build; install CodexHost from https://github.com/xuchangzhen/codex-host/releases/latest instead":
-    "本自有构建已停用通过 SSH 执行 npm 自动安装，请改为从 https://github.com/xuchangzhen/codex-host/releases/latest 安装对应平台版本",
   "SSH operation timed out; check the remote computer before retrying":
     "SSH 操作超时，请检查远程电脑后重试",
   "Remote service is already installed. Connect and use its update button":
     "远程服务已经安装，请连接后使用更新按钮",
   "Remote service is not installed. Use Install and connect instead":
     "远程服务尚未安装，请使用「安装并连接」",
-  "This release is not published on npm, or the remote computer cannot reach the registry":
-    "该版本尚未发布到 npm，或远程电脑无法访问 npm 仓库",
+  "The release package could not be downloaded or verified from the self-hosted release source; check network access and retry":
+    "无法从自有发布源下载或校验安装包，请检查网络后重试",
+  "The requested release package is not available from the self-hosted release source; retry later":
+    "自有发布源暂未提供所需安装包，请稍后重试",
+  "Downloading the release from the self-hosted release source timed out; retry later":
+    "从自有发布源下载安装包超时，请稍后重试",
   "The requested release packages are not all available on npm yet; retry later":
     "新版组件在 npm 仓库中尚未齐备，当前版本可继续使用，请稍后重试",
   "Checking or downloading the release from npm timed out; retry later":
@@ -36,8 +38,8 @@ export const REMOTE_FAILURE_CHINESE: Readonly<Record<string, string>> = Object.f
   "Only Mac and Linux remote computers are supported": "只支持 Mac 和 Linux 远程电脑",
   "Node.js was not detected over SSH. Install it on the remote computer or add it to the login shell PATH, then retry":
     "通过 SSH 未检测到 Node.js。请在远程电脑上安装，或将已安装的 Node.js 加入登录 shell 的 PATH 后重试",
-  "npm was not detected over SSH. Install it on the remote computer or add it to the login shell PATH, then retry":
-    "通过 SSH 未检测到 npm。请在远程电脑上安装，或将已安装的 npm 加入登录 shell 的 PATH 后重试",
+  "curl was not detected over SSH. Install curl on the remote computer or add it to the login shell PATH, then retry":
+    "通过 SSH 未检测到 curl。请在远程电脑上安装，或将已安装的 curl 加入登录 shell 的 PATH 后重试",
   "Codex CLI was not detected over SSH. Install the command-line tool on the remote computer or add it to the login shell PATH, then retry. Codex Desktop is not required":
     "通过 SSH 未检测到 Codex CLI（命令行工具）。请在远程电脑上安装，或将已安装的 Codex CLI 加入登录 shell 的 PATH 后重试。无需安装 Codex 桌面端",
   "codexhost was not detected over SSH. Install it on the remote computer or add it to the login shell PATH, then retry":
@@ -48,8 +50,8 @@ export const REMOTE_FAILURE_CHINESE: Readonly<Record<string, string>> = Object.f
     "远程服务已卸载，但 codexhost 软件包卸载失败。请检查远程电脑上的 npm 权限后重试",
   "Remote Node.js is unsupported. Select Node.js 22.19 or later, except 23.x":
     "远程 Node.js 版本不受支持，请选择 Node.js 22.19 及以上版本，但不包括 23.x",
-  "npm installation failed. Check network access and global installation permissions":
-    "npm 安装失败，请检查网络和全局安装权限",
+  "Release installation failed. Check network access and installation permissions":
+    "安装包安装失败，请检查网络和安装权限",
   "Remote service configuration failed. Check Codex CLI and the remote desktop login":
     "远程服务配置失败，请检查 Codex CLI 以及远程电脑的桌面登录状态",
   "Remote service could not stop. Check the remote service before retrying":

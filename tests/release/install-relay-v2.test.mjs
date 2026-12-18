@@ -169,7 +169,9 @@ describe.skipIf(process.platform === "win32")("services/relay-v2/install.sh", ()
       stdio: ["ignore", "pipe", "pipe"],
     });
     expect(direct.status).toBe(0);
-    expect(direct.stdout).toContain("https://app.chost.dev/install.sh");
+    expect(direct.stdout).toContain(
+      "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/services/relay-v2/install.sh",
+    );
     expect(direct.stdout).toContain("--domain <hostname>");
     expect(direct.stdout).toContain("--proxy <url-or-host>");
     expect(direct.stdout).toContain("--uninstall");
@@ -269,6 +271,45 @@ describe.skipIf(process.platform === "win32")("services/relay-v2/install.sh", ()
     ]);
   });
 
+  it("uses only the custom GitHub release source by default", async () => {
+    const root = await makeTempWorkspace();
+    const assetName = "codexhost-relay-v2-linux-amd64";
+    const binary = "custom-relay-binary";
+    const digest = sha256Hex(binary);
+    const base = "https://github.com/xuchangzhen/codex-host/releases";
+    const manifest = JSON.stringify({
+      schemaVersion: 1,
+      tagName: "v1.0.2",
+      version: "1.0.2",
+      assets: [{ name: assetName, size: binary.length, sha256: digest }],
+    });
+    const assetUrl = `${base}/download/v1.0.2/${assetName}`;
+    const { binDir, logFile } = await createCurlStub(root, {
+      [`GET ${base}/latest/download/release-manifest.json`]: { ok: true, body: manifest },
+      [`RANGE:0-0 ${assetUrl}`]: { ok: true, body: "x" },
+      [`GET ${assetUrl}`]: { ok: true, body: binary },
+    });
+    const destination = path.join(root, "relay");
+    const result = runSnippet(
+      `source "${INSTALL_SCRIPT}"
+      WORK_DIR="${root}/work"
+      mkdir -p "$WORK_DIR"
+      ASSET_NAME="${assetName}"
+      resolve_release_metadata
+      expected_sha="$(extract_manifest_asset_sha256 "$WORK_DIR/release-manifest.json" "$ASSET_NAME")"
+      race_binary_mirrors "$RELEASE_TAG" "$ASSET_NAME"
+      download_binary_with_fallback "${destination}" "$expected_sha"`,
+      { binDir },
+    );
+    expect(result.status).toBe(0);
+    expect(await readFile(destination, "utf8")).toBe(binary);
+    const requests = await readFile(logFile, "utf8");
+    expect(requests).toContain(base);
+    expect(requests).not.toContain("dl.chost.dev");
+    expect(requests).not.toContain("cnb.cool");
+    expect(requests).not.toContain("BytePioneer-AI");
+  });
+
   it("races CNB and GitHub manifests silently, picks newer semver, races Range probes, and falls back on download failure", async () => {
     const root = await makeTempWorkspace();
     const assetName = "codexhost-relay-v2-linux-amd64";
@@ -313,6 +354,8 @@ describe.skipIf(process.platform === "win32")("services/relay-v2/install.sh", ()
     const destBin = path.join(root, "out-bin");
     const res = runSnippet(
       `source "${INSTALL_SCRIPT}"
+      CNB_BASE_URL="https://cnb.cool/BytePioneer-AI/codex-host/-/releases"
+      GITHUB_BASE_URL="https://github.com/BytePioneer-AI/codex-host/releases"
       WORK_DIR="${root}/work"
       mkdir -p "$WORK_DIR"
       ASSET_NAME="${assetName}"
@@ -387,6 +430,9 @@ describe.skipIf(process.platform === "win32")("services/relay-v2/install.sh", ()
     const destBin = path.join(root, "out-r2-bin");
     const res = runSnippet(
       `source "${INSTALL_SCRIPT}"
+      R2_BASE_URL="https://dl.chost.dev/relay-v2"
+      CNB_BASE_URL="https://cnb.cool/BytePioneer-AI/codex-host/-/releases"
+      GITHUB_BASE_URL="https://github.com/BytePioneer-AI/codex-host/releases"
       WORK_DIR="${root}/work"
       mkdir -p "$WORK_DIR"
       ASSET_NAME="${assetName}"

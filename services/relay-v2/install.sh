@@ -2,8 +2,8 @@
 set -euo pipefail
 
 REPO="xuchangzhen/codex-host"
-R2_BASE_URL="https://dl.chost.dev/relay-v2"
-CNB_BASE_URL="https://cnb.cool/${REPO}/-/releases"
+R2_BASE_URL=""
+CNB_BASE_URL=""
 GITHUB_BASE_URL="https://github.com/${REPO}/releases"
 BIN_NAME="codexhost-relay-v2"
 BIN_DIR="/usr/local/bin"
@@ -56,11 +56,8 @@ usage() {
 CodexHost Relay v2 Linux Installer
 
 Usage:
-  curl -fsSL https://app.chost.dev/install.sh | sudo bash
-  curl -fsSL https://app.chost.dev/install.sh | sudo bash -s -- [options]
-
-  # GitHub Raw fallback:
-  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/main/services/relay-v2/install.sh | sudo bash -s -- [options]
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/services/relay-v2/install.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/services/relay-v2/install.sh | sudo bash -s -- [options]
 
 Modes:
   (default)               Pure IP mode with self-signed TLS on :18443
@@ -357,13 +354,14 @@ race_manifest_fetch() {
   rm -rf "${race_dir}"
   mkdir -p "${race_dir}"
 
-  local keys=("r2" "cnb" "github")
-  local labels=("R2" "CNB" "GitHub")
-  local urls=("${r2_url}" "${cnb_url}" "${gh_url}")
+  local keys=() labels=() urls=()
+  if [[ -n "${r2_url}" ]]; then keys+=("r2"); labels+=("R2"); urls+=("${r2_url}"); fi
+  if [[ -n "${cnb_url}" ]]; then keys+=("cnb"); labels+=("CNB"); urls+=("${cnb_url}"); fi
+  keys+=("github"); labels+=("GitHub"); urls+=("${gh_url}")
   local pids=()
   local idx
 
-  for idx in 0 1 2; do
+  for idx in "${!keys[@]}"; do
     local k="${keys[$idx]}"
     local u="${urls[$idx]}"
     (
@@ -387,7 +385,7 @@ race_manifest_fetch() {
 
   while (( tick < max_ticks )); do
     local all_done=1
-    for idx in 0 1 2; do
+    for idx in "${!keys[@]}"; do
       local k="${keys[$idx]}"
       if [[ ! -f "${race_dir}/${k}.ok" && ! -f "${race_dir}/${k}.fail" ]]; then
         all_done=0
@@ -412,13 +410,13 @@ race_manifest_fetch() {
     tick=$(( tick + 1 ))
   done
 
-  for idx in 0 1 2; do
+  for idx in "${!keys[@]}"; do
     stop_bg_pid "${pids[$idx]}"
   done
 
   local best_idx=-1
   local best_ver=""
-  for idx in 0 1 2; do
+  for idx in "${!keys[@]}"; do
     local k="${keys[$idx]}"
     if [[ ! -f "${race_dir}/${k}.ok" ]]; then
       continue
@@ -454,11 +452,11 @@ resolve_release_metadata() {
 
   if [[ "${VERSION}" == "latest" ]]; then
     if ! race_manifest_fetch \
-      "${R2_BASE_URL}/latest.json" \
-      "${CNB_BASE_URL}/latest/download/release-manifest.json" \
+      "${R2_BASE_URL:+${R2_BASE_URL}/latest.json}" \
+      "${CNB_BASE_URL:+${CNB_BASE_URL}/latest/download/release-manifest.json}" \
       "${GITHUB_BASE_URL}/latest/download/release-manifest.json" \
       "${manifest_file}"; then
-      die "Could not resolve the latest release from R2, CNB, or GitHub. Check network connectivity or pass --version <tag>."
+      die "Could not resolve the latest release from GitHub. Check network connectivity or pass --version <tag>."
     fi
     RELEASE_TAG="v${RESOLVED_VERSION}"
     return 0
@@ -473,8 +471,8 @@ resolve_release_metadata() {
 
   # Best-effort manifest fetch for SHA-256 verification on pinned versions.
   race_manifest_fetch \
-    "${R2_BASE_URL}/${RELEASE_TAG}/relay-v2-manifest.json" \
-    "${CNB_BASE_URL}/download/${RELEASE_TAG}/release-manifest.json" \
+    "${R2_BASE_URL:+${R2_BASE_URL}/${RELEASE_TAG}/relay-v2-manifest.json}" \
+    "${CNB_BASE_URL:+${CNB_BASE_URL}/download/${RELEASE_TAG}/release-manifest.json}" \
     "${GITHUB_BASE_URL}/download/${RELEASE_TAG}/release-manifest.json" \
     "${manifest_file}" || true
   RESOLVED_VERSION="${requested}"
@@ -486,20 +484,17 @@ resolve_release_metadata() {
 race_binary_mirrors() {
   local tag="$1"
   local asset="$2"
-  local keys=("r2" "cnb" "github")
-  local labels=("R2" "CNB" "GitHub")
-  local urls=(
-    "${R2_BASE_URL}/${tag}/${asset}"
-    "${CNB_BASE_URL}/download/${tag}/${asset}"
-    "${GITHUB_BASE_URL}/download/${tag}/${asset}"
-  )
+  local keys=() labels=() urls=()
+  if [[ -n "${R2_BASE_URL}" ]]; then keys+=("r2"); labels+=("R2"); urls+=("${R2_BASE_URL}/${tag}/${asset}"); fi
+  if [[ -n "${CNB_BASE_URL}" ]]; then keys+=("cnb"); labels+=("CNB"); urls+=("${CNB_BASE_URL}/download/${tag}/${asset}"); fi
+  keys+=("github"); labels+=("GitHub"); urls+=("${GITHUB_BASE_URL}/download/${tag}/${asset}")
   local probe_dir="${WORK_DIR}/probe-race"
   rm -rf "${probe_dir}"
   mkdir -p "${probe_dir}"
 
   local pids=()
   local idx
-  for idx in 0 1 2; do
+  for idx in "${!keys[@]}"; do
     local k="${keys[$idx]}"
     local u="${urls[$idx]}"
     (
@@ -517,7 +512,7 @@ race_binary_mirrors() {
   local tick=0
   while (( tick < 90 )); do
     local all_failed=1
-    for idx in 0 1 2; do
+    for idx in "${!keys[@]}"; do
       local k="${keys[$idx]}"
       if [[ -f "${probe_dir}/${k}.ok" ]]; then
         winner_idx="${idx}"
@@ -534,21 +529,20 @@ race_binary_mirrors() {
     tick=$(( tick + 1 ))
   done
 
-  for idx in 0 1 2; do
+  for idx in "${!keys[@]}"; do
     stop_bg_pid "${pids[$idx]}"
   done
 
   if (( winner_idx < 0 )); then
-    case "${MANIFEST_SOURCE}" in
-      R2) winner_idx=0 ;;
-      CNB) winner_idx=1 ;;
-      *) winner_idx=2 ;;
-    esac
+    winner_idx=$((${#keys[@]} - 1))
+    for idx in "${!keys[@]}"; do
+      if [[ "${labels[$idx]}" == "${MANIFEST_SOURCE}" ]]; then winner_idx="${idx}"; break; fi
+    done
   fi
 
   DOWNLOAD_SOURCES=("${labels[$winner_idx]}")
   DOWNLOAD_URLS=("${urls[$winner_idx]}")
-  for idx in 0 1 2; do
+  for idx in "${!keys[@]}"; do
     if (( idx != winner_idx )); then
       DOWNLOAD_SOURCES+=("${labels[$idx]}")
       DOWNLOAD_URLS+=("${urls[$idx]}")
@@ -557,8 +551,8 @@ race_binary_mirrors() {
 
   PRIMARY_SOURCE="${DOWNLOAD_SOURCES[0]}"
   PRIMARY_URL="${DOWNLOAD_URLS[0]}"
-  FALLBACK_SOURCE="${DOWNLOAD_SOURCES[1]}"
-  FALLBACK_URL="${DOWNLOAD_URLS[1]}"
+  FALLBACK_SOURCE="${DOWNLOAD_SOURCES[1]:-}"
+  FALLBACK_URL="${DOWNLOAD_URLS[1]:-}"
 }
 
 verify_downloaded_file() {

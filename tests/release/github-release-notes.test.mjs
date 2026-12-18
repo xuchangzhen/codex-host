@@ -223,7 +223,7 @@ describe("github release notes template rendering", () => {
     const validation = releaseAnnouncementSchema.safeParse({
       version: "0.49.0",
       publishedAt: "2026-12-17T00:00:00Z",
-      url: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v0.49.0",
+      url: "https://github.com/xuchangzhen/codex-host/releases/tag/v0.49.0",
       ...parsed,
     });
     expect(validation.success).toBe(true);

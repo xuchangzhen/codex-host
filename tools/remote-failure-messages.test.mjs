@@ -29,7 +29,7 @@ const TEMPLATED = new Map([
 
 it.each([
   [45, "Node.js"],
-  [56, "npm"],
+  [56, "curl"],
   [57, "Codex CLI（命令行工具）"],
   [58, "codexhost"],
 ])("names the missing tool for SSH exit code %s", async (code, tool) => {
