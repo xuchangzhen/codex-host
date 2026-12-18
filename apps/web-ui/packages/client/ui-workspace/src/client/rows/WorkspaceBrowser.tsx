@@ -1554,10 +1554,10 @@ function SessionTree({
       }
     } else {
       for (const room of matchedGroupRooms) {
-        rowKeys.push(`project-group:${group.key}:${room.roomId}`);
+        keys.push(`project-group:${group.key}:${room.roomId}`);
       }
       if (visible !== null) {
-        for (const key of threadView.rowKeys(visible.rows, rowKeyOf)) rowKeys.push(key);
+        for (const key of threadView.rowKeys(visible.rows, rowKeyOf)) keys.push(key);
       }
     }
     const matchesArchiveFilter = (id: string): boolean => {

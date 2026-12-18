@@ -1558,7 +1558,7 @@ function GroupEditorModalContent({
     mode === "add-member" &&
     !isRemoteRoom &&
     effectiveLocalCwd.length > 0 &&
-    (existingRoom?.projectlessWorkspace === true ||
+    (existingRoom?.projectlessWorkspace !== undefined ||
       effectiveLocalCwd !== (existingRoom?.defaultCwd ?? "").trim());
 
   const handleSubmit = async (): Promise<void> => {

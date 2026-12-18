@@ -3526,107 +3526,20 @@ it("recovers the Inspector switch and groups disabled Agents below the active li
   }
 });
 
-describe("Renderer Sponsor and About pages", () => {
-  it("renders the standalone sponsor page with cost items, QR code, and WeChat copy action", async () => {
+describe("Renderer About page", () => {
+  it("omits upstream Sponsor page and About sponsor button", () => {
     const messages = rendererSettingsMessages("zh-CN");
-    const page = createDefaultRendererSettingsPages(messages).find((item) => item.id === "sponsor");
-    assert(page);
+    const pages = createDefaultRendererSettingsPages(messages);
+    expect(pages.some((item) => item.id === "sponsor")).toBe(false);
 
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    const fakeDocument = new FakeDocument();
-    (fakeDocument as unknown as { defaultView: unknown }).defaultView = {
-      navigator: { clipboard: { writeText } },
-    };
-    const content = fakeDocument.createElement("div");
-    const scope = new RendererSettingsPageScope();
-    const cleanup = page.mount({
-      content: content as unknown as HTMLElement,
-      signal: scope.signal,
-      runLatest: (operation, handlers) => scope.runLatest(operation, handlers),
-    });
-
-    try {
-      const text = visibleText(content);
-      expect(text).toContain("赞助 CodexHost");
-      expect(text).toContain("开发维护");
-      expect(text).toContain("AI 订阅与额度");
-      expect(text).toContain("服务器与基础设施");
-      expect(text).toContain("hello@chost.dev");
-
-      const qrImage = descendants(content).find(
-        (el) =>
-          el.tagName === "img" &&
-          (el as unknown as { alt?: string }).alt === messages.sponsor.personalQrAlt,
-      );
-      assert(qrImage);
-      expect((qrImage as unknown as { src?: string }).src).toBeTruthy();
-
-      const copyButton = descendants(content).find(
-        (el) => el.tagName === "button" && visibleText(el).includes(messages.sponsor.copyButton),
-      );
-      assert(copyButton);
-      copyButton.click();
-
-      await vi.waitFor(() => {
-        expect(writeText).toHaveBeenCalledWith("hello@chost.dev");
-        expect(visibleText(copyButton)).toContain(messages.sponsor.copiedButton);
-      });
-
-      const wechatTab = descendants(content).find(
-        (el) => el.tagName === "button" && el.dataset.contactChannel === "wechat",
-      );
-      assert(wechatTab);
-      wechatTab.click();
-      expect(visibleText(content)).toContain("a28417416");
-
-      copyButton.click();
-      await vi.waitFor(() => {
-        expect(writeText).toHaveBeenCalledWith("a28417416");
-        expect(visibleText(copyButton)).toContain(messages.sponsor.copiedButton);
-      });
-
-      const cheerButton = descendants(content).find(
-        (el) =>
-          el.tagName === "button" && visibleText(el).includes(messages.sponsor.cheerIdleLabel),
-      );
-      assert(cheerButton);
-      cheerButton.click();
-      expect(visibleText(cheerButton)).toContain(messages.sponsor.cheerActivePrefix);
-      expect(visibleText(cheerButton)).toContain("×1");
-
-      const creditsToggle = descendants(content).find(
-        (el) => el.tagName === "button" && el.dataset.sponsorCreditsToggle === "true",
-      );
-      assert(creditsToggle);
-      const creditsPanel = descendants(content).find(
-        (el) => el.className === "sponsor-credits-panel",
-      );
-      assert(creditsPanel);
-      expect(creditsToggle.getAttribute("aria-expanded")).toBe("false");
-      expect(creditsPanel.hidden).toBe(true);
-      creditsToggle.click();
-      expect(creditsToggle.getAttribute("aria-expanded")).toBe("true");
-      expect(creditsPanel.hidden).toBe(false);
-      expect(visibleText(creditsPanel)).toContain(messages.sponsor.creditsEmptyHint);
-      creditsToggle.click();
-      expect(creditsToggle.getAttribute("aria-expanded")).toBe("false");
-      expect(creditsPanel.hidden).toBe(true);
-    } finally {
-      cleanup?.();
-      scope.dispose();
-    }
-  });
-
-  it("navigates from About page to the standalone Sponsor page", () => {
-    const messages = rendererSettingsMessages("zh-CN");
-    const page = createDefaultRendererSettingsPages(messages).find((item) => item.id === "about");
-    assert(page);
+    const aboutPage = pages.find((item) => item.id === "about");
+    assert(aboutPage);
 
     const navigateToPage = vi.fn().mockReturnValue(true);
     const fakeDocument = new FakeDocument();
     const content = fakeDocument.createElement("div");
     const scope = new RendererSettingsPageScope();
-    const cleanup = page.mount({
+    const cleanup = aboutPage.mount({
       content: content as unknown as HTMLElement,
       signal: scope.signal,
       runLatest: (operation, handlers) => scope.runLatest(operation, handlers),
@@ -3634,65 +3547,10 @@ describe("Renderer Sponsor and About pages", () => {
     });
 
     try {
-      const sponsorButton = descendants(content).find(
-        (el) => el.tagName === "button" && visibleText(el).includes(messages.aboutSponsorButton),
-      );
-      assert(sponsorButton);
-      sponsorButton.click();
-      expect(navigateToPage).toHaveBeenCalledWith("sponsor");
-    } finally {
-      cleanup?.();
-      scope.dispose();
-    }
-  });
-
-  it("reuses GitHub CLI starring on the Sponsor page when gh is available", async () => {
-    const messages = rendererSettingsMessages("zh-CN");
-    const starGitHubRepository = vi.fn().mockResolvedValue({ ghAvailable: true, starred: true });
-    const updateClient = {
-      checkUpdate: vi.fn(),
-      startUpdate: vi.fn(),
-      readUpdateStatus: vi.fn(),
-      getGitHubStarStatus: vi.fn().mockResolvedValue({ ghAvailable: true, starred: false }),
-      starGitHubRepository,
-    };
-    const page = createDefaultRendererSettingsPages(messages, () => updateClient).find(
-      (item) => item.id === "sponsor",
-    );
-    assert(page);
-
-    const fakeDocument = new FakeDocument();
-    const content = fakeDocument.createElement("div");
-    const scope = new RendererSettingsPageScope();
-    const cleanup = page.mount({
-      content: content as unknown as HTMLElement,
-      signal: scope.signal,
-      runLatest: (operation, handlers) => scope.runLatest(operation, handlers),
-    });
-
-    try {
-      await vi.waitFor(() => {
-        const starBtn = descendants(content).find(
-          (el) =>
-            el.tagName === "button" && visibleText(el).includes(messages.sponsor.introStarLabel),
-        );
-        expect(starBtn).toBeDefined();
-      });
-
-      const starButton = descendants(content).find(
-        (el) =>
-          el.tagName === "button" && visibleText(el).includes(messages.sponsor.introStarLabel),
-      );
-      assert(starButton);
-      starButton.click();
-
-      await vi.waitFor(() => {
-        expect(starGitHubRepository).toHaveBeenCalledTimes(1);
-        expect(visibleText(starButton)).toContain(messages.sponsor.introStarLabel);
-        expect(starButton.title).toBe(messages.githubStarred);
-        expect(starButton.classList.contains("is-starred")).toBe(true);
-        expect(starButton.disabled).toBe(true);
-      });
+      const text = visibleText(content);
+      expect(text).not.toContain("赞助");
+      expect(text).not.toContain("Sponsor");
+      expect(text).not.toContain("hello@chost.dev");
     } finally {
       cleanup?.();
       scope.dispose();

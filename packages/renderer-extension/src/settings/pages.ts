@@ -6,7 +6,6 @@ import {
 import { consoleMessages } from "../console/messages.js";
 import { createRemoteConnectionsPage } from "./remote-connections-page.js";
 import { createMobileWebPage, type RendererMobileWebClient } from "./mobile-web-page.js";
-import { createSponsorSettingsPage } from "./sponsor-page.js";
 import type { RemoteConnectionsControl } from "../remote-connections-control.js";
 import type {
   ReleaseAnnouncement,
@@ -138,7 +137,6 @@ export const DEFAULT_RENDERER_SETTINGS_PAGE_IDS = [
   "appearance",
   "updates",
   "about",
-  "sponsor",
 ] as const;
 
 export type DefaultRendererSettingsPageId = (typeof DEFAULT_RENDERER_SETTINGS_PAGE_IDS)[number];
@@ -409,25 +407,6 @@ function aboutPage(
         context.signal,
         true,
       );
-      if (context.navigateToPage) {
-        const navigateToSponsor = context.navigateToPage;
-        const sponsorButton = document.createElement("button");
-        sponsorButton.type = "button";
-        sponsorButton.className = "settings-github-pill";
-        const heartWrap = document.createElement("span");
-        heartWrap.style.display = "inline-flex";
-        heartWrap.style.alignItems = "center";
-        heartWrap.style.color = "light-dark(#e11d48, #fb7185)";
-        heartWrap.setAttribute("aria-hidden", "true");
-        heartWrap.append(createRendererSettingsIcon("heart", 14));
-        const sponsorLabel = document.createElement("span");
-        sponsorLabel.textContent = messages.aboutSponsorButton;
-        sponsorButton.append(heartWrap, sponsorLabel);
-        sponsorButton.addEventListener("click", () => {
-          navigateToSponsor("sponsor");
-        });
-        brandActions.append(sponsorButton);
-      }
       brand.append(mark, brandMeta, brandActions);
 
       const introduction = document.createElement("div");
@@ -1373,7 +1352,6 @@ export function createDefaultRendererSettingsPages(
     }),
     updatesPage(messages, getUpdateClient),
     aboutPage(messages, getUpdateClient),
-    createSponsorSettingsPage(messages, getUpdateClient),
   ]);
 }
 

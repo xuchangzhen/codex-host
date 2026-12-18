@@ -25,7 +25,6 @@ import GitPullRequest from "lucide/dist/esm/icons/git-pull-request.mjs";
 import Globe from "lucide/dist/esm/icons/globe.mjs";
 import GripVertical from "lucide/dist/esm/icons/grip-vertical.mjs";
 import Handshake from "lucide/dist/esm/icons/handshake.mjs";
-import Heart from "lucide/dist/esm/icons/heart.mjs";
 import Info from "lucide/dist/esm/icons/info.mjs";
 import Languages from "lucide/dist/esm/icons/languages.mjs";
 import LayoutDashboard from "lucide/dist/esm/icons/layout-dashboard.mjs";
@@ -127,7 +126,6 @@ export const RENDERER_SETTINGS_ICON_NAMES = [
   "puzzle",
   "sliders",
   "sparkles",
-  "heart",
   "git-pull-request",
   "server",
   "handshake",
@@ -227,7 +225,6 @@ const iconNodes = {
   plug: Plug,
   puzzle: Puzzle,
   sparkles: Sparkles,
-  heart: Heart,
   "git-pull-request": GitPullRequest,
   server: Server,
   handshake: Handshake,
