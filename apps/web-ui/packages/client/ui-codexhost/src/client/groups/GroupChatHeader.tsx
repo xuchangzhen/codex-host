@@ -28,6 +28,7 @@ import {
   Button,
   IconEditOutlineRegular,
   IconEllipsisOutlineRegular,
+  IconNewChatOutlineRegular,
   IconPanelLeftOutlineRegular,
   IconPlusOutlineRegular,
   IconRefreshOutlineRegular,
@@ -87,7 +88,10 @@ export interface GroupChatHeaderProps {
   readonly reconnectingPeerIds?: ReadonlySet<string> | undefined;
   readonly onReconnectPeer?: ((peerId: string) => Promise<void>) | undefined;
   readonly remotePeerOffline?: boolean | undefined;
+  readonly onStartConversation?: (() => void) | undefined;
   readonly onOpenAddMember: () => void;
+  /** Open Add member focused on a remote Harness for cross-host dispatch. */
+  readonly onOpenCrossHostDispatch?: (() => void) | undefined;
   readonly loadModelCatalog?: (() => Promise<ModelCatalog>) | undefined;
   readonly onHandoffMember?:
     ((input: GroupMemberHandoffSubmitInput) => Promise<GroupMemberHandoffSubmitResult>) | undefined;
@@ -203,7 +207,9 @@ export const GroupChatHeader = memo(function GroupChatHeader({
   reconnectingPeerIds,
   onReconnectPeer,
   remotePeerOffline,
+  onStartConversation,
   onOpenAddMember,
+  onOpenCrossHostDispatch,
   loadModelCatalog,
   onHandoffMember,
   supportsMemberSidebarVisibility = false,
@@ -851,6 +857,31 @@ export const GroupChatHeader = memo(function GroupChatHeader({
             </Tooltip>
           )}
 
+          {onStartConversation !== undefined && (
+            <Tooltip
+              label={
+                addMemberDisabled && room.remote !== undefined
+                  ? t("header.newSessionRemoteOffline", { host: room.remote.displayName })
+                  : t("header.newSessionTooltip")
+              }
+              side="bottom"
+            >
+              <span className={css.headerActionTooltipWrap}>
+                <button
+                  type="button"
+                  className={css.headerActionBtn}
+                  aria-label={t("header.newSession")}
+                  disabled={addMemberDisabled}
+                  data-group-header-new-session=""
+                  onClick={onStartConversation}
+                >
+                  <IconNewChatOutlineRegular size={13} />
+                  <span className={css.actionBtnLabel}>{t("header.newSession")}</span>
+                </button>
+              </span>
+            </Tooltip>
+          )}
+
           <Tooltip label={addMemberDisabledReason ?? t("header.addMember")} side="bottom">
             <span className={css.headerActionTooltipWrap}>
               <button
@@ -866,6 +897,20 @@ export const GroupChatHeader = memo(function GroupChatHeader({
               </button>
             </span>
           </Tooltip>
+
+          {room.remote === undefined && onOpenCrossHostDispatch !== undefined && (
+            <Tooltip label={t("header.dispatchCrossHostTooltip")} side="bottom">
+              <button
+                type="button"
+                className={css.headerActionBtn}
+                aria-label={t("header.dispatchCrossHost")}
+                data-group-header-dispatch-remote=""
+                onClick={onOpenCrossHostDispatch}
+              >
+                <span className={css.actionBtnLabel}>{t("header.dispatchCrossHost")}</span>
+              </button>
+            </Tooltip>
+          )}
 
           <GroupSettingsPopover
             open={settingsOpen}

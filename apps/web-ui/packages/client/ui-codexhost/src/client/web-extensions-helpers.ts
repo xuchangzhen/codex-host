@@ -780,7 +780,7 @@ export function buildDefaultSettings(
   return next;
 }
 
-const CODEXHOST_GITHUB_REPO_LOWER = "bytepioneer-ai/codex-host";
+const CODEXHOST_GITHUB_REPO_LOWER = "xuchangzhen/codex-host";
 const GITHUB_REPO_SLUG = /^[a-z0-9-]+\/[a-z0-9_.-]+$/iu;
 const GITHUB_REPO_URL =
   /^https:\/\/github\.com\/([a-z0-9-]+)\/([a-z0-9_.-]+?)(?:\.git)?(?:[/?#]|$)/iu;

@@ -63,7 +63,7 @@ describe("update staging storage and reuse", () => {
       target: "macos-arm64",
       assetName: "codexhost-1.2.3-macos-arm64.dmg",
       source: {
-        url: "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+        url: "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
         sha256: sha256(firstBytes),
         size: firstBytes.length,
       },
@@ -94,7 +94,7 @@ describe("update staging storage and reuse", () => {
       target: "macos-arm64",
       assetName: "codexhost-1.2.4-macos-arm64.dmg",
       source: {
-        url: "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.4/codexhost-1.2.4-macos-arm64.dmg",
+        url: "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.4/codexhost-1.2.4-macos-arm64.dmg",
         sha256: sha256(secondBytes),
         size: secondBytes.length,
       },
@@ -122,7 +122,7 @@ describe("update staging storage and reuse", () => {
       target: "macos-arm64",
       assetName: "codexhost-1.2.3-macos-arm64.dmg",
       source: {
-        url: "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+        url: "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
         sha256: sha256(bytes),
         size: bytes.length,
       },
@@ -147,7 +147,7 @@ describe("update staging storage and reuse", () => {
     const common = await commonOptions(root, "1.2.3");
     const bytes = Buffer.from("verified-dmg-payload");
     const source = {
-      url: "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+      url: "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
       sha256: sha256(bytes),
       size: bytes.length,
     };
@@ -358,7 +358,7 @@ describe("update staging storage and reuse", () => {
     );
 
     const source = {
-      url: "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+      url: "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
       sha256: sha256(bytes),
       size: bytes.length,
     };
@@ -421,7 +421,7 @@ describe("update staging storage and reuse", () => {
         target: "macos-arm64",
         assetName: "codexhost-1.2.3-macos-arm64.dmg",
         source: {
-          url: "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+          url: "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           sha256: sha256(bytes),
           size: bytes.length,
         },

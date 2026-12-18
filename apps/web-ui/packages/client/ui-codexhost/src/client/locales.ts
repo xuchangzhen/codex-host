@@ -712,15 +712,15 @@ export const en = {
   "remotePeers.ssh.setup.workingDesc":
     "Installation and connection will complete automatically. Keep this dialog open.",
   "remotePeers.ssh.setup.descAdd":
-    "SSH connected, but @codexhost/cli is needed on this host. Installing will continue connecting automatically.",
+    "SSH connected, but CodexHost is needed on this host. Installing will continue connecting automatically.",
   "remotePeers.ssh.setup.descOutdatedAdd":
-    "SSH connected, but the remote @codexhost/cli is outdated. Updating will continue connecting automatically.",
+    "SSH connected, but the remote CodexHost is outdated. Updating will continue connecting automatically.",
   "remotePeers.ssh.setup.descTest":
-    "SSH connected, but @codexhost/cli is needed on this host. Installing will re-verify the connection automatically.",
+    "SSH connected, but CodexHost is needed on this host. Installing will re-verify the connection automatically.",
   "remotePeers.ssh.setup.descOutdatedTest":
-    "SSH connected, but the remote @codexhost/cli is outdated. Updating will re-verify the connection automatically.",
-  "remotePeers.ssh.setup.stepInstall": "Install @codexhost/cli on remote host",
-  "remotePeers.ssh.setup.stepUpdate": "Update @codexhost/cli on remote host",
+    "SSH connected, but the remote CodexHost is outdated. Updating will re-verify the connection automatically.",
+  "remotePeers.ssh.setup.stepInstall": "Install CodexHost on remote host",
+  "remotePeers.ssh.setup.stepUpdate": "Update CodexHost on remote host",
   "remotePeers.ssh.setup.stepConnectAdd": "Connect and add remote host",
   "remotePeers.ssh.setup.stepConnectTest": "Verify connection",
   "remotePeers.ssh.setup.stepDone": "Ready ({version})",
@@ -819,9 +819,13 @@ export const en = {
   "remotePeers.upgrade.unsupported.description":
     "“{name}” could not start an automatic update: {reason}",
   "remotePeers.upgrade.legacy.commandLabel": "Run on the remote host",
-  "remotePeers.upgrade.legacy.npmLabel": "Or upgrade global npm CLI",
+  "remotePeers.upgrade.legacy.windowsLabel":
+    "Download Windows installer (.exe) from GitHub Releases",
+  "remotePeers.upgrade.legacy.npmLabel": "Or download from GitHub Releases",
   "remotePeers.upgrade.legacy.macosHint":
-    "On macOS Desktop, you can also open Settings → Updates directly on that Mac.",
+    "On macOS, you can also download and install the .dmg package directly from xuchangzhen/codex-host Releases.",
+  "remotePeers.upgrade.legacy.windowsHint":
+    "On Windows, download and run codexhost-<version>-windows-x64.exe from xuchangzhen/codex-host Releases on that PC.",
   "remotePeers.upgrade.legacy.copy": "Copy",
   "remotePeers.upgrade.legacy.copied": "Copied",
   "remotePeers.syncMesh.button": "Sync connections",
@@ -1293,7 +1297,7 @@ export const en = {
   "extensions.create.promptLabel": "Prompt for your AI assistant",
   "extensions.create.promptTemplate": [
     "Please read the codexhost plugin authoring guide:",
-    "https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
+    "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
     "",
     "Build a codexhost plugin (manifestVersion: 2) for me with this goal:",
     "[Describe what you want the plugin to do, e.g. a standalone page with a floating timer widget]",
@@ -1548,12 +1552,6 @@ export const en = {
   "opsStrip.refresh": "Refresh status",
   "opsStrip.manageAccounts": "Accounts",
   "opsStrip.balance": "Balance",
-  "opsStrip.outerRing": "Outer · {period}",
-  "opsStrip.innerRing": "Inner · {period}",
-  "opsStrip.period.fiveHour": "5h",
-  "opsStrip.period.sevenDay": "7d",
-  "opsStrip.period.weekly": "Weekly",
-  "opsStrip.period.monthly": "Monthly",
   "opsStrip.orbDragHint": "Drag anywhere · snap to edges",
   "opsStrip.orbHide": "Hide orb",
   "opsStrip.orbAccountShow": "Show on quota orb",
@@ -1621,14 +1619,20 @@ export const en = {
   "githubStar.starring": "Starring…",
   "githubStar.starred": "Starred",
   "githubStar.tipGh":
-    "Stars BytePioneer-AI/codex-host via your local GitHub CLI, without opening a browser",
-  "githubStar.tipBrowser": "Opens BytePioneer-AI/codex-host on GitHub in your browser",
+    "Stars xuchangzhen/codex-host via your local GitHub CLI, without opening a browser",
+  "githubStar.tipBrowser": "Opens xuchangzhen/codex-host on GitHub in your browser",
   "githubStar.close": "Dismiss",
 
   "session.copyAsMarkdown": "Copy conversation as Markdown",
   "session.copyAsMarkdownCopied": "Conversation copied as Markdown",
   "session.copyAsMarkdownEmpty": "This conversation has no messages to copy",
   "session.copyAsMarkdownFailed": "Could not copy conversation as Markdown",
+  "opsStrip.period.fiveHour": "5h",
+  "opsStrip.period.sevenDay": "7d",
+  "opsStrip.period.weekly": "Week",
+  "opsStrip.period.monthly": "Month",
+  "opsStrip.outerRing": "{period} quota, outer ring",
+  "opsStrip.innerRing": "{period} quota, inner ring",
 } as const;
 
 export type ImportLocaleKey = keyof typeof en;
@@ -2451,7 +2455,7 @@ export const zh: Record<ImportLocaleKey, string> = {
   "extensions.create.promptLabel": "发给 AI 的提示词（可直接编辑后复制）",
   "extensions.create.promptTemplate": [
     "请先阅读 codexhost 插件开发规范：",
-    "https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
+    "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
     "",
     "帮我开发一个 codexhost 插件（manifestVersion: 2），需求如下：",
     "【在这里描述你想做的插件功能，例如：带悬浮计时挂件的独立页面】",
@@ -2766,15 +2770,15 @@ export const zh: Record<ImportLocaleKey, string> = {
   "remotePeers.ssh.setup.workingTitle": "正在准备远端主机…",
   "remotePeers.ssh.setup.workingDesc": "安装完成后将自动继续，期间请保持窗口开启。",
   "remotePeers.ssh.setup.descAdd":
-    "SSH 登录已通，但远端需要安装 @codexhost/cli。点击安装后将自动继续连接并添加主机。",
+    "SSH 登录已通，但远端需要安装 CodexHost。点击安装后将自动继续连接并添加主机。",
   "remotePeers.ssh.setup.descOutdatedAdd":
-    "SSH 登录已通，但远端 @codexhost/cli 版本过旧。点击更新后将自动继续连接并添加主机。",
+    "SSH 登录已通，但远端 CodexHost 版本过旧。点击更新后将自动继续连接并添加主机。",
   "remotePeers.ssh.setup.descTest":
-    "SSH 登录已通，但远端需要安装 @codexhost/cli。点击安装后将自动重新测试连接。",
+    "SSH 登录已通，但远端需要安装 CodexHost。点击安装后将自动重新测试连接。",
   "remotePeers.ssh.setup.descOutdatedTest":
-    "SSH 登录已通，但远端 @codexhost/cli 版本过旧。点击更新后将自动重新测试连接。",
-  "remotePeers.ssh.setup.stepInstall": "在远端安装 @codexhost/cli",
-  "remotePeers.ssh.setup.stepUpdate": "更新远端 @codexhost/cli",
+    "SSH 登录已通，但远端 CodexHost 版本过旧。点击更新后将自动重新测试连接。",
+  "remotePeers.ssh.setup.stepInstall": "在远端安装 CodexHost",
+  "remotePeers.ssh.setup.stepUpdate": "更新远端 CodexHost",
   "remotePeers.ssh.setup.stepConnectAdd": "自动建立连接并添加主机",
   "remotePeers.ssh.setup.stepConnectTest": "自动重新验证连接",
   "remotePeers.ssh.setup.stepDone": "已就绪（{version}）",
@@ -2869,9 +2873,12 @@ export const zh: Record<ImportLocaleKey, string> = {
   "remotePeers.upgrade.unsupported.title": "暂不支持自动更新",
   "remotePeers.upgrade.unsupported.description": "「{name}」无法自动触发更新：{reason}",
   "remotePeers.upgrade.legacy.commandLabel": "在远端终端执行",
-  "remotePeers.upgrade.legacy.npmLabel": "若通过 npm 全局安装",
+  "remotePeers.upgrade.legacy.windowsLabel": "从 GitHub Releases 下载 Windows 安装包（.exe）",
+  "remotePeers.upgrade.legacy.npmLabel": "或从 GitHub Releases 手动下载",
   "remotePeers.upgrade.legacy.macosHint":
-    "若为 macOS 桌面版，也可直接在该 Mac 的「设置 → 更新」中点击更新。",
+    "若为 macOS，也可直接从 xuchangzhen/codex-host Releases 下载并安装 .dmg 安装包。",
+  "remotePeers.upgrade.legacy.windowsHint":
+    "请在该 Windows 电脑上从 xuchangzhen/codex-host Releases 下载并运行 codexhost-<版本>-windows-x64.exe。",
   "remotePeers.upgrade.legacy.copy": "复制",
   "remotePeers.upgrade.legacy.copied": "已复制",
   "remotePeers.syncMesh.button": "一键互通",
@@ -3069,12 +3076,6 @@ export const zh: Record<ImportLocaleKey, string> = {
   "opsStrip.refresh": "刷新状态",
   "opsStrip.manageAccounts": "管理账号",
   "opsStrip.balance": "余额",
-  "opsStrip.outerRing": "外圈 · {period}",
-  "opsStrip.innerRing": "内圈 · {period}",
-  "opsStrip.period.fiveHour": "5 小时",
-  "opsStrip.period.sevenDay": "7 天",
-  "opsStrip.period.weekly": "周",
-  "opsStrip.period.monthly": "月",
   "opsStrip.orbDragHint": "可自由拖动，贴边自动半收起",
   "opsStrip.orbHide": "隐藏悬浮球",
   "opsStrip.orbAccountShow": "在悬浮球显示",
@@ -3140,11 +3141,17 @@ export const zh: Record<ImportLocaleKey, string> = {
   "githubStar.starring": "正在 Star…",
   "githubStar.starred": "已 Star",
   "githubStar.tipGh": "通过本机 GitHub CLI 直接点 Star，不打开浏览器",
-  "githubStar.tipBrowser": "在浏览器中打开 GitHub 上的 BytePioneer-AI/codex-host",
+  "githubStar.tipBrowser": "在浏览器中打开 GitHub 上的 xuchangzhen/codex-host",
   "githubStar.close": "关闭",
 
   "session.copyAsMarkdown": "复制对话为 Markdown",
   "session.copyAsMarkdownCopied": "已复制对话为 Markdown",
   "session.copyAsMarkdownEmpty": "该会话暂无可复制的对话内容",
   "session.copyAsMarkdownFailed": "复制对话为 Markdown 失败",
+  "opsStrip.period.fiveHour": "5 小时",
+  "opsStrip.period.sevenDay": "7 天",
+  "opsStrip.period.weekly": "周",
+  "opsStrip.period.monthly": "月",
+  "opsStrip.outerRing": "{period} 额度，外环",
+  "opsStrip.innerRing": "{period} 额度，内环",
 };

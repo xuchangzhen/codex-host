@@ -274,7 +274,10 @@ export async function planGroupMember(
     ...(input.kind !== "existing" ? { threadCreatedByRoom: true } : {}),
     joinedAtSeq: room.lastSeq,
     lastDeliveredSeq:
-      input.kind === "existing" && input.includeRecentHistory !== false ? 0 : room.lastSeq,
+      input.includeRecentHistory === true ||
+      (input.kind === "existing" && input.includeRecentHistory !== false)
+        ? 0
+        : room.lastSeq,
     lastRosterVersion: 0,
     lastMemoryVersion: 0,
     createdAt: new Date().toISOString(),

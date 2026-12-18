@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
@@ -76,12 +77,43 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const LINUX_ARCHIVE_BYTES = Buffer.from("linux-archive-fixture");
+const LINUX_ARCHIVE_SHA256 = createHash("sha256").update(LINUX_ARCHIVE_BYTES).digest("hex");
+
 const release = {
   version: "1.1.0",
   releaseNotes: "Fixes",
-  releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.1.0",
-  assets: [],
+  releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.1.0",
+  assets: [
+    {
+      name: "codexhost-1.1.0-linux-x64.tar.gz",
+      downloadUrl:
+        "https://github.com/xuchangzhen/codex-host/releases/download/v1.1.0/codexhost-1.1.0-linux-x64.tar.gz",
+      digest: `sha256:${LINUX_ARCHIVE_SHA256}`,
+      size: LINUX_ARCHIVE_BYTES.length,
+    },
+  ],
 };
+
+async function linuxArchiveLayout() {
+  const installRoot = path.join(root, "linux-install");
+  const appDirectory = path.join(installRoot, "app");
+  await mkdir(path.join(installRoot, "libexec"), { recursive: true });
+  await mkdir(appDirectory, { recursive: true });
+  await writeFile(path.join(installRoot, "libexec", "codexhost-updater"), "updater");
+  const target: ConsoleUpdateTarget = {
+    distribution: {
+      schemaVersion: 1,
+      version: "1.0.0",
+      distribution: "installer",
+      target: "linux-x64",
+    },
+    appDirectory,
+    runtimeDescriptorPath: path.join(root, "runtime", "desktop-runtime-v1.json"),
+    codexhostRunning: false,
+  };
+  return { target, installRoot, environment: {} as NodeJS.ProcessEnv };
+}
 
 async function npmLayout(platform: NodeJS.Platform = process.platform) {
   const packageRoot = path.join(root, "package");
@@ -115,7 +147,7 @@ async function npmLayout(platform: NodeJS.Platform = process.platform) {
 
 describe("console updates", () => {
   it("reports an available update from distribution metadata alone", async () => {
-    const { target, environment } = await npmLayout();
+    const { target, environment } = await linuxArchiveLayout();
     const updates = createConsoleUpdates({
       onHandedOff: vi.fn(),
       environment,
@@ -124,7 +156,7 @@ describe("console updates", () => {
     });
     await expect(updates.check(target)).resolves.toMatchObject({
       currentVersion: "1.0.0",
-      installation: "npm",
+      installation: "linux-archive",
       latestVersion: "1.1.0",
       updateAvailable: true,
       installationAvailable: true,
@@ -133,17 +165,24 @@ describe("console updates", () => {
   });
 
   it("reports ready staged state and cleans obsolete staged directories on check", async () => {
-    const { target, environment } = await npmLayout();
+    const { target, environment } = await linuxArchiveLayout();
     const stateDirectory = path.join(root, "state");
-    await mkdir(path.join(stateDirectory, "staged"), { recursive: true });
+    const artifactDirectory = path.join(stateDirectory, "staged", "update-1.1.0");
+    await mkdir(artifactDirectory, { recursive: true });
+    const artifactPath = path.join(artifactDirectory, "codexhost-1.1.0-linux-x64.tar.gz");
+    await writeFile(artifactPath, LINUX_ARCHIVE_BYTES);
     await writeFile(
       path.join(stateDirectory, "staged", "staged-v1.json"),
       JSON.stringify({
         schemaVersion: 1,
         version: "1.1.0",
-        distribution: "npm",
+        distribution: "installer",
         target: "linux-x64",
         stagedAt: 1_700_000_000,
+        assetName: "codexhost-1.1.0-linux-x64.tar.gz",
+        artifactPath,
+        sha256: LINUX_ARCHIVE_SHA256,
+        size: LINUX_ARCHIVE_BYTES.length,
       }),
     );
     const updates = createConsoleUpdates({
@@ -160,7 +199,7 @@ describe("console updates", () => {
 
     // Once upgraded to 1.1.0, check() cleans obsolete staged metadata.
     const distribution = target.distribution;
-    if (!distribution) throw new Error("expected npm distribution metadata");
+    if (!distribution) throw new Error("expected installer distribution metadata");
     await updates.check({
       ...target,
       distribution: { ...distribution, version: "1.1.0" },
@@ -170,175 +209,37 @@ describe("console updates", () => {
     ).toThrow();
   });
 
-  it("ignores a leftover installer staged record when checking an npm installation", async () => {
+  it("disables automatic npm updates and refuses start without querying upstream @codexhost/cli", async () => {
     const { target, environment } = await npmLayout();
-    const stateDirectory = path.join(root, "state");
-    const artifactDirectory = path.join(stateDirectory, "staged", "update-1.1.0");
-    await mkdir(artifactDirectory, { recursive: true });
-    const artifactPath = path.join(artifactDirectory, "codexhost-1.1.0-linux-x64.tar.gz");
-    await writeFile(artifactPath, "installer-bytes");
-    await writeFile(
-      path.join(stateDirectory, "staged", "staged-v1.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        version: "1.1.0",
-        distribution: "installer",
-        target: "linux-x64",
-        stagedAt: 1_700_000_000,
-        assetName: "codexhost-1.1.0-linux-x64.tar.gz",
-        artifactPath,
-        sha256: "a".repeat(64),
-        size: 15,
-      }),
-    );
+    npmRegistry.installable.mockClear();
     const updates = createConsoleUpdates({
       onHandedOff: vi.fn(),
       environment,
-      stateDirectory,
+      stateDirectory: path.join(root, "state"),
       fetchLatest: async () => release,
     });
     const checked = await updates.check(target);
-    expect(checked).toMatchObject({
-      latestVersion: "1.1.0",
-      updateAvailable: true,
-      installationAvailable: true,
-    });
-    expect(checked.stagedVersion).toBeUndefined();
-    expect(checked.backgroundPhase).toBeUndefined();
-  });
-
-  it("waits for an npm registry that has not synced the release", async () => {
-    const { target, environment } = await npmLayout();
-    npmRegistry.installable.mockImplementationOnce(async () => false);
-    const updates = createConsoleUpdates({
-      onHandedOff: vi.fn(),
-      environment,
-      stateDirectory: path.join(root, "state"),
-      fetchLatest: async () => release,
-    });
-    await expect(updates.check(target)).resolves.toMatchObject({
-      latestVersion: "1.1.0",
-      updateAvailable: true,
-      installationAvailable: false,
-      error: null,
-    });
-    expect(npmRegistry.installable).toHaveBeenCalledWith({
-      nodePath: environment.CODEXHOST_NPM_NODE_PATH,
-      npmCliPath: environment.CODEXHOST_NPM_CLI_PATH,
-      packageRoot: environment.CODEXHOST_NPM_PACKAGE_ROOT,
-      version: "1.1.0",
-    });
-  });
-
-  it("discovers updates via CNB mirror when GitHub is unreachable", async () => {
-    const { target, environment } = await npmLayout();
-    discovery.cli.mockResolvedValueOnce(null);
-    discovery.http.mockRejectedValueOnce(new Error("ECONNREFUSED api.github.com"));
-    discovery.cnb.mockResolvedValueOnce({
-      version: "1.1.0",
-      tagName: "v1.1.0",
-      publishedAt: "2026-12-13T00:00:00.000Z",
-      releaseNotes: "CNB Fixes",
-      releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.1.0",
-      assets: [],
-    });
-    const updates = createConsoleUpdates({
-      onHandedOff: vi.fn(),
-      environment,
-      stateDirectory: path.join(root, "state"),
-    });
-    const result = await updates.check(target);
-    expect(updateCheckResultSchema.parse(result)).toMatchObject({
+    expect(updateCheckResultSchema.parse(checked)).toMatchObject({
       currentVersion: "1.0.0",
       installation: "npm",
       latestVersion: "1.1.0",
       updateAvailable: true,
-      installationAvailable: true,
-      releaseNotes: "CNB Fixes",
-      error: null,
+      installationAvailable: false,
+      error: expect.stringContaining("Automatic npm updates are disabled"),
+    });
+    expect(npmRegistry.installable).not.toHaveBeenCalled();
+    await expect(updates.start(target)).rejects.toMatchObject({
+      code: "unsupported",
+      message: expect.stringContaining("Automatic npm updates are disabled"),
     });
   });
 
-  it("uses candidate.version as freshness baseline in start() so lagging CNB does not mark candidate stale", async () => {
-    const { target, environment } = await npmLayout();
-    const stateDirectory = path.join(root, "state");
-    const baseManager = createBackgroundUpdateManager({
-      platform: process.platform,
-      prefetchNpm: async () => {},
-    });
-    const manager = {
-      ...baseManager,
-      start: async (prepared: UpdateManager.PreparedBackgroundUpdate) => ({
-        ...prepared,
-        updaterPid: 9999,
-      }),
-    };
-
-    // Installed = 1.0.0, check() sees GitHub 1.2.0.
-    discovery.cli.mockResolvedValue(null);
-    discovery.http.mockResolvedValueOnce({
-      version: "1.2.0",
-      releaseNotes: "Release 1.2.0",
-      releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.0",
-      assets: [],
-    });
-    discovery.cnb.mockRejectedValueOnce(new Error("CNB temporarily unavailable"));
-
-    const updates = createConsoleUpdates({
-      onHandedOff: vi.fn(),
-      waitForHandoff: true,
-      environment,
-      stateDirectory,
-      manager,
-    });
-    await expect(updates.check(target)).resolves.toMatchObject({
-      latestVersion: "1.2.0",
-      updateAvailable: true,
-      installationAvailable: true,
-    });
-
-    // During start(), lagging CNB responds first with 1.1.0 (> 1.0.0, < 1.2.0) while GitHub returns 1.2.0.
-    discovery.cnb.mockResolvedValueOnce({
-      version: "1.1.0",
-      releaseNotes: "Lagging CNB 1.1.0",
-      releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.1.0",
-      assets: [],
-    });
-    discovery.http.mockImplementationOnce(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      return {
-        version: "1.2.0",
-        releaseNotes: "Release 1.2.0",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.0",
-        assets: [],
-      };
-    });
-
-    const started = await updates.start(target);
-    expect(started.status).toMatchObject({ version: "1.2.0", installation: "npm" });
-  });
-
-  it("does not fall back to npm dist-tags.latest when CNB returns a formal release equal to the installed version", async () => {
+  it("does not fall back to upstream npm registry or CNB when GitHub Release discovery fails", async () => {
     const { target, environment } = await npmLayout();
     npmRegistry.latest.mockClear();
-    discovery.cli.mockResolvedValue(null);
+    discovery.cli.mockResolvedValueOnce(null);
     discovery.http.mockRejectedValueOnce(
       new Error("GitHub latest Release request failed with HTTP 403"),
-    );
-    discovery.cnb.mockResolvedValueOnce({
-      version: "1.0.0",
-      tagName: "v1.0.0",
-      publishedAt: "2026-12-13T00:00:00.000Z",
-      releaseNotes: "Formal CNB 1.0.0",
-      releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.0.0",
-      assets: [],
-    });
-    npmRegistry.latest.mockImplementationOnce((nodePath, npmCliPath) =>
-      npmRegistry.realLatest!(nodePath, npmCliPath, async () => ({
-        code: 0,
-        stdout: "1.1.0\n",
-        stderr: "",
-      })),
     );
     const updates = createConsoleUpdates({
       onHandedOff: vi.fn(),
@@ -349,100 +250,32 @@ describe("console updates", () => {
     expect(updateCheckResultSchema.parse(result)).toMatchObject({
       currentVersion: "1.0.0",
       installation: "npm",
-      latestVersion: "1.0.0",
+      latestVersion: null,
       updateAvailable: false,
       installationAvailable: false,
-      error: null,
+      error: "GitHub latest Release request failed with HTTP 403",
     });
     expect(npmRegistry.latest).not.toHaveBeenCalled();
-
-    // When BOTH GitHub and CNB fail, npm fallback still resolves the release.
-    discovery.http.mockRejectedValueOnce(
-      new Error("GitHub latest Release request failed with HTTP 403"),
-    );
-    discovery.cnb.mockRejectedValueOnce(new Error("CNB unavailable"));
-    const fallbackResult = await updates.check(target);
-    expect(updateCheckResultSchema.parse(fallbackResult)).toMatchObject({
-      currentVersion: "1.0.0",
-      installation: "npm",
-      latestVersion: "1.1.0",
-      updateAvailable: true,
-      installationAvailable: true,
-      error: null,
-    });
-    expect(npmRegistry.latest).toHaveBeenCalledOnce();
+    expect(discovery.cnb).not.toHaveBeenCalled();
   });
 
-  it("falls back to the npm registry when GitHub Release discovery fails", async () => {
-    const { target, environment } = await npmLayout();
-    npmRegistry.latest.mockImplementationOnce((nodePath, npmCliPath) =>
-      npmRegistry.realLatest!(nodePath, npmCliPath, async () => ({
-        code: 0,
-        stdout: "1.1.0\n",
-        stderr: "",
-      })),
-    );
-    const updates = createConsoleUpdates({
-      onHandedOff: vi.fn(),
-      environment,
-      stateDirectory: path.join(root, "state"),
-      fetchLatest: async () => {
-        throw new Error("GitHub latest Release request failed with HTTP 403");
-      },
-    });
-    const result = await updates.check(target);
-    expect(updateCheckResultSchema.parse(result)).toMatchObject({
-      currentVersion: "1.0.0",
-      installation: "npm",
-      latestVersion: "1.1.0",
-      updateAvailable: true,
-      installationAvailable: true,
-      releaseNotes: null,
-      releaseNotesUrl: null,
-      error: null,
-    });
-    expect(npmRegistry.latest).toHaveBeenCalledWith(
-      environment.CODEXHOST_NPM_NODE_PATH,
-      environment.CODEXHOST_NPM_CLI_PATH,
-    );
-  });
-
-  it("discovers npm runtime paths from a global installation when CODEXHOST_NPM_* env vars are absent", async () => {
+  it("does not query npm registry for a global npm installation even when CODEXHOST_NPM_* env vars are absent", async () => {
     const prefix = path.join(root, "prefix");
     const modules = path.join(prefix, "lib", "node_modules");
     const packageRoot = path.join(modules, "@codexhost", "cli-darwin-arm64");
     const appDirectory = path.join(packageRoot, "app");
-    const nodePath = path.join(prefix, "bin", "node");
-    const npmCliPath = path.join(modules, "npm", "bin", "npm-cli.js");
-    const launcherPath = path.join(modules, "@codexhost", "cli", "bin", "codexhost.js");
     await Promise.all([
       mkdir(appDirectory, { recursive: true }),
       mkdir(path.join(packageRoot, "libexec"), { recursive: true }),
-      mkdir(path.dirname(nodePath), { recursive: true }),
-      mkdir(path.dirname(npmCliPath), { recursive: true }),
-      mkdir(path.dirname(launcherPath), { recursive: true }),
     ]);
-    await Promise.all([
-      writeFile(path.join(packageRoot, "libexec", "codexhost-updater"), "updater"),
-      writeFile(nodePath, "node"),
-      writeFile(npmCliPath, "npm"),
-      writeFile(launcherPath, "launcher"),
-    ]);
-    npmRegistry.latest.mockImplementationOnce((node, npmCli) =>
-      npmRegistry.realLatest!(node, npmCli, async () => ({
-        code: 0,
-        stdout: "1.1.0\n",
-        stderr: "",
-      })),
-    );
+    await writeFile(path.join(packageRoot, "libexec", "codexhost-updater"), "updater");
+    npmRegistry.installable.mockClear();
     const updates = createConsoleUpdates({
       onHandedOff: vi.fn(),
       environment: { HOME: path.join(root, "home") },
       platform: "darwin",
       stateDirectory: path.join(root, "state"),
-      fetchLatest: async () => {
-        throw new Error("GitHub latest Release request failed with HTTP 403");
-      },
+      fetchLatest: async () => release,
     });
     const result = await updates.check({
       distribution: {
@@ -460,14 +293,11 @@ describe("console updates", () => {
       installation: "npm",
       latestVersion: "1.1.0",
       updateAvailable: true,
-      installationAvailable: true,
-      releaseNotesUrl: null,
-      error: null,
+      installationAvailable: false,
+      releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.1.0",
+      error: expect.stringContaining("Automatic npm updates are disabled"),
     });
-    expect(npmRegistry.latest).toHaveBeenCalledWith(
-      await realpath(nodePath),
-      await realpath(npmCliPath),
-    );
+    expect(npmRegistry.installable).not.toHaveBeenCalled();
   });
 
   it.each(["failed", "succeeded"])(
@@ -582,8 +412,8 @@ describe("console updates", () => {
   });
 
   it("shows the current preparation failure and replaces it when retrying", async () => {
-    const { target, environment } = await npmLayout("linux");
-    await rm(environment.CODEXHOST_NPM_CLI_PATH);
+    const { target, environment } = await linuxArchiveLayout();
+    let failDownload = true;
     const onHandedOff = vi.fn();
     const spawnUpdater = vi.fn<(executable: string, requestPath: string) => never>(
       (_executable, requestPath) => {
@@ -606,13 +436,22 @@ describe("console updates", () => {
       fetchLatest: async () => release,
       manager: createBackgroundUpdateManager({
         platform: "linux",
+        download: async (_source, destination) => {
+          if (failDownload) throw new Error("download failed");
+          await writeFile(destination, LINUX_ARCHIVE_BYTES, { flag: "wx", mode: 0o600 });
+          return {
+            bytes: LINUX_ARCHIVE_BYTES.length,
+            finalUrl:
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.1.0/codexhost-1.1.0-linux-x64.tar.gz",
+          };
+        },
         spawnUpdater,
       }),
     });
     await expect(updates.start(target)).rejects.toThrow();
     expect(onHandedOff).not.toHaveBeenCalled();
     await expect(updates.status()).resolves.toMatchObject({ status: { phase: "failed" } });
-    await writeFile(environment.CODEXHOST_NPM_CLI_PATH, "");
+    failDownload = false;
     await expect(updates.start(target)).resolves.toMatchObject({
       status: { phase: "waiting-for-exit" },
     });
@@ -623,7 +462,7 @@ describe("console updates", () => {
   });
 
   it.each(["error", "exit"])("does not hand off after an Updater %s", async (event) => {
-    const { target, environment } = await npmLayout("linux");
+    const { target, environment } = await linuxArchiveLayout();
     const onHandedOff = vi.fn();
     const child = Object.assign(new EventEmitter(), { pid: 4321, kill: vi.fn() });
     const updates = createConsoleUpdates({
@@ -635,6 +474,14 @@ describe("console updates", () => {
       fetchLatest: async () => release,
       manager: createBackgroundUpdateManager({
         platform: "linux",
+        download: async (_source, destination) => {
+          await writeFile(destination, LINUX_ARCHIVE_BYTES, { flag: "wx", mode: 0o600 });
+          return {
+            bytes: LINUX_ARCHIVE_BYTES.length,
+            finalUrl:
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.1.0/codexhost-1.1.0-linux-x64.tar.gz",
+          };
+        },
         spawnUpdater: () => {
           queueMicrotask(() => child.emit(event, new Error("spawn failed")));
           return child as never;

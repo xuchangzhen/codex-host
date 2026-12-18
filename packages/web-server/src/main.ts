@@ -505,7 +505,7 @@ const assetOptions: WebAssetOptions =
   PACKED && devWebUi === undefined
     ? {
         packedRoot: PACKED_WEB,
-        plugins: [],
+        plugins: CLIENT_PLUGINS,
         diskBackedBuiltins: true,
         globals: CLIENT_GLOBALS,
         title: "CodexHost",
@@ -1268,6 +1268,7 @@ const server = createWebServer((request, response) => {
         authenticated: requestAuth !== undefined,
         safeMode: values["safe-mode"],
         localOwner: isLocalOwnerRequest(request, trust, auth !== undefined, requestAuth),
+        subscribeLocalWorkspaces: (listener) => workspaces.onLocalChange(listener),
       });
       return;
     }

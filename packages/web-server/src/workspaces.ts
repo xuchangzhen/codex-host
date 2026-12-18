@@ -340,7 +340,38 @@ export class Workspaces {
   private remoteArchives: readonly string[] = [];
   private remoteGroups: WorkspaceView[] = [];
   private officialPinnedWorkspaceIds: string[] = [];
+  private remotePinnedWorkspaceIds: string[] = [];
   private publishedPinnedWorkspaces: string[] = [];
+  private readonly localChangeListeners = new Set<() => void>();
+
+  onLocalChange(listener: () => void): () => void {
+    this.localChangeListeners.add(listener);
+    return () => {
+      this.localChangeListeners.delete(listener);
+    };
+  }
+
+  private notifyLocalChange(): void {
+    for (const listener of this.localChangeListeners) {
+      try {
+        listener();
+      } catch {
+        /* Isolate subscriber errors from workspace mutations. */
+      }
+    }
+  }
+
+  setRemotePinnedWorkspaces(ids: readonly string[]): void {
+    const next = [...new Set(ids)];
+    if (
+      next.length === this.remotePinnedWorkspaceIds.length &&
+      next.every((id, index) => id === this.remotePinnedWorkspaceIds[index])
+    ) {
+      return;
+    }
+    this.remotePinnedWorkspaceIds = next;
+    this.publishPinnedWorkspaces();
+  }
 
   setRemoteGroups(groups: WorkspaceView[]): void {
     const previousOrder = this.list().map((group) => group.workspaceId);
@@ -1237,7 +1268,7 @@ export class Workspaces {
     return this.pinnedSetCache;
   }
 
-  /** Authoritative visible pinned Workspaces: recent Web pins first, then Desktop pins in order. */
+  /** Authoritative visible pinned Workspaces: recent Web pins first, then Desktop and remote Peer pins in order. */
   pinnedWorkspaceIds(): string[] {
     const visibleIds = new Set(this.list().map((workspace) => workspace.workspaceId));
     const overrides = this.pinnedWorkspaceOverrides();
@@ -1249,7 +1280,11 @@ export class Workspaces {
     const officialPinned = this.officialPinnedWorkspaceIds.filter(
       (id) => visibleIds.has(id) && !webPinnedSet.has(id) && overrides[id]?.target !== false,
     );
-    return [...webPinned, ...officialPinned];
+    const seen = new Set([...webPinned, ...officialPinned]);
+    const remotePinned = this.remotePinnedWorkspaceIds.filter(
+      (id) => visibleIds.has(id) && !seen.has(id) && overrides[id]?.target !== false,
+    );
+    return [...webPinned, ...officialPinned, ...remotePinned];
   }
 
   /**
@@ -1378,7 +1413,9 @@ export class Workspaces {
     if (current.includes(workspaceId) === pinned) {
       return { pinnedWorkspaceIds: current };
     }
-    const official = this.officialPinnedWorkspaceIds.includes(workspaceId);
+    const official =
+      this.officialPinnedWorkspaceIds.includes(workspaceId) ||
+      this.remotePinnedWorkspaceIds.includes(workspaceId);
     const existing = this.pinnedWorkspaceOverrides();
     const overrides = Object.fromEntries(
       Object.entries(existing).filter(([id]) => id !== workspaceId),
@@ -1401,6 +1438,7 @@ export class Workspaces {
     }
     this.savePinnedWorkspaces(overrides);
     this.publishPinnedWorkspaces();
+    if (!workspaceId.startsWith("remote-workspace:")) this.notifyLocalChange();
     return { pinnedWorkspaceIds: this.pinnedWorkspaceIds() };
   }
 
@@ -1425,12 +1463,14 @@ export class Workspaces {
   setHarnessSelection(workspaceId: string, selection: ProjectHarnessSelection): void {
     const current = this.harnessPreference(workspaceId);
     this.saveHarnessPreference(workspaceId, { ...current, selection });
+    this.notifyLocalChange();
   }
 
   rememberHarness(workspaceId: string, harnessId: string): void {
     const current = this.harnessPreference(workspaceId);
     if (current.lastHarnessId === harnessId) return;
     this.saveHarnessPreference(workspaceId, { ...current, lastHarnessId: harnessId });
+    if (current.selection.mode === "last") this.notifyLocalChange();
   }
 
   removeHarnessPreference(workspaceId: string): void {
@@ -1614,6 +1654,7 @@ export class Workspaces {
       type: "order",
       workspaceIds: this.list().map((item) => item.workspaceId),
     });
+    this.notifyLocalChange();
     return { workspace, created: true };
   }
 
@@ -1869,16 +1910,23 @@ export class Workspaces {
     rpc.register("workspace/rename", async (args) => {
       const request = requestOf<{ workspaceId: string; title: string }>(args);
       const native = await commands?.rename(request.workspaceId, request.title);
-      if (native) return native;
+      if (native) {
+        this.notifyLocalChange();
+        return native;
+      }
       const workspace = this.require(request.workspaceId);
       workspace.title = request.title;
       this.touch(workspace);
+      this.notifyLocalChange();
       return { workspace };
     });
     rpc.register("workspace/delete", async (args) => {
       const request = requestOf<{ workspaceId: string }>(args);
       const native = await commands?.delete(request.workspaceId);
-      if (native) return native;
+      if (native) {
+        this.notifyLocalChange();
+        return native;
+      }
       const workspace = this.require(request.workspaceId);
       const {
         displayOrder: currentDisplayOrder,
@@ -1946,6 +1994,7 @@ export class Workspaces {
       this.state = state;
       this.broadcast({ type: "remove", workspaceId: request.workspaceId });
       this.publishPinnedWorkspaces();
+      this.notifyLocalChange();
       if (
         hadSectionOverride ||
         this.officialThreadSections?.some(({ workspaceIds }) =>

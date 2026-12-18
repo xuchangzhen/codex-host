@@ -85,6 +85,7 @@ import {
   backfillFormerSeatThreads,
   FORMER_SEAT_HISTORY_VERSION,
 } from "./group-former-seat-backfill.js";
+import { backfillSeatHosts, SEAT_HOST_RETRY_DELAY_MS } from "./group-seat-host-backfill.js";
 import {
   inspectGroupMembersConfig,
   updateGroupMemberConfig,
@@ -131,6 +132,7 @@ export type GroupRoomStore = Pick<
   | "appendGroupMessage"
   | "readGroupMessages"
   | "readFormerGroupSeatThreads"
+  | "readGroupSeatHostIds"
   | "readGroupMemory"
   | "writeGroupMemory"
 >;
@@ -172,6 +174,8 @@ interface GroupRoomHostOptions extends GroupMemberThreads {
   busyRetryDelaysMs?: readonly number[];
   transientRetryDelaysMs?: readonly number[];
   memberConfig?: GroupMemberConfigAccess | undefined;
+  /** Overrides the delay before re-running a seat-host repair that a Peer failure left open. */
+  seatHostRetryDelayMs?: number;
   memberUsage?: GroupMemberUsageAccess | undefined;
   /** Releases a local member's never-started draft Thread (no Native Session identity, no
    * Turns) when it leaves the roster; resolves false when the Thread must be kept. */
@@ -413,6 +417,7 @@ function normalizeComparableGroupText(
 export class GroupRoomHost {
   readonly #locks: Map<string, Promise<unknown>>;
   readonly #backfillAbort = new AbortController();
+  #seatHostRetry: ReturnType<typeof setTimeout> | undefined;
   readonly #pending = new Map<string, Map<string, Wake>>();
   readonly #flights = new Map<string, Flight>();
   readonly #stickyReplies = new Map<string, StickyReplyTarget>();
@@ -470,9 +475,50 @@ export class GroupRoomHost {
     );
   }
 
+  /** Restores a Group seat whose owning Host was stripped by an older build's schema. */
+  backfillSeatHosts(): Promise<void> {
+    return backfillSeatHosts({
+      store: this.options.store,
+      lock: (roomId, work) => this.#lock(roomId, work),
+      signal: this.#backfillAbort.signal,
+      changed: this.options.changed,
+      diagnose: (error) => this.options.diagnose(error),
+      readRemoteThread: async (hostId, threadId) => {
+        const getRemoteThread = this.options.getRemoteThread;
+        if (!getRemoteThread) return null;
+        return getRemoteThread(hostId, threadId);
+      },
+      readLocalThread: (threadId) => this.options.getThread(threadId),
+      readSeatHosts: (room, signal) => this.options.store.readGroupSeatHostIds(room, signal),
+      // A Peer that was offline during the startup pass recovers later in this same process,
+      // so schedule another pass instead of waiting for a restart.
+      scheduleRetry: () => this.#scheduleSeatHostRetry(),
+    });
+  }
+
+  /** One pending retry at a time; a second failure simply arms another after this one. */
+  #scheduleSeatHostRetry(): void {
+    if (this.#closed || this.#seatHostRetry !== undefined) return;
+    const delay = this.options.seatHostRetryDelayMs ?? SEAT_HOST_RETRY_DELAY_MS;
+    this.#seatHostRetry = setTimeout(() => {
+      this.#seatHostRetry = undefined;
+      if (this.#closed) return;
+      // Re-run the former-seat pass too: the startup pass already marked rooms done, so a seat
+      // restored now would otherwise never get its earlier Threads attributed.
+      void this.backfillSeatHosts()
+        .then(() => this.backfillFormerSeatThreads())
+        .catch((error) => this.options.diagnose(error));
+    }, delay);
+    this.#seatHostRetry.unref?.();
+  }
+
   close(): void {
     this.#closed = true;
     this.#backfillAbort.abort();
+    if (this.#seatHostRetry !== undefined) {
+      clearTimeout(this.#seatHostRetry);
+      this.#seatHostRetry = undefined;
+    }
     this.#clearAllRetries();
     this.#pending.clear();
     this.#flights.clear();
@@ -1661,6 +1707,13 @@ export class GroupRoomHost {
         delete room.leaderSyncedDefaultMember;
       }
       if (patch.title !== undefined) room.title = patch.title;
+      if (patch.defaultCwd !== undefined) {
+        const trimmedCwd = patch.defaultCwd.trim();
+        if (trimmedCwd.length > 0) {
+          room.defaultCwd = trimmedCwd;
+          delete room.projectlessWorkspace;
+        }
+      }
       if (patch.leaderMemberId !== undefined) {
         if (patch.leaderMemberId === null) {
           if (room.leaderMemberId !== undefined) {

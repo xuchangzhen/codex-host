@@ -208,6 +208,7 @@ const groupRoomObjectSchema = z
     lastSpeakerMemberId: groupMemberIdSchema.optional(),
     rosterVersion: nonnegativeInteger,
     formerSeatHistoryVersion: nonnegativeInteger.optional(),
+    seatHostBackfillVersion: nonnegativeInteger.optional(),
     memoryVersion: nonnegativeInteger.default(0),
     memorySha256: z
       .string()
@@ -303,6 +304,7 @@ const newThreadOptions = {
   thinkingOptionId: harnessThinkingOptionIdSchema.optional(),
   permissionModeId: harnessPermissionModeIdSchema.optional(),
   worktree: z.boolean().optional(),
+  includeRecentHistory: z.boolean().optional(),
 };
 
 export const groupCreateMemberInputSchema = z.discriminatedUnion("kind", [
@@ -345,6 +347,7 @@ export const groupsGetResultSchema = z.object({
 export const groupsCreateParamsSchema = z
   .strictObject({
     ...roomEdits,
+    hostId: remotePeerHostIdSchema.optional(),
     defaultCwd: nonblankString.optional(),
     leaderMemberIndex: nonnegativeInteger.optional(),
     members: z.array(groupCreateMemberInputSchema),
@@ -363,6 +366,7 @@ export const groupsUpdateParamsSchema = z
   .strictObject({
     ...roomIdentity,
     ...roomEdits,
+    defaultCwd: nonblankString.optional(),
     unmentionedMemberId: groupMemberIdSchema.nullable().optional(),
     leaderMemberId: groupMemberIdSchema.nullable().optional(),
     pinned: z.boolean().optional(),

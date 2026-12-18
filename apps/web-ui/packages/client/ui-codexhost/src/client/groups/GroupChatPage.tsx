@@ -18,6 +18,7 @@ import type {
   AgentRole,
   GroupCreateMemberInput,
   GroupMessage,
+  GroupMember,
   GroupRoom,
   GroupSteerTarget,
   GroupsPostMessageParams,
@@ -129,6 +130,7 @@ export interface GroupChatPageFace {
     | undefined;
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
+  readonly startGroupConversation?: ((room: GroupRoom) => void) | undefined;
   readonly loadModelCatalog?: (() => Promise<ModelCatalog>) | undefined;
   readonly handoffMember?:
     ((input: GroupMemberHandoffSubmitInput) => Promise<GroupMemberHandoffSubmitResult>) | undefined;
@@ -203,6 +205,7 @@ export function GroupChatPage({
   loadSessionSummary,
   loadMoreSessions,
   loadModelCatalog,
+  startGroupConversation,
   handoffMember,
   supportsMemberSidebarVisibility,
   openFile,
@@ -321,6 +324,11 @@ export function GroupChatPage({
   );
 
   const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [addMemberPreset, setAddMemberPreset] = useState<{
+    readonly hostScope?: string | undefined;
+    readonly tab?: "roles" | "harnesses" | "existing" | undefined;
+    readonly focusDispatch?: boolean | undefined;
+  } | null>(null);
   const [fallbackMemoryOpen, setFallbackMemoryOpen] = useState(false);
   const [replyFocusRequest, setReplyFocusRequest] = useState<GroupComposerReplyFocusRequest | null>(
     null,
@@ -937,15 +945,48 @@ export function GroupChatPage({
     async (
       entries: ReadonlyArray<{ readonly key: string; readonly input: GroupCreateMemberInput }>,
       onMemberAdded: (key: string) => void,
+      options?: {
+        readonly updatedDefaultCwd?: string | undefined;
+        readonly dispatchTask?: string | undefined;
+      },
     ): Promise<void> => {
-      const currentRoomId = roomRef.current?.roomId;
+      const currentRoom = roomRef.current;
+      const currentRoomId = currentRoom?.roomId;
       if (currentRoomId === undefined) return;
+      // Track who this call actually added: the dispatched task must reach only them.
+      const knownMemberIds = new Set(currentRoom.members.map((member) => member.memberId));
+      const addedMembers: GroupMember[] = [];
       let addedAny = false;
       try {
+        // Trim only decides whether the user set a directory; the value itself may contain
+        // spaces that belong to the path.
+        const nextDefaultCwd = options?.updatedDefaultCwd;
+        if (nextDefaultCwd !== undefined && nextDefaultCwd.trim().length > 0) {
+          await groupStore.updateRoom({ roomId: currentRoomId, defaultCwd: nextDefaultCwd });
+        }
         for (const entry of entries) {
-          await groupStore.addMember({ roomId: currentRoomId, member: entry.input });
+          // The Host reports the seat it appended, so a concurrent add by another client is
+          // never mistaken for a member this call added.
+          const { member } = await groupStore.addMemberWithSeat({
+            roomId: currentRoomId,
+            member: entry.input,
+          });
+          if (!knownMemberIds.has(member.memberId)) {
+            knownMemberIds.add(member.memberId);
+            addedMembers.push(member);
+          }
           addedAny = true;
           onMemberAdded(entry.key);
+        }
+        // Send the task the user typed, addressed only to the members added in this call.
+        const taskText = options?.dispatchTask?.trim() ?? "";
+        if (taskText.length > 0 && addedMembers.length > 0) {
+          const mentionPrefix = addedMembers.map((member) => `@${member.handle}`).join(" ");
+          await groupStore.postMessage({
+            roomId: currentRoomId,
+            content: `${mentionPrefix} ${taskText}`,
+            targetMemberIds: addedMembers.map((member) => member.memberId),
+          });
         }
       } finally {
         if (addedAny) {
@@ -961,10 +1002,24 @@ export function GroupChatPage({
   const remotePeerOffline =
     room === undefined ? false : isRemoteGroupPeerOffline(room, workspacesSnapshot);
   const {
+    peers: remotePeersList,
     byHostId: remotePeersByHostId,
     reconnectingPeerIds,
     reconnectPeer,
   } = useRemotePeers(workspacesSnapshot, { enabled: isPanelActive && room !== undefined });
+  const firstOnlineRemotePeerHostId = useMemo(
+    () => remotePeersList.find((peer) => peer.online)?.hostId ?? remotePeersList[0]?.hostId,
+    [remotePeersList],
+  );
+  // Cross-host dispatch opens Add member focused on a remote Harness, carrying the typed task.
+  const handleOpenCrossHostDispatch = useCallback(() => {
+    setAddMemberPreset({
+      hostScope: firstOnlineRemotePeerHostId,
+      tab: "harnesses",
+      focusDispatch: true,
+    });
+    setAddMemberOpen(true);
+  }, [firstOnlineRemotePeerHostId]);
 
   const pendingDeliveries = useMemo(
     () =>
@@ -1666,7 +1721,15 @@ export function GroupChatPage({
             reconnectingPeerIds={reconnectingPeerIds}
             onReconnectPeer={reconnectPeer}
             remotePeerOffline={remotePeerOffline}
+            onStartConversation={
+              startGroupConversation !== undefined ? () => startGroupConversation(room) : undefined
+            }
             onOpenAddMember={handleOpenAddMember}
+            onOpenCrossHostDispatch={
+              room.remote === undefined && remotePeersList.length > 0
+                ? handleOpenCrossHostDispatch
+                : undefined
+            }
             loadModelCatalog={loadModelCatalog}
             onHandoffMember={handoffMember}
             supportsMemberSidebarVisibility={supportsMemberSidebarVisibility}
@@ -1900,6 +1963,9 @@ export function GroupChatPage({
         open={addMemberOpen}
         mode="add-member"
         existingRoom={room}
+        initialHostScope={addMemberPreset?.hostScope}
+        initialTab={addMemberPreset?.tab}
+        focusDispatchTask={addMemberPreset?.focusDispatch}
         rolesStore={rolesStore}
         loadRoles={loadRoles}
         harnessCatalog={harnessCatalog}

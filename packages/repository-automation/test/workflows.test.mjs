@@ -38,13 +38,13 @@ describe("workflow and form contracts", () => {
     expect(workflow).toContain("name: Check Linux ARM64");
   });
 
-  it("builds both macOS targets on Apple Silicon runners", async () => {
+  it("builds each macOS target on a native runner", async () => {
     const workflow = await read(".github/workflows/release-packages.yml");
     expect(workflow).toMatch(
       /- target: macos-arm64\s+runner: macos-26\s+rustTarget: aarch64-apple-darwin/u,
     );
     expect(workflow).toMatch(
-      /- target: macos-x64\s+runner: macos-26\s+rustTarget: x86_64-apple-darwin/u,
+      /- target: macos-x64\s+runner: macos-15-intel\s+rustTarget: x86_64-apple-darwin/u,
     );
   });
 
@@ -73,18 +73,26 @@ describe("workflow and form contracts", () => {
     expect(workflow).not.toMatch(/github\.event\.(?:issue|pull_request)\.(?:body|title)/u);
   });
 
-  it("allows explicit installer-only recovery without bypassing release prerequisites", async () => {
+  it("allows installer-only self-hosted releases while preserving release prerequisites", async () => {
     const workflow = await read(".github/workflows/release-packages.yml");
     expect(workflow).toContain("skip_npm:");
-    expect(workflow).toContain("if: github.event_name != 'workflow_dispatch' || !inputs.skip_npm");
+    expect(workflow).toContain("vars.ENABLE_NPM_PUBLISH == 'true'");
+    expect(workflow).toContain("(github.event_name != 'workflow_dispatch' || !inputs.skip_npm)");
+    expect(workflow).toContain("defaultBranch,");
+    expect(workflow).toContain("defaultBranch: process.env.DEFAULT_BRANCH,");
     const publishRelease = workflow.slice(workflow.indexOf("  publish-release:"));
     expect(publishRelease).toContain("needs.prepare.result == 'success'");
     expect(publishRelease).toContain("needs.package.result == 'success'");
     expect(publishRelease).toContain("needs.publish-npm.result == 'success'");
-    expect(publishRelease).toContain(
-      "github.event_name == 'workflow_dispatch' && inputs.skip_npm && needs.publish-npm.result == 'skipped'",
-    );
+    expect(publishRelease).toContain("needs.publish-npm.result == 'skipped'");
     expect(publishRelease).toContain("await verifyRelease(");
+  });
+
+  it("restricts local DMG recovery to verified installer-only releases", async () => {
+    const workflow = await read(".github/workflows/release-packages.yml");
+    expect(workflow).toContain("inputs.skip_npm && !inputs.skip_ci && !inputs.github_prerelease");
+    expect(workflow).toContain("needs.local-packages.result == 'success'");
+    expect(workflow).toContain("verify-draft");
   });
 
   it("limits CI skipping to explicit manual input and carries it through publication checks", async () => {

@@ -248,7 +248,9 @@ export class RuntimeMaintenance {
       installedVersion: installed?.version ?? null,
       restartRequired,
       remote: this.options.remote,
-      updateSupported: !!resources && installed?.distribution === "npm",
+      // Self-hosted builds do not publish @codexhost/cli to npm; disable remote npm self-updates
+      // so remote connections never pull upstream BytePioneer-AI packages.
+      updateSupported: false && !!resources && installed?.distribution === "npm",
       update: { ...this.#update },
     };
   }

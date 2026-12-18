@@ -76,8 +76,8 @@ function sessionHostId(summary: SessionSummary): string {
   );
 }
 
-function roomHostId(room: Pick<GroupRoom, "remote">): string {
-  return room.remote?.hostId ?? "local";
+function memberHostId(member: GroupMember, room: GroupRoom): string {
+  return room.remote?.hostId ?? member.hostId ?? "local";
 }
 
 export function delegatedParentIdOf(
@@ -151,7 +151,6 @@ export function deriveRoomDelegatedThreads(
   sessionList: SessionListState,
   sessionStatuses: SessionStatusSnapshot,
 ): GroupRoomDelegatedThreadsSummary {
-  const hostId = roomHostId(room);
   const memberByThreadId = new Map<string, GroupMember>();
   for (const member of room.members) {
     if (member.status === "removed") continue;
@@ -180,9 +179,9 @@ export function deriveRoomDelegatedThreads(
 
   for (const summary of Object.values(sessionList.byId)) {
     if (summary === undefined || summary.origin === "subagent") continue;
-    if (sessionHostId(summary) !== hostId) continue;
     if (memberByThreadId.has(summary.id)) continue;
 
+    const hostId = sessionHostId(summary);
     const visited = new Set<string>([summary.id]);
     let cursor: SessionSummary | undefined = summary;
     let ownerMember: GroupMember | undefined;
@@ -193,7 +192,7 @@ export function deriveRoomDelegatedThreads(
       visited.add(parentId);
       depth += 1;
       const matched = memberByThreadId.get(parentId);
-      if (matched !== undefined) {
+      if (matched !== undefined && memberHostId(matched, room) === hostId) {
         ownerMember = matched;
         break;
       }
@@ -284,12 +283,11 @@ export function collectHiddenGroupThreadIdsByRoom(
   const perRoom = new Map<string, Set<SessionId>>();
 
   for (const room of rooms) {
-    const hostId = roomHostId(room);
     const roomHidden = new Set<SessionId>();
     perRoom.set(room.roomId, roomHidden);
     for (const member of room.members) {
       if (member.status === "removed") continue;
-      const key = `${hostId}\0${member.threadId}`;
+      const key = `${memberHostId(member, room)}\0${member.threadId}`;
       if (member.showInSidebar !== false) {
         visibleKeys.add(key);
       } else {
@@ -398,9 +396,9 @@ function findDelegatedOriginInRooms(
     { readonly room: GroupRoom; readonly member: GroupMember }
   >();
   for (const room of rooms) {
-    if (roomHostId(room) !== hostId) continue;
     for (const member of room.members) {
       if (member.status === "removed") continue;
+      if (memberHostId(member, room) !== hostId) continue;
       if (!ownerByMemberThread.has(member.threadId)) {
         ownerByMemberThread.set(member.threadId, { room, member });
       }

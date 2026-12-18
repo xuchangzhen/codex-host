@@ -26,6 +26,7 @@ import {
   IconSettingsOutlineRegular,
   IconPinFillRegular,
   IconPinOutlineRegular,
+  IconPlusOutlineRegular,
   IconQueueOutlineRegular,
   IconTrashOutlineRegular,
   IconUnarchiveOutlineRegular,
@@ -284,9 +285,10 @@ export function ProjectRowItem({
   onCreate: () => void;
   copyWorkingDirectory: (cwd: string) => void;
   pin?: { pinned: boolean; toggle: () => void } | undefined;
-  /** Local Workspace actions; absent for the ungrouped bucket and remote Workspaces. */
+  /** Workspace management actions; absent for the ungrouped bucket and offline/fallback remote groups. */
   actions?:
     | {
+        newGroup?: () => void;
         rename: () => void;
         defaultHarness?: (returnFocusTo: HTMLElement | null) => void;
         moveToSection?: () => void;
@@ -309,7 +311,7 @@ export function ProjectRowItem({
       : ({ pending: "warning", running: "ongoing", completed: "done", idle: undefined } as const)[
           threadActivityPriority(foldedActivity)
         ];
-  const actions = group.remote ? undefined : suppliedActions;
+  const actions = suppliedActions;
   const drag = suppliedDrag;
   const isRemoteFallback = isRemoteFallbackWorkspace(row);
   // The ungrouped bucket has no workspace title; remote fallback groups use the
@@ -343,6 +345,9 @@ export function ProjectRowItem({
       : []),
     ...(actions
       ? [
+          ...(actions.newGroup
+            ? [{ id: "new-group", label: t("menu.newGroup"), icon: <IconPlusOutlineRegular /> }]
+            : []),
           { id: "rename", label: t("rename"), icon: <IconEditOutlineRegular /> },
           ...(actions.defaultHarness
             ? [
@@ -481,6 +486,7 @@ export function ProjectRowItem({
               if (id === "pin") pin?.toggle();
               if (id === "copy-working-directory" && row.cwd !== undefined)
                 copyWorkingDirectory(row.cwd);
+              if (id === "new-group") actions?.newGroup?.();
               if (id === "rename") actions?.rename();
               if (id === "defaultHarness") actions?.defaultHarness?.(menuTriggerRef.current);
               if (id === "move") actions?.moveToSection?.();
@@ -508,7 +514,9 @@ export function ProjectRowItem({
             }
           />
         )}
-        {(!row.remote || (row.remote.state === "connected" && !isRemoteFallback)) && (
+        {(!row.remote ||
+          (row.remote.state === "connected" &&
+            (!isRemoteFallback || row.remote.hostId.startsWith("remote-peer:")))) && (
           <Tooltip
             label={t("actions.newSession")}
             shortcutKeys={newShortcut?.keys}

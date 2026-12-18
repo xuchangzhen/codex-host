@@ -28,7 +28,7 @@ import {
 import { requireSemanticVersion } from "./status.js";
 
 export const CODEXHOST_GITHUB_LATEST_MANIFEST_URL =
-  "https://github.com/BytePioneer-AI/codex-host/releases/latest/download/release-manifest.json";
+  "https://github.com/xuchangzhen/codex-host/releases/latest/download/release-manifest.json";
 
 const RELEASE_MANIFEST_FILENAME = "release-manifest.json";
 const MAX_MANIFEST_BYTES = 512 * 1024;
@@ -187,15 +187,10 @@ export function parseReleaseManifest(
     options.githubRepo ?? OFFICIAL_GITHUB_REPO,
     "GitHub repository",
   );
-  const resolvedCnbRepo =
-    options.cnbRepo === undefined
-      ? githubRepo === OFFICIAL_GITHUB_REPO
-        ? OFFICIAL_CNB_REPO
-        : null
-      : options.cnbRepo;
+  const resolvedCnbRepo = options.cnbRepo ?? null;
   const cnbRepo =
     resolvedCnbRepo === null ? null : validateRepoSlug(resolvedCnbRepo, "CNB repository");
-  const r2Enabled = githubRepo === OFFICIAL_GITHUB_REPO && options.r2Mirror !== false;
+  const r2Enabled = options.r2Mirror === true;
   const tagName = value.tagName;
 
   const assets: CodexhostReleaseAsset[] = value.assets.map((entry) => {
@@ -359,12 +354,7 @@ export async function fetchLatestGitHubManifestRelease(
     options.githubRepo ?? OFFICIAL_GITHUB_REPO,
     "GitHub repository",
   );
-  const cnbRepo =
-    options.cnbRepo === undefined
-      ? githubRepo === OFFICIAL_GITHUB_REPO
-        ? OFFICIAL_CNB_REPO
-        : null
-      : options.cnbRepo;
+  const cnbRepo = options.cnbRepo ?? null;
   const manifestUrl = options.manifestUrl ?? githubLatestManifestUrl(githubRepo);
   const initial = await fetchManifestJson(manifestUrl, {
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -417,13 +407,8 @@ export async function fetchReleaseAnnouncementFromManifests(
     options.githubRepo ?? OFFICIAL_GITHUB_REPO,
     "GitHub repository",
   );
-  const cnbRepo =
-    options.cnbRepo === undefined
-      ? githubRepo === OFFICIAL_GITHUB_REPO
-        ? OFFICIAL_CNB_REPO
-        : null
-      : options.cnbRepo;
-  const r2Enabled = githubRepo === OFFICIAL_GITHUB_REPO && options.r2Mirror !== false;
+  const cnbRepo = options.cnbRepo ?? null;
+  const r2Enabled = options.r2Mirror === true;
   const tag = `v${version}`;
   const timeout = AbortSignal.timeout(ANNOUNCEMENT_TIMEOUT_MS);
   const baseSignal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;

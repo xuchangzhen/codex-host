@@ -70,6 +70,7 @@ export interface ExternalThreadStore extends GroupRoomStore {
   ): StoredThreadSummaryV1 | null;
   listThreads(): Promise<StoredThreadRecordV1[]>;
   listThreadSummaries(options?: { readonly?: boolean }): Promise<StoredThreadSummaryV1[]>;
+  hasActiveGroupMemberThread?(hostThreadId: HostThreadId): boolean;
   findSubagentThread?(
     parentHostThreadId: HostThreadId,
     nativeSubagentId: string,
@@ -341,6 +342,8 @@ export class ExternalThreadRepository {
     this.store.getGroupRoomStrict(id);
   readFormerGroupSeatThreads: GroupRoomStore["readFormerGroupSeatThreads"] = (room, signal) =>
     this.store.readFormerGroupSeatThreads(room, signal);
+  readGroupSeatHostIds: GroupRoomStore["readGroupSeatHostIds"] = (room, signal) =>
+    this.store.readGroupSeatHostIds(room, signal);
   saveGroupRoom: GroupRoomStore["saveGroupRoom"] = (room) => this.store.saveGroupRoom(room);
   deleteGroupRoom: GroupRoomStore["deleteGroupRoom"] = (id) => this.store.deleteGroupRoom(id);
   appendGroupMessage: GroupRoomStore["appendGroupMessage"] = (message) =>
@@ -350,6 +353,10 @@ export class ExternalThreadRepository {
   readGroupMemory: GroupRoomStore["readGroupMemory"] = (id) => this.store.readGroupMemory(id);
   writeGroupMemory: GroupRoomStore["writeGroupMemory"] = (id, content) =>
     this.store.writeGroupMemory(id, content);
+
+  hasActiveGroupMemberThread(hostThreadId: HostThreadId): boolean {
+    return this.store.hasActiveGroupMemberThread?.(hostThreadId) ?? false;
+  }
 
   getPendingRoleInstructions(threadId: string): string | undefined {
     return this.store.getPendingRoleInstructions?.(threadId);

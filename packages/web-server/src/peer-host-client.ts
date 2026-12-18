@@ -629,7 +629,9 @@ export class PeerHostClient {
         ? {
             supportsPeerPairing: capabilities?.peerPairing === 1,
             supportsSshPeerPairing: capabilities?.sshPeerPairing === 1,
-            supportsSelfUpdate: capabilities?.selfUpdate === 1,
+            supportsSelfUpdate:
+              capabilities?.selfUpdate === 1 &&
+              this.manifest.updateChannel === c.SELF_HOSTED_UPDATE_CHANNEL,
             supportsRelayV2: capabilities?.relayV2 === 1,
           }
         : {}),
@@ -991,6 +993,23 @@ export class PeerHostClient {
         if (!response.body) throw new RpcError("remote/offline", "Remote peer stream unavailable");
         let checked = Date.now();
         let manifestRefreshInFlight = false;
+        let manifestRefreshQueued = false;
+        const scheduleManifestRefresh = () => {
+          if (streamAbort.signal.aborted || this.life.signal.aborted) return;
+          if (manifestRefreshInFlight) {
+            manifestRefreshQueued = true;
+            return;
+          }
+          checked = Date.now();
+          manifestRefreshInFlight = true;
+          void this.refreshManifest(streamAbort).finally(() => {
+            manifestRefreshInFlight = false;
+            if (manifestRefreshQueued) {
+              manifestRefreshQueued = false;
+              scheduleManifestRefresh();
+            }
+          });
+        };
         let pending = "";
         const decoder = new TextDecoder();
         let receivedHello = false;
@@ -1002,11 +1021,7 @@ export class PeerHostClient {
               !manifestRefreshInFlight &&
               Date.now() - checked >= this.manifestRefreshIntervalMs
             ) {
-              checked = Date.now();
-              manifestRefreshInFlight = true;
-              void this.refreshManifest(streamAbort).finally(() => {
-                manifestRefreshInFlight = false;
-              });
+              scheduleManifestRefresh();
             }
           }
           pending += decoder.decode(chunk, { stream: true });
@@ -1053,6 +1068,9 @@ export class PeerHostClient {
             } else if (receivedHello) {
               this.cursor = event.cursor;
               delay = 1000;
+              if (event.type === "projects-changed") {
+                scheduleManifestRefresh();
+              }
               this.publish(event);
             }
           }
@@ -1390,9 +1408,62 @@ export class PeerHostClient {
     return this.workspace("DELETE", { workspaceId });
   }
 
-  private async workspace(method: string, params: object) {
+  async setWorkspacePinned(workspaceId: string, pinned: boolean) {
+    try {
+      return await this.workspaceAt("/api/peer/v1/workspaces/pin", "POST", {
+        workspaceId,
+        pinned,
+      });
+    } catch (error) {
+      if (
+        error instanceof RpcError &&
+        (error.details as { httpStatus?: unknown }).httpStatus === 404 &&
+        error.message === "Unknown peer endpoint"
+      ) {
+        throw new RpcError(
+          "remote/unsupported",
+          "Remote peer does not support workspace pinning; update the remote host.",
+        );
+      }
+      throw error;
+    }
+  }
+
+  async defaultHarness(workspaceId: string, selection?: c.ProjectHarnessSelection) {
+    try {
+      const response = await this.fetch("/api/peer/v1/workspaces/default-harness", "POST", {
+        workspaceId,
+        ...(selection !== undefined ? { selection } : {}),
+      });
+      const result = c.remotePeerDefaultHarnessResultSchema.parse(await response.json());
+      if (result.manifest !== undefined) {
+        const shareOrigins = this.manifest?.shareOrigins;
+        this.manifest = { ...result.manifest, shareOrigins };
+        this.changed(this.hostId);
+      }
+      return result;
+    } catch (error) {
+      if (
+        error instanceof RpcError &&
+        (error.details as { httpStatus?: unknown }).httpStatus === 404 &&
+        error.message === "Unknown peer endpoint"
+      ) {
+        throw new RpcError(
+          "remote/unsupported",
+          "Remote peer does not support configuring project default Harness; update the remote host.",
+        );
+      }
+      throw error;
+    }
+  }
+
+  private workspace(method: string, params: object) {
+    return this.workspaceAt("/api/peer/v1/workspaces", method, params);
+  }
+
+  private async workspaceAt(path: PeerFetchPath, method: string, params: object) {
     const result = c.remotePeerWorkspaceMutationResultSchema.parse(
-      await (await this.fetch("/api/peer/v1/workspaces", method, params)).json(),
+      await (await this.fetch(path, method, params)).json(),
     );
     // Workspace mutation manifests do not advertise network access.
     const shareOrigins = this.manifest?.shareOrigins;
@@ -1487,8 +1558,8 @@ export class PeerHostClient {
       case "create":
         return rpc("thread/start", { cwd: op.cwd, historyMode: "paginated" });
       case "startSelected": {
-        const result = (await rpc("thread/start", {
-          cwd: op.cwd,
+        const trimmedCwd = op.cwd.trim();
+        const sharedStartParams = {
           historyMode: "paginated",
           model: op.model,
           ...(op.roleSlug ? { roleSlug: op.roleSlug } : {}),
@@ -1496,8 +1567,36 @@ export class PeerHostClient {
           ...(op.permissionModeId ? { permissions: op.permissionModeId } : {}),
           ...(op.serviceTier ? { serviceTier: op.serviceTier } : {}),
           ...(op.reasoningEffort ? { config: { model_reasoning_effort: op.reasoningEffort } } : {}),
-        })) as { thread: { id: string } };
-        const owner = await rpc("codexhost/thread/inspect", { threadId: result.thread.id });
+        };
+        let result: { thread: { id: string } };
+        if (trimmedCwd.length > 0) {
+          result = (await rpc("thread/start", {
+            cwd: trimmedCwd,
+            ...sharedStartParams,
+          })) as { thread: { id: string } };
+        } else {
+          try {
+            result = (await rpc("thread/start", {
+              projectlessWorkspace: {
+                prompt: op.projectlessPrompt?.trim() || "New conversation",
+              },
+              ...sharedStartParams,
+            })) as { thread: { id: string } };
+          } catch (error) {
+            if (!peerRejectedProjectlessStart(error)) throw error;
+            const fallbackCwd = this.manifest?.projects[0]?.path ?? this.manifest?.homeDir;
+            if (!fallbackCwd) throw error;
+            result = (await rpc("thread/start", {
+              cwd: fallbackCwd,
+              ...sharedStartParams,
+            })) as { thread: { id: string } };
+          }
+        }
+        const owner = (await rpc("codexhost/thread/inspect", { threadId: result.thread.id })) as {
+          owner?: string;
+          harnessId?: string;
+          nativeAutoTitle?: boolean;
+        };
         if ((owner.owner === "codex" ? "codex" : owner.harnessId) !== op.harnessId) {
           await rpc("thread/archive", { threadId: result.thread.id }).catch(() => undefined);
           throw Error("Selected Harness not confirmed");

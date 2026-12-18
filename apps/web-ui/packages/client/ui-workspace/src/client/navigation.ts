@@ -93,7 +93,24 @@ type InitialModel = NonNullable<Parameters<ISessions["create"]>[0]>["initialMode
 export type StartSessionOptions = DraftInitializationOptions & {
   readonly sectionId?: string;
   readonly initialModel?: InitialModel;
+  readonly beforeOpen?: (sessionId: SessionId) => void;
 };
+
+/** Optional hooks notifying the Group Chat client when blank drafts are started or switched. */
+export interface GroupDraftHooks {
+  readonly onDraftSwitched?: (
+    fromDraftId: SessionId,
+    toDraftId: SessionId,
+    targetWorkspaceId?: WorkspaceId | null,
+  ) => void;
+  readonly onPlainSessionStart?: (sessionId: SessionId) => void;
+}
+
+/** Target for creating a Group Chat directly from a sidebar Project row. */
+export interface CreateProjectGroupTarget {
+  readonly cwd: string;
+  readonly hostId?: string | undefined;
+}
 
 /** Local target resolution; it is independent of sidebar and configuration loading. */
 export type SessionOpeningState =
@@ -130,7 +147,7 @@ export interface UiWorkspace {
    * @param target - Session identity or durable direct-parent subagent address to display.
    * @param continuation - existing layout navigation when revealing the verified parent of a related Thread.
    */
-  openSession(target: SessionTarget, continuation?: AbortSignal): void;
+  openSession(target: SessionTarget, continuation?: AbortSignal, original?: boolean): void;
   /** Replace the selected conversation tab after a confirmed handoff. */
   continueSession?(sourceId: SessionId, targetId: SessionId): Promise<void>;
   /** Read-only single-slot speculative prewarm for pointerdown/hover; never alters selection. */
@@ -141,6 +158,12 @@ export interface UiWorkspace {
   readonly opening: ObservableSnapshot<SessionOpeningState>;
   /** Retry only the current failed target; never resubmit a write. */
   retryOpening(): void;
+  /** Dismiss a failed opening notice without retrying. */
+  dismissOpening?(): void;
+  /** Whether a Project row can start a Group Chat. */
+  readonly canCreateProjectGroup?: ObservableSnapshot<boolean>;
+  /** Start a Group Chat from a sidebar Project row. */
+  createProjectGroup?(target: CreateProjectGroupTarget): void;
   /** Current New Session creation progress or failure on the Hero surface. */
   readonly creating: ObservableSnapshot<SessionCreationState>;
   /** Retry the current failed New Session creation while keeping the user's draft. */
@@ -177,7 +200,7 @@ export interface UiWorkspace {
    * @param workspaceId - explicit target; shared mode defaults to no project, standalone inherits a Workspace.
    * @param options - initial content; existing text or attachments are preserved unless clearPreviousDraft is true.
    */
-  startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void;
+  startSession(workspaceId?: WorkspaceId | null, options?: StartSessionOptions): void;
   /** Open a local folder from a link and show a notice if its Workspace cannot be resolved. */
   startSessionInFolder(path: string, options?: StartSessionOptions): Promise<void>;
   /**
@@ -239,6 +262,8 @@ export interface UiWorkspace {
     source: HostObservable<readonly SidebarGroupRoomItem[]>,
     statusSource?: HostObservable<SidebarGroupListStatus>,
     onOpenMemberThread?: (roomId: string, threadId: SessionId) => void,
+    onCreateProjectGroup?: (target: CreateProjectGroupTarget) => void,
+    draftHooks?: GroupDraftHooks,
   ): () => void;
   /** Open a Group Chat member Thread via the bound group sidebar opener, falling back to `openSession`. */
   openGroupMemberThread(roomId: string, threadId: SessionId): void;
@@ -304,6 +329,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     listError: false,
     failedHostIds: [],
   });
+  readonly canCreateProjectGroup = createSnapshotStore<boolean>(false);
+  private createProjectGroupHandler: ((target: CreateProjectGroupTarget) => void) | undefined;
+  private groupDraftHooks: GroupDraftHooks | undefined;
   private disposeGroupRoomsSource: (() => void) | undefined;
   private groupMemberOpener: ((roomId: string, threadId: SessionId) => void) | undefined;
   /** Blanks this client pointed at a section, keyed to their target sectionId for draft handoffs. */
@@ -366,6 +394,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     source: HostObservable<readonly SidebarGroupRoomItem[]>,
     statusSource?: HostObservable<SidebarGroupListStatus>,
     onOpenMemberThread?: (roomId: string, threadId: SessionId) => void,
+    onCreateProjectGroup?: (target: CreateProjectGroupTarget) => void,
+    draftHooks?: GroupDraftHooks,
   ): () => void {
     this.disposeGroupRoomsSource?.();
     this.groupMemberOpener = onOpenMemberThread;
@@ -377,6 +407,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         statusSource?.getSnapshot() ?? { loading: false, listError: false, failedHostIds: [] },
       );
     };
+    this.createProjectGroupHandler = onCreateProjectGroup;
+    this.groupDraftHooks = draftHooks;
+    this.canCreateProjectGroup.set(onCreateProjectGroup !== undefined);
     syncRooms();
     syncStatus();
     const unsubRooms = source.subscribe(syncRooms);
@@ -390,6 +423,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       if (this.disposeGroupRoomsSource === dispose) {
         this.disposeGroupRoomsSource = undefined;
         this.groupMemberOpener = undefined;
+        this.createProjectGroupHandler = undefined;
+        this.groupDraftHooks = undefined;
+        this.canCreateProjectGroup.set(false);
         this.groupRooms.set([]);
         this.groupListStatus.set({ loading: false, listError: false, failedHostIds: [] });
       }
@@ -404,6 +440,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       return;
     }
     this.openSession(threadId);
+  }
+
+  createProjectGroup(target: CreateProjectGroupTarget): void {
+    this.createProjectGroupHandler?.(target);
   }
 
   async connectWorkspace(workspaceId: WorkspaceId): Promise<SessionId> {
@@ -529,6 +569,14 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    * blank draft so picking a local project preserves it instead of resetting to
    * the project's default Harness.
    */
+  /** The Thread a handoff handed this one off to, when it is still openable. */
+  private handoffContinuation(sourceId: SessionId): SessionId | undefined {
+    const source = this.sessions.list.getSnapshot().byId[sourceId];
+    const next = source?.projectionValues?.codexhostHandoffTarget;
+    if (!next || next === sourceId || source?.running) return undefined;
+    return this.workspaces.list.getSnapshot().archivedSessionIds.includes(next) ? undefined : next;
+  }
+
   private carriedDraftSelection(
     targetWorkspaceId: WorkspaceId | null,
   ): CarriedDraftSelection | undefined {
@@ -649,7 +697,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     return true;
   }
 
-  openSession(target: SessionTarget, continuation?: AbortSignal): void {
+  openSession(target: SessionTarget, continuation?: AbortSignal, original = false): void {
     if (continuation?.aborted) return;
     if (
       typeof target === "string" &&
@@ -664,6 +712,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     ]);
     const openInMain = (): void => {
       this.replaceMain(target, navigation, continuation === undefined ? "reveal" : "preserve");
+      if (continuation !== undefined) this.ctx.layout.selectPanel(null, navigation);
+    };
+    // Opening a handed-off Thread continues to its target instead of stopping at the source.
+    const openWithHandoff = (): void => {
+      // `original` asks for this very Thread; only an ordinary open continues the handoff.
+      const next =
+        !original && typeof target === "string" ? this.handoffContinuation(target) : undefined;
+      if (next === undefined) {
+        openInMain();
+        return;
+      }
+      this.replaceMain(next, navigation, continuation === undefined ? "reveal" : "preserve");
       if (continuation !== undefined) this.ctx.layout.selectPanel(null, navigation);
     };
     this.clearOpening();
@@ -694,7 +754,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
           return;
         }
       }
-      openInMain();
+      openWithHandoff();
       return;
     }
     void this.resolveSession(
@@ -705,9 +765,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
           this.notify({ kind: "archivedNotOpenable" });
           return;
         }
-        openInMain();
+        openWithHandoff();
       },
-      () => this.openSession(target),
+      () => this.openSession(target, undefined, original),
     );
   }
 
@@ -758,6 +818,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   retryOpening(): void {
     this.retryOpen?.();
+  }
+
+  dismissOpening(): void {
+    this.clearOpening();
   }
 
   retryCreating(): void {
@@ -860,7 +924,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       });
       return;
     }
-    const sourceSessionId = this.mainReference.sessionId;
+    const currentId = this.mainReference?.sessionId;
+    const sourceSessionId = currentId ?? this.mainReference.sessionId;
+    const previousBlankDraftId =
+      currentId !== undefined && this.sessions.list.getSnapshot().byId[currentId]?.blank === true
+        ? currentId
+        : undefined;
     const carried = this.carriedDraftSelection(workspaceId);
     if (carried !== undefined && this.draftMatchesWorkspace(carried.currentId, workspaceId)) {
       return;
@@ -897,6 +966,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         await this.targetDraftSection(sourceSessionId, undefined);
         if (navigation.aborted) return;
       }
+    }
+    if (previousBlankDraftId !== undefined && previousBlankDraftId !== sessionId) {
+      this.groupDraftHooks?.onDraftSwitched?.(previousBlankDraftId, sessionId, workspaceId);
     }
     if (workspaceId === null)
       this.openProjectlessBlank(sessionId, navigation, "reveal", beforeOpen);
@@ -941,8 +1013,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     if (!this.lifetime.signal.aborted) this.startSession(workspace.workspaceId, options);
   }
 
-  startSession(workspaceId?: WorkspaceId, options?: StartSessionOptions): void {
-    const { sectionId, initialModel, ...contentOptions } = options ?? {};
+  startSession(workspaceId?: WorkspaceId | null, options?: StartSessionOptions): void {
+    const { sectionId, initialModel, beforeOpen, ...contentOptions } = options ?? {};
     const draftOptions = options === undefined ? undefined : contentOptions;
     const initializeDraft =
       draftOptions !== undefined &&
@@ -959,7 +1031,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         ? recentWorkspace(workspace.items, sessions.byId)
         : undefined;
     const target =
-      workspaceId ?? (workspace.canStartProjectless ? null : (currentWorkspaceId ?? recent));
+      workspaceId === null
+        ? workspace.canStartProjectless
+          ? null
+          : undefined
+        : (workspaceId ?? (workspace.canStartProjectless ? null : (currentWorkspaceId ?? recent)));
     if (target === undefined) {
       // An explicit New Session supersedes an ID lookup even when no project can be chosen yet.
       this.ctx.layout.beginNavigation();
@@ -987,6 +1063,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       ...(initializeDraft ? { draftOptions } : {}),
       ...(sectionId === undefined ? {} : { sectionId }),
       ...(initialModel === undefined ? {} : { initialModel }),
+      ...(beforeOpen === undefined ? {} : { beforeOpen }),
     }).catch((reason: unknown) => {
       console.warn("new session failed:", reason);
     });
@@ -1051,6 +1128,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       if (navigation.aborted || this.creatingLoad !== load) return;
       await this.targetDraftSection(sessionId, request.sectionId);
       if (navigation.aborted || this.creatingLoad !== load) return;
+      if (request.beforeOpen === undefined) {
+        this.groupDraftHooks?.onPlainSessionStart?.(sessionId);
+      }
       const beforeOpen = (id: SessionId): void => {
         request.beforeOpen?.(id);
         this.handoffPendingDraft(id, request.draftOptions);
@@ -1284,6 +1364,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
                 initial = "waiting";
                 reconcile();
               } else {
+                // Startup restores the session the user actually left on. Continuing a handoff
+                // is an explicit navigation, so it must not redirect a restored session.
                 this.replaceMain(id, navigation, "preserve");
                 initial = "done";
               }

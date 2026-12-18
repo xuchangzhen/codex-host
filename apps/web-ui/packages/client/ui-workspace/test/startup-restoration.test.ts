@@ -650,7 +650,8 @@ it("initializes the default workspace or keeps retryable recovery when offline f
         updatedAt: "2026-01-02",
       };
       workspacesStore.update((draft) => {
-        draft.items.push(created);
+        // `created` is a plain fixture object; the draft only needs it structurally.
+        draft.items.push(created as (typeof draft.items)[number]);
       });
       return created;
     },
@@ -1099,7 +1100,13 @@ it("opens a handed-off source session itself and restores it on startup without 
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), successor);
 
+  // Opening the source continues the handoff; `original` asks for the Thread itself and records
+  // the visit. Startup restoration above keeps the source, so the two paths differ on purpose.
   h.service.openSession(source);
+  await flushMicrotasks();
+  assert.equal(h.retainedMain.at(-1), successor);
+
+  h.service.openSession(source, undefined, true);
   await flushMicrotasks();
   assert.equal(h.retainedMain.at(-1), source);
   assert.deepEqual(

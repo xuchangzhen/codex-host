@@ -34,15 +34,15 @@ class ReleaseUpdatesTest {
 
     @Test
     fun restrictsDownloadsToTrustedStaticGithubCnbAndR2HttpsHosts() {
-        assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://github.com/BytePioneer-AI/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
+        assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://github.com/xuchangzhen/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/123".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://release-assets.githubusercontent.com/asset.apk".toHttpUrl()))
-        assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
+        assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://asset.cnb.cool/blobs/asset.apk".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedDownloadUrl("https://dl.chost.dev/releases/v0.25.0/codexhost-0.25.0-android.apk".toHttpUrl()))
         assertTrue(ReleaseUpdates.isAllowedR2Url("https://dl.chost.dev/releases/latest/release-manifest.json".toHttpUrl()))
         assertFalse(ReleaseUpdates.isAllowedR2Url("http://dl.chost.dev/releases/latest/release-manifest.json".toHttpUrl()))
-        assertFalse(ReleaseUpdates.isAllowedDownloadUrl("https://api.github.com/repos/BytePioneer-AI/codex-host/releases/latest".toHttpUrl()))
+        assertFalse(ReleaseUpdates.isAllowedDownloadUrl("https://api.github.com/repos/xuchangzhen/codex-host/releases/latest".toHttpUrl()))
         assertFalse(ReleaseUpdates.isAllowedDownloadUrl("http://github.com/a.apk".toHttpUrl()))
         assertFalse(ReleaseUpdates.isAllowedDownloadUrl("https://evil.example.com/a.apk".toHttpUrl()))
         assertFalse(ReleaseUpdates.isAllowedDownloadUrl("https://github.com:8443/a.apk".toHttpUrl()))
@@ -91,13 +91,13 @@ class ReleaseUpdatesTest {
                 assertEquals("v0.25.0", available!!.version)
                 assertEquals(digest, available.apkSha256)
                 assertEquals(
-                    "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                    "https://github.com/xuchangzhen/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
                     available.apkUrl,
                 )
                 assertEquals(
                     listOf(
                         "https://dl.chost.dev/releases/v0.25.0/codexhost-0.25.0-android.apk",
-                        "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                        "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
                     ),
                     available.alternateApkUrls,
                 )
@@ -116,13 +116,13 @@ class ReleaseUpdatesTest {
                 )
                 assertNotNull(cnbAvailable)
                 assertEquals(
-                    "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                    "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
                     cnbAvailable!!.apkUrl,
                 )
                 assertEquals(
                     listOf(
                         "https://dl.chost.dev/releases/v0.25.0/codexhost-0.25.0-android.apk",
-                        "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                        "https://github.com/xuchangzhen/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
                     ),
                     cnbAvailable.alternateApkUrls,
                 )
@@ -150,8 +150,8 @@ class ReleaseUpdatesTest {
                     )
                     assertEquals(
                         listOf(
-                            "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
-                            "https://github.com/BytePioneer-AI/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                            "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
+                            "https://github.com/xuchangzhen/codex-host/releases/download/v0.25.0/codexhost-0.25.0-android.apk",
                         ),
                         r2Available.alternateApkUrls,
                     )

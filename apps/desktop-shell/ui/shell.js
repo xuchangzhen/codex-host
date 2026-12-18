@@ -80,7 +80,7 @@
     return getNativeBridge() !== null;
   }
 
-  var ISSUES_NEW_URL = "https://github.com/BytePioneer-AI/codex-host/issues/new";
+  var ISSUES_NEW_URL = "https://github.com/xuchangzhen/codex-host/issues/new";
 
   function redactTokens(text) {
     return String(text || "").replace(/(token=)[^\s&#"'\)]+/gi, "$1[redacted]");

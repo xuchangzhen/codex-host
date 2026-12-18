@@ -498,6 +498,9 @@ export function deriveSidebarGroupRooms(
           },
         };
       }),
+      ...(room.projectlessWorkspace === undefined && room.defaultCwd.trim().length > 0
+        ? { defaultCwd: room.defaultCwd }
+        : {}),
       ...(room.remote !== undefined ? { remote: room.remote } : {}),
     };
   });

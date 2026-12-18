@@ -5,9 +5,20 @@ description: 安装 CodexHost 并管理桌面端、Web 端与后台服务。
 
 # 安装与运行
 
-CodexHost 提供三种安装方式：桌面安装包、npm 命令行与 WinGet。
+从 [custom/daily](https://github.com/xuchangzhen/codex-host/tree/custom/daily) 构建日常版。使用 Node.js 22.19 及以上的 22.x 或 24.x、npm 11.8.0 和 Rust。
 
-## 安装
+```sh
+git clone --branch custom/daily https://github.com/xuchangzhen/codex-host.git
+cd codex-host
+npm ci
+npm run build:web
+```
+
+运行 `npm run start:web` 或 `npm run start:app` 可能重启共享 Host，请先保存工作。
+
+## 上游发行包
+
+以下安装包和包管理器提供上游版本，可能不含日常版的定制功能。
 
 ### 桌面安装包（macOS / Windows）
 

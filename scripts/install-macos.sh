@@ -7,7 +7,7 @@ set -euo pipefail
 # ~/Applications if /Applications is not writable), and clears
 # com.apple.quarantine without requiring sudo or touching your Keychain.
 
-OFFICIAL_REPO="BytePioneer-AI/codex-host"
+OFFICIAL_REPO="xuchangzhen/codex-host"
 EXT_STATS_BASE_URL="https://ext-stats.chost.dev"
 R2_BASE_URL="https://dl.chost.dev/releases"
 CNB_BASE_URL="https://cnb.cool/${OFFICIAL_REPO}/-/releases"
@@ -27,7 +27,7 @@ die() {
 }
 
 is_official_repo() {
-  [[ "$REPO" == "$OFFICIAL_REPO" ]]
+  [[ "$REPO" == "BytePioneer-AI/codex-host" ]]
 }
 
 is_valid_version() {
@@ -485,8 +485,8 @@ download_and_verify_dmg() {
     urls+=("$url")
   done < <(release_mirror_urls asset "$tag" "$dmg_name")
 
-  if is_official_repo && [[ -z "$expected_sha" ]]; then
-    die "could not resolve expected SHA-256 checksum for ${dmg_name}"
+  if ! is_valid_sha256 "$expected_sha"; then
+    die "refusing to install ${dmg_name}: missing or invalid SHA-256 checksum for ${REPO} release ${tag}"
   fi
 
   total="${#urls[@]}"
@@ -502,18 +502,16 @@ download_and_verify_dmg() {
       continue
     fi
 
-    if [[ -n "$expected_sha" ]]; then
-      actual_sha="$(sha256_file "$dmg_path")"
-      if [[ "$actual_sha" != "$expected_sha" ]]; then
-        rm -f "$dmg_path"
-        last_error="SHA-256 mismatch for ${dmg_name} (expected ${expected_sha}, got ${actual_sha})"
-        if (( index < total )); then
-          echo "codexhost install: ${last_error}, trying fallback mirror..." >&2
-        fi
-        continue
+    actual_sha="$(sha256_file "$dmg_path")"
+    if [[ "$actual_sha" != "$expected_sha" ]]; then
+      rm -f "$dmg_path"
+      last_error="SHA-256 mismatch for ${dmg_name} (expected ${expected_sha}, got ${actual_sha})"
+      if (( index < total )); then
+        echo "codexhost install: ${last_error}, trying fallback mirror..." >&2
       fi
-      echo "==> Verified SHA-256 checksum."
+      continue
     fi
+    echo "==> Verified SHA-256 checksum."
 
     return 0
   done
@@ -570,7 +568,9 @@ main() {
   BACKUP_APP="${target_dir}/.codexhost-backup-$$.app"
 
   echo "==> Downloading CodexHost ${tag} (macos-${arch})..."
-  expected_sha="$(resolve_expected_sha256 "$tag" "$dmg_name" "$TMP_DIR" "$latest_manifest" || true)"
+  if ! expected_sha="$(resolve_expected_sha256 "$tag" "$dmg_name" "$TMP_DIR" "$latest_manifest")" || ! is_valid_sha256 "$expected_sha"; then
+    die "could not retrieve verified SHA-256 checksum for ${dmg_name} from ${REPO} release ${tag}"
+  fi
   download_and_verify_dmg "$tag" "$dmg_name" "$dmg_path" "$expected_sha"
 
   echo "==> Installing to ${target_app}..."

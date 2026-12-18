@@ -1,14 +1,19 @@
 /** ID resolution remains visible and retryable without hiding the conversation shell. */
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { usePortalContainer } from "@deepseek-ai/dsh-client-ui-primitives";
+import {
+  IconCloseOutlineRegular,
+  usePortalContainer,
+} from "@deepseek-ai/dsh-client-ui-primitives";
 import type { UiWorkspace } from "@deepseek-ai/dsh-client-ui-workspace/client";
 import type { PropsLocale, PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 import { isMainViewCoveredByPanel } from "./shell-badge.ts";
 import css from "./HostConnectionStatus.module.css";
 import overlayCss from "./SessionOpeningNotice.module.css";
 
-type NavigationOpening = Pick<UiWorkspace, "opening" | "retryOpening">;
+type NavigationOpening = Pick<UiWorkspace, "opening" | "retryOpening"> & {
+  readonly dismissOpening?: () => void;
+};
 type OpeningState = ReturnType<UiWorkspace["opening"]["getSnapshot"]>;
 
 /**
@@ -25,10 +30,12 @@ export function shouldShowOverlayOpeningNotice(
 function OpeningNoticeContent({
   opening,
   retry,
+  dismiss,
   t,
 }: {
   opening: OpeningState;
   retry: () => void;
+  dismiss?: (() => void) | undefined;
 } & PropsLocale<"codexhostImport">) {
   if (opening.state === "idle") return null;
   return (
@@ -39,9 +46,21 @@ function OpeningNoticeContent({
         {opening.state === "error" ? <span className={css.detail}>{opening.message}</span> : null}
       </div>
       {opening.state === "error" ? (
-        <button type="button" className={css.retry} onClick={retry}>
-          {t("connection.retry")}
-        </button>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <button type="button" className={css.retry} onClick={retry}>
+            {t("connection.retry")}
+          </button>
+          {dismiss ? (
+            <button
+              type="button"
+              className={css.retry}
+              aria-label={t("close")}
+              onClick={dismiss}
+            >
+              <IconCloseOutlineRegular size={13} />
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </>
   );
@@ -64,7 +83,12 @@ export function SessionOpeningNotice({
       role={opening.state === "error" ? "alert" : "status"}
       data-session-opening={opening.state}
     >
-      <OpeningNoticeContent opening={opening} retry={() => navigation.retryOpening()} t={t} />
+      <OpeningNoticeContent
+        opening={opening}
+        retry={() => navigation.retryOpening()}
+        dismiss={navigation.dismissOpening}
+        t={t}
+      />
     </div>
   );
 }
@@ -96,7 +120,12 @@ export function SessionOpeningOverlayNotice({
         role={opening.state === "error" ? "alert" : "status"}
         data-session-opening={opening.state}
       >
-        <OpeningNoticeContent opening={opening} retry={() => navigation.retryOpening()} t={t} />
+        <OpeningNoticeContent
+          opening={opening}
+          retry={() => navigation.retryOpening()}
+          dismiss={navigation.dismissOpening}
+          t={t}
+        />
       </div>
     </div>,
     portalContainer,

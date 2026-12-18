@@ -16,7 +16,7 @@ import okhttp3.Request
 import okhttp3.Response
 
 internal object ReleaseUpdates {
-    private const val OFFICIAL_REPO = "BytePioneer-AI/codex-host"
+    private const val OFFICIAL_REPO = "xuchangzhen/codex-host"
     private const val REPOSITORY = "/$OFFICIAL_REPO/releases"
     internal const val GITHUB_LATEST_MANIFEST_URL =
         "https://github.com$REPOSITORY/latest/download/release-manifest.json"
@@ -60,12 +60,10 @@ internal object ReleaseUpdates {
 
     private val ALLOWED_DOWNLOAD_HOSTS = allowedGitHubHosts + allowedCnbHosts + allowedR2Hosts
 
-    private val fallbackDownloadOrder = listOf(Source.R2, Source.CNB, Source.GITHUB)
+    private val fallbackDownloadOrder = listOf(Source.GITHUB)
 
     private val defaultManifestMirrors = listOf(
         ManifestMirror(Source.GITHUB, GITHUB_LATEST_MANIFEST_URL, ::isAllowedGitHubUrl),
-        ManifestMirror(Source.R2, R2_LATEST_MANIFEST_URL, ::isAllowedR2Url),
-        ManifestMirror(Source.CNB, CNB_LATEST_MANIFEST_URL, ::isAllowedCnbUrl),
     )
 
     private val manifestClient = OkHttpClient.Builder()

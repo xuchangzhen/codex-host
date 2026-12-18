@@ -84,11 +84,9 @@ test("persists a Desktop acknowledgement, skips automatic Web fetches, and allow
   expect(github).toHaveBeenCalledTimes(callsAfterManual);
 });
 
-test("does not cache a mirror failure and shares a successful result across concurrent queries", async () => {
-  github
-    .mockRejectedValueOnce(new Error("github unavailable"))
-    .mockRejectedValueOnce(new Error("cnb unavailable"))
-    .mockRejectedValueOnce(new Error("r2 unavailable"));
+test("does not cache a GitHub failure and shares a successful result across concurrent queries", async () => {
+  // Self-hosted fork: release announcements come only from our GitHub manifest.
+  github.mockRejectedValueOnce(new Error("github unavailable"));
   const { host } = startHost();
   await expect(host.handleClientRequest(GET, {})).resolves.toEqual(noAnnouncement);
   const callsAfterFailure = github.mock.calls.length;

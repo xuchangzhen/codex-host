@@ -118,7 +118,7 @@ export default defineConfig({
   },
   themeConfig: {
     logo: { src: "/logo.svg", alt: "CodexHost" },
-    socialLinks: [{ icon: "github", link: "https://github.com/BytePioneer-AI/codex-host" }],
+    socialLinks: [{ icon: "github", link: "https://github.com/xuchangzhen/codex-host" }],
     search: {
       provider: "local",
       options: {

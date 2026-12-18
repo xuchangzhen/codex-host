@@ -5,6 +5,7 @@ import type { PropsLocale, PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots
 import {
   IconChevronDownOutlineRegular,
   IconPlusOutlineRegular,
+  IconRefreshOutlineRegular,
   Tooltip,
   usePhoneSidebar,
 } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -34,9 +35,13 @@ export function GroupSidebarSection({
   renderGroupBranch,
   showHost = true,
   allowCreate = true,
+  scopedRemoteHostIds,
   groupStore,
   sessionsList,
   sessionStatus,
+  workspacesList,
+  loadSessionSummary,
+  startGroupConversation,
   groupPanelId,
   usePanelInfo,
   t,
@@ -60,9 +65,24 @@ export function GroupSidebarSection({
       ? state.rooms
       : state.rooms.filter((room) => visibleRoomIdSet.has(room.roomId));
 
+  const scopedFailedHostIds =
+    scopedRemoteHostIds === undefined
+      ? state.failedHostIds
+      : state.failedHostIds.filter((hostId) => scopedRemoteHostIds.includes(hostId));
+  const hasRemoteListFailure = state.listStatus !== "error" && scopedFailedHostIds.length > 0;
+  const showHeadingRetry = state.listStatus === "error" || hasRemoteListFailure;
+
+  const singleScopedRemoteHostId =
+    !showHost && scopedRemoteHostIds?.length === 1 ? scopedRemoteHostIds[0] : undefined;
+
+  const handleRetryList = (): void => {
+    void groupStore.refreshRooms().catch(() => undefined);
+  };
   const handleOpenCreate = (): void => {
     phoneSidebar?.close();
-    groupStore.openCreateModal();
+    groupStore.openCreateModal(
+      singleScopedRemoteHostId !== undefined ? { hostId: singleScopedRemoteHostId } : undefined,
+    );
   };
 
   return (
@@ -102,6 +122,30 @@ export function GroupSidebarSection({
           className={clsx(css.chevron, !expanded && css.chevronCollapsed)}
         />
         <span className={css.headingActions}>
+          {showHeadingRetry && (
+            <Tooltip
+              label={
+                state.listStatus === "error" && state.listError !== null
+                  ? t("list.failed", { message: state.listError })
+                  : t("list.retry")
+              }
+              portal
+            >
+              <button
+                type="button"
+                className={css.headingRetryButton}
+                data-group-retry-action=""
+                aria-label={t("list.retry")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleRetryList();
+                }}
+              >
+                <IconRefreshOutlineRegular size={13} />
+                {!expanded && <span>{t("retry")}</span>}
+              </button>
+            </Tooltip>
+          )}
           <Tooltip label={t("section.hide")} portal>
             <button
               type="button"
@@ -140,11 +184,21 @@ export function GroupSidebarSection({
               {t("list.loading")}
             </div>
           )}
-          {allowCreate && visibleRooms.length === 0 && state.listStatus === "ready" && (
+          {allowCreate && visibleRooms.length === 0 && state.listStatus === "ready" && !hasRemoteListFailure && (
             <button type="button" className={css.emptyAction} onClick={handleOpenCreate}>
               <IconPlusOutlineRegular size={13} />
               <span>{t("section.createHint")}</span>
             </button>
+          )}
+          {hasRemoteListFailure && (
+            <div className={css.remoteErrorBanner} role="status" data-group-remote-error="">
+              <span className={css.remoteErrorText}>
+                {visibleRooms.length > 0 ? t("list.remotePartialFailed") : t("list.remoteFailed")}
+              </span>
+              <button type="button" className={css.remoteErrorRetry} onClick={handleRetryList}>
+                {t("retry")}
+              </button>
+            </div>
           )}
           {visibleRooms.map((room) => {
             const renderRow = (memberExpand?: SidebarGroupMemberExpand) => (
@@ -159,6 +213,9 @@ export function GroupSidebarSection({
                 groupStore={groupStore}
                 sessionsList={sessionsList}
                 sessionStatus={sessionStatus}
+                workspacesList={workspacesList}
+                loadSessionSummary={loadSessionSummary}
+                startGroupConversation={startGroupConversation}
                 groupPanelId={groupPanelId}
                 t={t}
               />

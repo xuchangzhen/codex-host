@@ -17,7 +17,10 @@ it("deduplicates displayed titles while publishing fallback and cwd changes", as
   const row = host.add("thread", join(root, "project"), "");
   host.add("same-project", row.cwd, "");
   const events = new EventHub(root);
-  const emitted: Array<{ sessionId: string; projections: { values: { title: string } } }> = [];
+  const emitted: Array<{
+    sessionId: string;
+    projections: { values: { title: string; threadPromptTitle: string | null } };
+  }> = [];
   events.emit = (event, ...args) => {
     if (event === "api-session/added") emitted.push(args[0] as (typeof emitted)[number]);
   };
@@ -25,13 +28,15 @@ it("deduplicates displayed titles while publishing fallback and cwd changes", as
   t.after(() => sessions.close());
   const rpc = new RpcRegistry();
   sessions.register(rpc, new StreamRegistry());
-  const refresh = async (expected: string[]) => {
+  const refresh = async (expected: string[], promptTitle?: string) => {
     assert.ok((await rpc.dispatch("session/list", { args: {} })).ok);
     assert.deepEqual(
       emitted.map((item) => item.projections.values.title),
       expected,
     );
     assert.ok(emitted.every((item) => item.sessionId === row.id));
+    if (promptTitle !== undefined)
+      assert.equal(emitted[0]?.projections.values.threadPromptTitle, promptTitle);
     emitted.length = 0;
   };
   await refresh([]);
@@ -45,7 +50,11 @@ it("deduplicates displayed titles while publishing fallback and cwd changes", as
   row.name = " Stored title ";
   await refresh(["Stored title"]);
   row.name = "Stored title";
+  await refresh([]);
   row.preview = "Hidden prompt";
+  // The group sidebar also consumes the opening prompt, even with a stored title.
+  await refresh(["Stored title"], "Hidden prompt");
+  row.preview = " Hidden prompt ";
   await refresh([]);
   row.name = "";
   row.preview = "";

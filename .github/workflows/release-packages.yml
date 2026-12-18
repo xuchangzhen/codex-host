@@ -26,6 +26,15 @@ on:
         default: false
         type: boolean
 
+      source_run:
+        description: "Recovery only: original tag push run containing Windows and Linux packages"
+        required: false
+        type: string
+      dmg_hashes:
+        description: "Recovery only: SHA-256 of local macOS DMGs (arm64,x64)"
+        required: false
+        type: string
+
 permissions:
   contents: read
 
@@ -52,6 +61,7 @@ jobs:
       commit_sha: ${{ steps.release.outputs.commit_sha }}
       tag_object_sha: ${{ steps.release.outputs.tag_object_sha }}
       automation_sha: ${{ steps.release.outputs.automation_sha }}
+      default_branch: ${{ steps.release.outputs.default_branch }}
       ci_run_id: ${{ steps.release.outputs.ci_run_id }}
       ci_run_attempt: ${{ steps.release.outputs.ci_run_attempt }}
       ci_skipped: ${{ steps.release.outputs.ci_skipped }}
@@ -72,7 +82,8 @@ jobs:
           SKIP_CI: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_ci }}
         with:
           script: |
-            if (context.eventName === 'workflow_dispatch' && context.ref !== `refs/heads/${context.payload.repository.default_branch}`) {
+            const defaultBranch = context.payload.repository.default_branch;
+            if (context.eventName === 'workflow_dispatch' && context.ref !== `refs/heads/${defaultBranch}`) {
               throw new Error('Manual release must run from the default branch');
             }
             const { pathToFileURL } = await import('node:url');
@@ -83,6 +94,7 @@ jobs:
               github, repo: context.repo, root: process.cwd(),
               tag: process.env.SOURCE_TAG,
               expectedRefSha: context.eventName === 'push' ? context.payload.after : undefined,
+              defaultBranch,
               waitForCi: true,
               skipCi: process.env.SKIP_CI === 'true',
             });
@@ -90,6 +102,7 @@ jobs:
               tag: result.tag, version: result.version, prerelease: result.prerelease,
               npm_tag: result.npmTag, commit_sha: result.sha,
               tag_object_sha: result.tagObjectSha, automation_sha: result.automationSha,
+              default_branch: defaultBranch,
               ci_run_id: result.ciRunId ?? '', ci_run_attempt: result.ciRunAttempt ?? '',
               ci_skipped: result.ciSkipped,
             })) core.setOutput(name, value);
@@ -112,7 +125,47 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  local-packages:
+    name: Collect verified local DMGs and tagged installers
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.source_run && inputs.dmg_hashes &&
+      inputs.skip_npm && !inputs.skip_ci && !inputs.github_prerelease &&
+      needs.prepare.outputs.npm_tag == 'latest' && needs.prepare.outputs.prerelease == 'false'
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      draft_id: ${{ steps.collect.outputs.draft_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/release
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes
+      - id: collect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.commit_sha }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          DMG_HASHES: ${{ inputs.dmg_hashes }}
+        run: bash scripts/release/local-macos.sh collect
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: codexhost-recovered
+          path: recovered/
+          if-no-files-found: error
+          retention-days: 7
+
   package:
+    if: ${{ !inputs.source_run && !inputs.dmg_hashes }}
     name: Build ${{ matrix.target }}
     needs: prepare
     runs-on: ${{ matrix.runner }}
@@ -129,7 +182,7 @@ jobs:
             runner: macos-26
             rustTarget: aarch64-apple-darwin
           - target: macos-x64
-            runner: macos-26
+            runner: macos-15-intel
             rustTarget: x86_64-apple-darwin
           - target: windows-x64
             runner: windows-latest
@@ -237,7 +290,9 @@ jobs:
 
   publish-npm:
     name: Publish npm registry packages
-    if: github.event_name != 'workflow_dispatch' || !inputs.skip_npm
+    if: >-
+      vars.ENABLE_NPM_PUBLISH == 'true' &&
+      (github.event_name != 'workflow_dispatch' || !inputs.skip_npm)
     needs: [prepare, package]
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -282,6 +337,7 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_SHA: ${{ needs.prepare.outputs.commit_sha }}
           TAG_OBJECT_SHA: ${{ needs.prepare.outputs.tag_object_sha }}
+          DEFAULT_BRANCH: ${{ needs.prepare.outputs.default_branch }}
           CI_RUN_ID: ${{ needs.prepare.outputs.ci_run_id }}
           CI_RUN_ATTEMPT: ${{ needs.prepare.outputs.ci_run_attempt }}
           CI_SKIPPED: ${{ needs.prepare.outputs.ci_skipped }}
@@ -293,6 +349,7 @@ jobs:
             await verifyRelease({ github, repo: context.repo,
               tag: process.env.RELEASE_TAG, sha: process.env.RELEASE_SHA,
               tagObjectSha: process.env.TAG_OBJECT_SHA,
+              defaultBranch: process.env.DEFAULT_BRANCH,
               ciRunId: process.env.CI_RUN_ID, ciRunAttempt: process.env.CI_RUN_ATTEMPT,
               skipCi: process.env.CI_SKIPPED === 'true',
             });
@@ -321,31 +378,54 @@ jobs:
     needs: [prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      built: ${{ steps.check.outputs.configured }}
     steps:
+      - name: Check Android signing secrets
+        id: check
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Android signing secrets are not configured; skipping signed APK build."
+          fi
+
       - name: Checkout immutable release commit
+        if: steps.check.outputs.configured == 'true'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ needs.prepare.outputs.commit_sha }}
           persist-credentials: false
 
       - name: Setup Java 17
+        if: steps.check.outputs.configured == 'true'
         uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Setup Android SDK
+        if: steps.check.outputs.configured == 'true'
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: "platform-tools"
 
       - name: Install Android 35 SDK components
+        if: steps.check.outputs.configured == 'true'
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
+        if: steps.check.outputs.configured == 'true'
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
 
       - name: Test and build signed Android Release APK
+        if: steps.check.outputs.configured == 'true'
         working-directory: apps/android-shell
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -355,10 +435,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "${ANDROID_KEYSTORE_BASE64}" ]]; then
-            echo "ANDROID_KEYSTORE_BASE64 secret is required for release APK signing" >&2
-            exit 1
-          fi
           KEYSTORE_FILE="${RUNNER_TEMP}/codexhost-release.jks"
           trap 'rm -f "$KEYSTORE_FILE"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
@@ -366,6 +442,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "codexhost-${VERSION}-android.apk"
 
       - name: Upload Android release APK
+        if: steps.check.outputs.configured == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: codexhost-android-apk
@@ -653,12 +730,11 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     if: >-
-      !cancelled() && needs.prepare.result == 'success' && needs.package.result == 'success' &&
+      !cancelled() && needs.prepare.result == 'success' && (needs.package.result == 'success' || needs.local-packages.result == 'success') &&
       needs.android-apk.result == 'success' && needs.relay-v2-binaries.result == 'success' &&
       needs.prepare.outputs.npm_tag != 'test' &&
-      (needs.publish-npm.result == 'success' ||
-      (github.event_name == 'workflow_dispatch' && inputs.skip_npm && needs.publish-npm.result == 'skipped'))
-    needs: [prepare, package, android-apk, relay-v2-binaries, publish-npm]
+      (needs.publish-npm.result == 'success' || needs.publish-npm.result == 'skipped')
+    needs: [prepare, package, local-packages, android-apk, relay-v2-binaries, publish-npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -705,6 +781,7 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_SHA: ${{ needs.prepare.outputs.commit_sha }}
           TAG_OBJECT_SHA: ${{ needs.prepare.outputs.tag_object_sha }}
+          DEFAULT_BRANCH: ${{ needs.prepare.outputs.default_branch }}
           CI_RUN_ID: ${{ needs.prepare.outputs.ci_run_id }}
           CI_RUN_ATTEMPT: ${{ needs.prepare.outputs.ci_run_attempt }}
           CI_SKIPPED: ${{ needs.prepare.outputs.ci_skipped }}
@@ -716,6 +793,7 @@ jobs:
             await verifyRelease({ github, repo: context.repo,
               tag: process.env.RELEASE_TAG, sha: process.env.RELEASE_SHA,
               tagObjectSha: process.env.TAG_OBJECT_SHA,
+              defaultBranch: process.env.DEFAULT_BRANCH,
               ciRunId: process.env.CI_RUN_ID, ciRunAttempt: process.env.CI_RUN_ATTEMPT,
               skipCi: process.env.CI_SKIPPED === 'true',
             });
@@ -727,6 +805,8 @@ jobs:
           PRERELEASE: ${{ needs.prepare.outputs.prerelease == 'true' || (github.event_name == 'workflow_dispatch' && inputs.github_prerelease) }}
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          DRAFT_ID: ${{ needs.local-packages.outputs.draft_id }}
+          ANDROID_APK_BUILT: ${{ needs.android-apk.outputs.built }}
         run: |
           set -euo pipefail
           expected=(
@@ -736,10 +816,12 @@ jobs:
             "codexhost-${VERSION}-windows-arm64.exe"
             "codexhost-${VERSION}-linux-x64.tar.gz"
             "codexhost-${VERSION}-linux-arm64.tar.gz"
-            "codexhost-${VERSION}-android.apk"
             "codexhost-relay-v2-linux-amd64"
             "codexhost-relay-v2-linux-arm64"
           )
+          if [[ "${ANDROID_APK_BUILT}" == "true" ]]; then
+            expected+=("codexhost-${VERSION}-android.apk")
+          fi
           files=()
           for name in "${expected[@]}"; do
             mapfile -d '' matches < <(find release-assets -type f -name "$name" -print0)
@@ -782,7 +864,16 @@ jobs:
             --notes-file release-metadata/release-notes.md \
             --output release-metadata/github-release-notes.md
 
-          if [[ "$RELEASE_EXISTS" == "true" ]]; then
+          if [[ -n "$DRAFT_ID" ]]; then
+            for file in "${files[@]}"; do
+              if [[ $file != *.dmg ]]; then
+                gh release upload "$TAG" "$file" --repo "$GITHUB_REPOSITORY" --clobber
+              fi
+            done
+            bash .release-automation/scripts/release/local-macos.sh verify-draft "${files[@]}"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" -F draft=false \
+              -F prerelease=false -f make_latest=true --jq .html_url
+          elif [[ "$RELEASE_EXISTS" == "true" ]]; then
             gh release upload "$TAG" "${files[@]}" --clobber --repo "${{ github.repository }}"
           else
             flags=(

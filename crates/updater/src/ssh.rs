@@ -86,68 +86,14 @@ node -e 'const [major, minor] = process.versions.node.split(".").map(Number); pr
     // (runs are limited to five minutes) is taken over.
     let lock = "mkdir -p \"$HOME/.codexhost\"; L=\"$HOME/.codexhost/ssh-setup.lock\"; mkdir \"$L\" 2>/dev/null || { [ -n \"$(find \"$L\" -maxdepth 0 -mmin +15 2>/dev/null)\" ] && rmdir \"$L\" 2>/dev/null && mkdir \"$L\" 2>/dev/null; } || exit 49; trap 'rmdir \"$L\"' EXIT; ";
     let probe = "if [ -f \"$HOME/.codexhost/remote/manifest.json\" ]; then printf '\\n__CODEXHOST_SSH_STATE__=installed\\n'; else printf '\\n__CODEXHOST_SSH_STATE__=not-installed\\n'; fi";
-    // Resolve the remote platform target and prefetch both the CLI and native platform packages
-    // into npm's cache before mutating the installation or stopping any running service.
-    let prefetch = |version: &str| {
-        format!(
-            r#"TARGET=$(node -p 'process.platform + "-" + process.arch') || exit 44
-case "$TARGET" in darwin-arm64|darwin-x64|linux-arm64|linux-x64) ;; *) exit 44;; esac
-CLI_SPEC='@codexhost/cli@{version}'
-PLATFORM_SPEC="@codexhost/cli-$TARGET@{version}"
-for PACKAGE in "$CLI_SPEC" "$PLATFORM_SPEC"; do
-  CH_NPM_ERR=$(npm cache add "$PACKAGE" --fetch-retries=0 --fetch-timeout=30000 2>&1) || {{
-    case "$CH_NPM_ERR" in
-      *E404*|*ETARGET*) exit 62 ;;
-      *ETIMEDOUT*|*ESOCKETTIMEDOUT*|*ERR_SOCKET_TIMEOUT*|*"network timeout"*|*"Network timeout"*) exit 63 ;;
-      *) exit 53 ;;
-    esac
-  }}
-done"#
-        )
-    };
     let platform_pkg_missing_patterns = r#"*"missing optional platform package"*|*"cannot read platform package metadata"*|*"platform package version mismatch"*|*"missing launcher:"*"#;
     match request.action.as_str() {
         "inspect" => Ok(probe.into()),
-        "install" => {
-            let version = release_version(request)?;
-            let prefetch = prefetch(version);
-            Ok(format!(
-                r#"{node}set -e; {lock}
-[ ! -f "$HOME/.codexhost/remote/manifest.json" ] || exit 43
-case $(uname -s) in Darwin|Linux) ;; *) exit 44;; esac
-command -v npm >/dev/null 2>&1 || exit 56
-command -v codex >/dev/null 2>&1 || exit 57
-{prefetch}
-npm install -g --prefer-offline "$CLI_SPEC" "$PLATFORM_SPEC" >/dev/null 2>&1 || exit 46
-command -v codexhost >/dev/null || exit 54
-set -- remote install
-# Desktop and SSH must not open separate writers for the same native Thread.
-# A custom Codex home may intentionally select a different account or store.
-case "${{CODEX_HOME:-}}" in ""|"$HOME/.codex") set -- "$@" --native-host shared ;; esac
-codexhost "$@" >/dev/null 2>&1 || exit 47
-codexhost remote start >/dev/null 2>&1 || {started} || exit 48
-printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#
-            ))
-        }
-        // For services too old to update themselves. A newer CLI refuses to stop an installation
-        // written in an older format, so the old CLI stops the service when it is available, and
-        // the new CLI migrates the installation before stopping whatever is still running.
-        "update" => {
-            let version = release_version(request)?;
-            let prefetch = prefetch(version);
-            Ok(format!(
-                r#"{node}set -e; {lock}
-[ -f "$HOME/.codexhost/remote/manifest.json" ] || exit 52
-command -v npm >/dev/null 2>&1 || exit 56
-{prefetch}
-if command -v codexhost >/dev/null; then codexhost remote stop >/dev/null 2>&1 || true; fi
-npm install -g --prefer-offline "$CLI_SPEC" "$PLATFORM_SPEC" >/dev/null 2>&1 || {{ codexhost remote start >/dev/null 2>&1 || true; exit 46; }}
-command -v codexhost >/dev/null || exit 54
-codexhost remote install >/dev/null 2>&1 || exit 47
-codexhost remote stop >/dev/null 2>&1 || {stock} || exit 50
-codexhost remote start >/dev/null 2>&1 || {started} || exit 48
-printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#
-            ))
+        // Self-hosted builds do not publish `@codexhost/cli` to npm; block npm-based SSH install
+        // and update so remote machines never pull upstream BytePioneer-AI packages.
+        "install" | "update" => {
+            let _ = release_version(request)?;
+            Err("Automatic npm installation over SSH is disabled in this self-hosted build; install CodexHost from https://github.com/xuchangzhen/codex-host/releases/latest instead".into())
         }
         "restart" => Ok(format!(
             r#"{node}set -e; {lock}

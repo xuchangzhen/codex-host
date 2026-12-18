@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="BytePioneer-AI/codex-host"
+REPO="xuchangzhen/codex-host"
 R2_BASE_URL="https://dl.chost.dev/relay-v2"
 CNB_BASE_URL="https://cnb.cool/${REPO}/-/releases"
 GITHUB_BASE_URL="https://github.com/${REPO}/releases"
@@ -60,7 +60,7 @@ Usage:
   curl -fsSL https://app.chost.dev/install.sh | sudo bash -s -- [options]
 
   # GitHub Raw fallback:
-  curl -fsSL https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/services/relay-v2/install.sh | sudo bash -s -- [options]
+  curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/main/services/relay-v2/install.sh | sudo bash -s -- [options]
 
 Modes:
   (default)               Pure IP mode with self-signed TLS on :18443

@@ -772,6 +772,7 @@ export function apply(ctx: Context): void {
     dismissForkError: shortcutControls.dismissForkError,
     setThreadTreeCollapseStyle: (style) =>
       workspacePreferences.set("threadTreeCollapseStyle", style),
+    createProjectGroup: (target) => uiWorkspace.createProjectGroup(target),
     hooks: {
       workspacePreferences,
       directoryFlow: browserFlowSource,
@@ -782,6 +783,7 @@ export function apply(ctx: Context): void {
       movingSectionSessions: sectionMoveCoordinator.movingSessionIds,
       groupRooms: uiWorkspace.groupRooms,
       groupListStatus: uiWorkspace.groupListStatus,
+      canCreateProjectGroup: uiWorkspace.canCreateProjectGroup,
       hostScopeFilter: hostScopeFilterStore,
     },
   });

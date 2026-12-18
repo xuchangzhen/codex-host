@@ -22,9 +22,10 @@ import { useConnectDevicesAdapter } from "./connect-devices-host-adapter.ts";
 import { isIpLiteralUrl, parseRelayV2Input, type WebRelaySetSettings } from "./relay-v2-link.ts";
 import css from "./ConnectDevicesSection.module.css";
 
-const SELF_HOSTED_V2_INSTALL_CMD = "curl -fsSL https://app.chost.dev/install.sh | sudo bash";
+const SELF_HOSTED_V2_INSTALL_CMD =
+  "curl -fsSL https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/services/relay-v2/install.sh | sudo bash";
 const SELF_HOSTED_DOCS_URL =
-  "https://github.com/BytePioneer-AI/codex-host/blob/main/docs/product/self-hosted-relay.md";
+  "https://github.com/xuchangzhen/codex-host/blob/custom/daily/docs/product/self-hosted-relay.md";
 
 type RelayState = NonNullable<WebAccessState["relay"]>["state"];
 
@@ -534,7 +535,7 @@ export function RelayControl({
                     {t("connectDevices.relay.beta")}{" "}
                     <a
                       className={css.link}
-                      href="https://github.com/BytePioneer-AI/codex-host#join-the-community"
+                      href="https://github.com/xuchangzhen/codex-host#join-the-community"
                       target="_blank"
                       rel="noreferrer"
                     >

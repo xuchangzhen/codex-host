@@ -12,7 +12,7 @@ export function newestRun(runs) {
   )[0];
 }
 
-export async function readCi({ github, repo, sha, release = false, pr }) {
+export async function readCi({ github, repo, sha, release = false, pr, defaultBranch = "main" }) {
   const { data: workflow } = await github.rest.actions.getWorkflow({
     ...repo,
     workflow_id: CI_WORKFLOW,
@@ -22,14 +22,14 @@ export async function readCi({ github, repo, sha, release = false, pr }) {
     ...repo,
     workflow_id: workflow.id,
     head_sha: sha,
-    ...(release ? { event: "push", branch: "main" } : {}),
+    ...(release ? { event: "push", branch: defaultBranch } : {}),
   });
   const eligible = runs.filter((run) => {
     if (run.workflow_id !== workflow.id || run.head_sha !== sha) return false;
     if (release) {
       return (
         run.event === "push" &&
-        run.head_branch === "main" &&
+        run.head_branch === defaultBranch &&
         run.head_repository?.full_name === `${repo.owner}/${repo.repo}`
       );
     }

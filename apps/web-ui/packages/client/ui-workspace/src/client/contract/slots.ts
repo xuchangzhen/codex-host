@@ -163,6 +163,7 @@ export interface SidebarGroupRoomItem {
   readonly title: string;
   readonly pinned: boolean;
   readonly updatedAt: number;
+  readonly defaultCwd?: string | undefined;
   readonly memberThreadIds?: readonly SessionId[] | undefined;
   readonly hiddenMemberThreadIds?: readonly SessionId[] | undefined;
   readonly members?: readonly SidebarGroupMemberItem[] | undefined;
@@ -210,11 +211,11 @@ export interface SidebarGroupSectionOwnerProps {
     | undefined;
 }
 
-/** Owner share for a single Group Chat row rendered inside Pinned or Recent. */
+/** Owner share for a single Group Chat row rendered inside a Project, Pinned, or Recent list. */
 export interface SidebarGroupRowOwnerProps {
   readonly roomId: string;
   readonly rowKey: string;
-  readonly placement: "pinned" | "recent";
+  readonly placement: "section" | "project" | "pinned" | "recent";
   readonly showHost?: boolean | undefined;
   readonly memberExpand?: SidebarGroupMemberExpand | undefined;
 }
@@ -333,7 +334,7 @@ declare module "@deepseek-ai/dsh-client-ui-slots" {
       scope: "root";
       owner: SidebarGroupSectionOwnerProps;
     };
-    /** Single Group Chat row projected into Pinned or interleaved into Recent. */
+    /** Single Group Chat row projected into a Project, Pinned, or Recent list. */
     "sidebar.workspaces.groups.row": {
       kind: "single";
       scope: "root";
@@ -395,9 +396,14 @@ export type WorkspaceBrowserInjected = {
     groupRooms: HostObservable<readonly SidebarGroupRoomItem[]>;
     /** Loading / remote-failure status for Group Chat listing. */
     groupListStatus: HostObservable<SidebarGroupListStatus>;
+    /** Whether creating a Group Chat directly from a Project row is wired. */
+    canCreateProjectGroup?: HostObservable<boolean>;
     /** Active sidebar host & workspace scope filter state. */
     hostScopeFilter: HostObservable<HostScopeFilterState>;
   };
+  /** Start a new Group Chat prefilled with a Project's working directory and optional owning Host. */
+  createProjectGroup?:
+    ((target: { readonly cwd: string; readonly hostId?: string | undefined }) => void) | undefined;
   /** Persist and publish a host & workspace scope filter update. */
   setHostScopeFilter: (
     next: HostScopeFilterState | ((prev: HostScopeFilterState) => HostScopeFilterState),

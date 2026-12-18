@@ -37,7 +37,7 @@ function cargoWorkspaceVersion(source) {
   return versions[0];
 }
 
-export async function readReleaseMetadata({ root, tag, expectedRefSha }) {
+export async function readReleaseMetadata({ root, tag, expectedRefSha, defaultBranch = "main" }) {
   if (typeof tag !== "string" || !tag.startsWith("v"))
     throw new Error("release tag must be v<semver>");
   const version = validateReleaseVersion(tag.slice(1));
@@ -56,7 +56,7 @@ export async function readReleaseMetadata({ root, tag, expectedRefSha }) {
   if (expectedRefSha && ![sha, tagObjectSha].includes(expectedRefSha))
     throw new Error("release tag moved since the triggering event");
   // Read data from the tag; never execute tag-selected code during preparation.
-  await git("merge-base", "--is-ancestor", sha, "refs/remotes/origin/main");
+  await git("merge-base", "--is-ancestor", sha, `refs/remotes/origin/${defaultBranch}`);
   const [packageSource, cargoSource, lockSource, notes, automationSha] = await Promise.all([
     git("show", `${sha}:package.json`),
     git("show", `${sha}:Cargo.toml`),
@@ -92,9 +92,11 @@ export async function readReleaseMetadata({ root, tag, expectedRefSha }) {
   };
 }
 
-export function assertReleaseCi({ run, jobs }, sha) {
-  if (!run || run.head_sha !== sha || run.event !== "push" || run.head_branch !== "main") {
-    throw new Error("release requires CI evidence from a main push at the exact release commit");
+export function assertReleaseCi({ run, jobs }, sha, { defaultBranch = "main" } = {}) {
+  if (!run || run.head_sha !== sha || run.event !== "push" || run.head_branch !== defaultBranch) {
+    throw new Error(
+      `release requires CI evidence from a ${defaultBranch} push at the exact release commit`,
+    );
   }
   if (run.status !== "completed" || run.conclusion !== "success") {
     throw new Error(`release CI is not successful: ${run.conclusion ?? run.status}`);
@@ -116,6 +118,7 @@ export async function waitForReleaseCi({
   github,
   repo,
   sha,
+  defaultBranch = "main",
   timeoutMs = RELEASE_CI_WAIT_TIMEOUT_MS,
   pollIntervalMs = RELEASE_CI_POLL_INTERVAL_MS,
   now = Date.now,
@@ -124,8 +127,8 @@ export async function waitForReleaseCi({
 }) {
   const deadline = now() + timeoutMs;
   for (;;) {
-    const ci = await read({ github, repo, sha, release: true });
-    if (ci.run?.status === "completed") return assertReleaseCi(ci, sha);
+    const ci = await read({ github, repo, sha, release: true, defaultBranch });
+    if (ci.run?.status === "completed") return assertReleaseCi(ci, sha, { defaultBranch });
     const remaining = deadline - now();
     if (remaining <= 0) {
       throw new Error(`timed out waiting for release CI at the exact release commit: ${sha}`);
@@ -140,16 +143,18 @@ export async function resolveRelease({
   root,
   tag,
   expectedRefSha,
+  defaultBranch = "main",
   waitForCi = false,
   skipCi = false,
 }) {
-  const metadata = await readReleaseMetadata({ root, tag, expectedRefSha });
+  const metadata = await readReleaseMetadata({ root, tag, expectedRefSha, defaultBranch });
   if (skipCi === true) return { ...metadata, ciSkipped: true };
   const evidence = waitForCi
-    ? await waitForReleaseCi({ github, repo, sha: metadata.sha })
+    ? await waitForReleaseCi({ github, repo, sha: metadata.sha, defaultBranch })
     : assertReleaseCi(
-        await readCi({ github, repo, sha: metadata.sha, release: true }),
+        await readCi({ github, repo, sha: metadata.sha, release: true, defaultBranch }),
         metadata.sha,
+        { defaultBranch },
       );
   return { ...metadata, ...evidence, ciSkipped: false };
 }
@@ -162,6 +167,7 @@ export async function verifyRelease({
   tagObjectSha,
   ciRunId,
   ciRunAttempt,
+  defaultBranch = "main",
   skipCi = false,
 }) {
   validateReleaseVersion(tag?.startsWith("v") ? tag.slice(1) : "");
@@ -173,17 +179,17 @@ export async function verifyRelease({
   const { data: comparison } = await github.rest.repos.compareCommits({
     ...repo,
     base: sha,
-    head: "main",
+    head: defaultBranch,
   });
   if (
     comparison.merge_base_commit?.sha !== sha ||
     !["ahead", "identical"].includes(comparison.status)
   ) {
-    throw new Error("release commit is no longer on main");
+    throw new Error(`release commit is no longer on ${defaultBranch}`);
   }
   if (skipCi === true) return { ciSkipped: true };
-  const ci = await readCi({ github, repo, sha, release: true });
-  const evidence = assertReleaseCi(ci, sha);
+  const ci = await readCi({ github, repo, sha, release: true, defaultBranch });
+  const evidence = assertReleaseCi(ci, sha, { defaultBranch });
   if (
     String(evidence.ciRunId) !== String(ciRunId) ||
     String(evidence.ciRunAttempt) !== String(ciRunAttempt)

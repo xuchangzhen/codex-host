@@ -27,7 +27,8 @@
 .heading:focus-visible,
 .addButton:focus-visible,
 .row:focus-visible,
-.expandTrigger:focus-visible,
+expandTrigger:focus-visible,
+.memberThread:focus-visible,
 .menuTrigger:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
@@ -168,6 +169,10 @@
   color: color-mix(in oklab, var(--ch-sidebar-text-primary) 85%, transparent);
 }
 
+.rowProject {
+  padding-inline-start: calc(8px + var(--dsh-workspace-indent, 0px));
+}
+
 :global(body[data-ds-dark-theme]) .row {
   --ch-sidebar-text-primary: #ffffff;
 }
@@ -237,20 +242,105 @@
 }
 
 .title {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 56%;
+  min-width: 44px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.memberDisclosure {
+  flex: none;
+  width: 18px;
+  min-width: 18px;
+  min-height: 22px;
+  padding: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.memberThreads {
+  margin-inline-start: 20px;
+}
+
+.memberThreadsProject {
+  margin-inline-start: calc(20px + var(--dsh-workspace-indent, 0px));
+}
+
+.memberThread {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.memberThread:hover,
+.memberThreadSelected {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.memberThreadHost {
+  --ch-peer-dot-color: var(--dsw-specific-peer-blue);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 64px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ch-peer-dot-color) 11%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.memberThreadHostDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ch-peer-dot-color);
+}
+
+.delegatedMemberThread {
+  padding-inline-start: 24px;
+}
+
+@media (pointer: coarse) {
+  .memberDisclosure {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .memberThread {
+    min-height: 44px;
+  }
+}
+
 .remoteHostBadge {
-  --ch-peer-dot-color: #3b76cc;
+  --ch-peer-dot-color: var(--dsw-specific-peer-blue);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex: none;
-  max-width: 72px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 64px;
   height: 17px;
   padding: 0 5px;
   border-radius: 999px;
@@ -280,39 +370,39 @@
 .remoteHostBadge[data-color="blue"] {
   --ch-peer-dot-color: #3b76cc;
 }
-.remoteHostBadge[data-color="purple"] {
-  --ch-peer-dot-color: #7460cc;
+.mixedHostDot[data-color="blue"],
+.memberThreadHost[data-color="blue"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-blue);
 }
-.remoteHostBadge[data-color="cyan"] {
-  --ch-peer-dot-color: #0e8fa8;
+.remoteHostBadge[data-color="purple"],
+.mixedHostDot[data-color="purple"],
+.memberThreadHost[data-color="purple"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-purple);
 }
-.remoteHostBadge[data-color="green"] {
-  --ch-peer-dot-color: #2f8c70;
+.remoteHostBadge[data-color="cyan"],
+.mixedHostDot[data-color="cyan"],
+.memberThreadHost[data-color="cyan"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-cyan);
 }
-.remoteHostBadge[data-color="amber"] {
-  --ch-peer-dot-color: #c27803;
+.remoteHostBadge[data-color="green"],
+.mixedHostDot[data-color="green"],
+.memberThreadHost[data-color="green"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-green);
 }
-.remoteHostBadge[data-color="rose"] {
-  --ch-peer-dot-color: #c94a6a;
+.remoteHostBadge[data-color="amber"],
+.mixedHostDot[data-color="amber"],
+.memberThreadHost[data-color="amber"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-amber);
 }
-.remoteHostBadge[data-color="slate"] {
-  --ch-peer-dot-color: #64748b;
+.remoteHostBadge[data-color="rose"],
+.mixedHostDot[data-color="rose"],
+.memberThreadHost[data-color="rose"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-rose);
 }
-
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="blue"] {
-  --ch-peer-dot-color: #7bb0f8;
-}
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="purple"] {
-  --ch-peer-dot-color: #a899f2;
-}
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="cyan"] {
-  --ch-peer-dot-color: #4dd0e1;
-}
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="green"] {
-  --ch-peer-dot-color: #5fd0a8;
-}
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="slate"] {
-  --ch-peer-dot-color: #94a3b8;
+.remoteHostBadge[data-color="slate"],
+.mixedHostDot[data-color="slate"],
+.memberThreadHost[data-color="slate"] {
+  --ch-peer-dot-color: var(--dsw-specific-peer-slate);
 }
 
 .mixedHostBadge {
@@ -328,65 +418,16 @@
   font-size: 10px;
   font-weight: 500;
   line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 .mixedHostDot {
-  --ch-peer-dot-color: #3b76cc;
+  --ch-peer-dot-color: var(--dsw-specific-peer-blue);
   width: 5.5px;
   height: 5.5px;
   border-radius: 50%;
   flex: none;
   background: var(--ch-peer-dot-color);
-}
-
-.mixedHostDot[data-color="blue"] {
-  --ch-peer-dot-color: #3b76cc;
-}
-.mixedHostDot[data-color="purple"] {
-  --ch-peer-dot-color: #7460cc;
-}
-.mixedHostDot[data-color="cyan"] {
-  --ch-peer-dot-color: #0e8fa8;
-}
-.mixedHostDot[data-color="green"] {
-  --ch-peer-dot-color: #2f8c70;
-}
-.mixedHostDot[data-color="amber"] {
-  --ch-peer-dot-color: #c27803;
-}
-.mixedHostDot[data-color="rose"] {
-  --ch-peer-dot-color: #c94a6a;
-}
-.mixedHostDot[data-color="slate"] {
-  --ch-peer-dot-color: #64748b;
-}
-
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="blue"] {
-  --ch-peer-dot-color: #7bb0f8;
-}
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="purple"] {
-  --ch-peer-dot-color: #a899f2;
-}
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="cyan"] {
-  --ch-peer-dot-color: #4dd0e1;
-}
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="green"] {
-  --ch-peer-dot-color: #5fd0a8;
-}
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="amber"] {
-  --ch-peer-dot-color: #e8b55d;
-}
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="rose"] {
-  --ch-peer-dot-color: #ee829d;
-}
-:global(body[data-ds-dark-theme]) .mixedHostDot[data-color="slate"] {
-  --ch-peer-dot-color: #94a3b8;
-}
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="amber"] {
-  --ch-peer-dot-color: #e8b55d;
-}
-:global(body[data-ds-dark-theme]) .remoteHostBadge[data-color="rose"] {
-  --ch-peer-dot-color: #ee829d;
 }
 
 .remoteHostDot {
@@ -404,7 +445,8 @@
   white-space: nowrap;
 }
 
-.row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen) .remoteHostBadge {
+.row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen)
+  :is(.remoteHostBadge, .mixedHostBadge) {
   display: none;
 }
 
@@ -520,7 +562,12 @@
   pointer-events: auto;
 }
 
-.menuTrigger:hover {
+.menuTrigger:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.menuTrigger:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
@@ -578,8 +625,12 @@
     pointer-events: auto;
   }
 
-  .row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen) .metaCluster,
-  .row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen) .remoteHostBadge {
+  .desktopOnlyTrigger {
+    display: none !important;
+  }
+
+  .row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen)
+    :is(.metaCluster, .remoteHostBadge, .mixedHostBadge) {
     display: inline-flex;
     opacity: 1;
     visibility: visible;
@@ -632,9 +683,13 @@
   pointer-events: auto;
 }
 
+:global([data-phone-drawer]) .desktopOnlyTrigger {
+  display: none !important;
+}
+
 :global([data-phone-drawer])
   .row:is(:hover, :focus-visible, :has(:focus-visible), .menuOpen)
-  :is(.metaCluster, .remoteHostBadge) {
+  :is(.metaCluster, .remoteHostBadge, .mixedHostBadge) {
   display: inline-flex;
   opacity: 1;
   visibility: visible;
@@ -647,4 +702,80 @@
     animation: none;
     transition: none;
   }
+}
+
+.heading:focus-visible,
+.addButton:focus-visible,
+.headingRetryButton:focus-visible,
+.row:focus-visible,
+.memberThread:focus-visible,
+.menuTrigger:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+.headingRetryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+.headingRetryButton:hover {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent);
+}
+.remoteErrorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 4px 4px;
+  padding: 6px 8px;
+  border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);
+  border-radius: var(--dsw-radius-md);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.remoteErrorText {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.remoteErrorRetry {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.remoteErrorRetry:hover {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+}
+.headingRetryButton {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 10px;
+  }
+:global([data-phone-drawer]) .headingRetryButton {
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
 }

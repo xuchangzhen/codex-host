@@ -10,7 +10,7 @@ import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import { QrCode } from "./QrCode.tsx";
 import css from "./ConnectDevicesSection.module.css";
 
-export const ANDROID_APK_RELEASES_URL = "https://chost.dev/download#mobile";
+export const ANDROID_APK_RELEASES_URL = "https://github.com/xuchangzhen/codex-host/releases/latest";
 
 export function MobileGuideCard({ t }: { t: PropsLocale<"codexhostImport">["t"] }): ReactNode {
   const [apkQrOpen, setApkQrOpen] = useState(false);

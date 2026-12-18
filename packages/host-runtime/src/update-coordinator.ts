@@ -18,12 +18,9 @@ import {
   cleanupTerminalUpdateState,
   compareSemanticVersions,
   createBackgroundUpdateManager,
-  createNpmReleaseAvailability,
   discoverActiveUpdateStatus,
   discoverRecentCompletedUpdateStatus,
-  fetchLatestCnbRelease,
   fetchLatestGitHubManifestRelease,
-  fetchLatestNpmRelease,
   fetchLatestRelease,
   formatUpdateError,
   isUpdateOperationActive,
@@ -42,6 +39,8 @@ import {
 
 const execFileAsync = promisify(execFile);
 const ERROR_MAX_LENGTH = 500;
+const SELF_HOSTED_NPM_UPDATE_UNAVAILABLE =
+  "Automatic npm updates are disabled in this self-hosted build to avoid installing upstream @codexhost/cli; install a release package from https://github.com/xuchangzhen/codex-host/releases/latest instead";
 const UNSUPPORTED_MACOS_SIGNING_STATUS: MacOsLocalSigningStatus = Object.freeze({
   supported: false,
   enabled: false,
@@ -125,7 +124,7 @@ export function createHostUpdateCoordinator(
       platform,
       ...(options.environment ? { environment: options.environment } : {}),
     });
-  const npmRelease = options.npmRelease ?? createNpmReleaseAvailability();
+  void options.npmRelease;
   const backgroundConfig = {
     enabled: options.background?.enabled ?? false,
     initialDelayMs: options.background?.initialDelayMs ?? DEFAULT_BACKGROUND_INITIAL_DELAY_MS,
@@ -156,36 +155,18 @@ export function createHostUpdateCoordinator(
       ...(signal ? { signal } : {}),
       ...(currentVersion ? { currentVersion } : {}),
       fetchGitHub: (githubSignal) => fetchLatestGitHubManifestRelease({ signal: githubSignal }),
-      fetchCnb: (cnbSignal) => fetchLatestCnbRelease({ signal: cnbSignal }),
     });
   };
 
   /**
-   * The stable version the npm registry advertises, when both formal release
-   * discovery sources (GitHub and CNB) are unavailable. Only npm installations
-   * can proceed without a formal Release; native ones still need it.
+   * Resolves the latest release solely from our GitHub repository (`xuchangzhen/codex-host`).
+   * Never falls back to the upstream npm `@codexhost/cli` registry or external mirrors.
    */
-  const npmFallbackRelease = async (
-    context: InstalledUpdateContext,
-    error: unknown,
-    signal?: AbortSignal,
-  ): Promise<CodexhostLatestRelease> => {
-    if (signal?.aborted) throw error;
-    if (context.installation.kind !== "npm") throw error;
-    const npm = context.installation.options;
-    const fallback = await fetchLatestNpmRelease(npm.nodePath, npm.npmCliPath);
-    if (!fallback) throw error;
-    return fallback;
-  };
-
   const resolveReleaseForContext = (
-    context: InstalledUpdateContext,
+    _context: InstalledUpdateContext,
     baselineVersion: string,
     signal?: AbortSignal,
-  ): Promise<CodexhostLatestRelease> =>
-    fetchLatest(baselineVersion, signal).catch((error) =>
-      npmFallbackRelease(context, error, signal),
-    );
+  ): Promise<CodexhostLatestRelease> => fetchLatest(baselineVersion, signal);
 
   let candidate: CodexhostLatestRelease | null = null;
   let currentStatusPath: string | null = null;
@@ -258,18 +239,7 @@ export function createHostUpdateCoordinator(
     release: CodexhostLatestRelease,
   ): Promise<{ available: boolean; error: string | null }> {
     if (context.installation.kind === "npm") {
-      const npm = context.installation.options;
-      try {
-        const available = await npmRelease.installable({
-          nodePath: npm.nodePath,
-          npmCliPath: npm.npmCliPath,
-          packageRoot: npm.packageRoot,
-          version: release.version,
-        });
-        return { available, error: null };
-      } catch (error) {
-        return { available: false, error: boundedError(error) };
-      }
+      return { available: false, error: SELF_HOSTED_NPM_UPDATE_UNAVAILABLE };
     }
     try {
       selectInstallerReleaseArtifact(release, context.metadata.target);
@@ -287,17 +257,7 @@ export function createHostUpdateCoordinator(
     release: CodexhostLatestRelease,
   ): Promise<boolean> {
     if (context.installation.kind === "npm") {
-      const npm = context.installation.options;
-      return manager.verifyStagedNpm({
-        stateDirectory: context.common.stateDirectory,
-        target: context.metadata.target,
-        npmTarget: {
-          nodePath: npm.nodePath,
-          npmCliPath: npm.npmCliPath,
-          packageRoot: npm.packageRoot,
-          version: release.version,
-        },
-      });
+      return false;
     }
     const staged = await readStagedUpdate(context.common.stateDirectory);
     if (
@@ -354,7 +314,7 @@ export function createHostUpdateCoordinator(
     context: InstalledUpdateContext,
     release: CodexhostLatestRelease,
   ): Promise<void> {
-    if (disposed) return;
+    if (disposed || context.installation.kind === "npm") return;
     if (activeStaging) {
       if (activeStaging.version === release.version) {
         await activeStaging.promise;
@@ -396,18 +356,7 @@ export function createHostUpdateCoordinator(
     const job = (async (): Promise<void> => {
       try {
         if (context.installation.kind === "npm") {
-          const npm = context.installation.options;
-          await manager.stageNpm({
-            stateDirectory: context.common.stateDirectory,
-            version: jobVersion,
-            target: context.metadata.target,
-            npmTarget: {
-              nodePath: npm.nodePath,
-              npmCliPath: npm.npmCliPath,
-              packageRoot: npm.packageRoot,
-              version: jobVersion,
-            },
-          });
+          return;
         } else {
           const selected = selectInstallerReleaseArtifact(release, context.metadata.target);
           await manager.stageArtifact({
@@ -682,6 +631,9 @@ export function createHostUpdateCoordinator(
 
     async start(): Promise<UpdateStartResult> {
       const context = await installedContext();
+      if (context.installation.kind === "npm") {
+        throw new Error(SELF_HOSTED_NPM_UPDATE_UNAVAILABLE);
+      }
       await recoverUpdateOperationLock(context.common.stateDirectory);
       const lock = await acquireUpdateOperationLock(context.common.stateDirectory);
       if (!lock) {
@@ -741,13 +693,7 @@ export function createHostUpdateCoordinator(
           try {
             let prepared;
             if (context.installation.kind === "npm") {
-              prepared = await manager.prepareNpm({
-                ...context.installation.options,
-                version: release.version,
-                target: context.metadata.target,
-                onPrepared,
-                ...(waitForStaged ? { waitForStaged } : {}),
-              });
+              throw new Error(SELF_HOSTED_NPM_UPDATE_UNAVAILABLE);
             } else {
               const artifact = selectInstallerReleaseArtifact(
                 release,

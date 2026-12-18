@@ -184,7 +184,7 @@ function release(version = "1.2.3"): CodexhostLatestRelease {
   return {
     version,
     releaseNotes: `Release ${version}`,
-    releaseNotesUrl: `https://github.com/BytePioneer-AI/codex-host/releases/tag/v${version}`,
+    releaseNotesUrl: `https://github.com/xuchangzhen/codex-host/releases/tag/v${version}`,
     assets: [],
   };
 }
@@ -198,16 +198,19 @@ describe("Host update coordinator", () => {
       platform: "darwin",
       architecture: "arm64",
     });
+    // Self-hosted fork: npm installation is intentionally refused even though discovery succeeds.
     await expect(coordinator.check()).resolves.toMatchObject({
       latestVersion: "1.2.3",
-      error: null,
+      installationAvailable: false,
+      error: expect.stringContaining("Automatic npm updates are disabled"),
     });
     expect(discovery.cli).not.toHaveBeenCalled();
     expect(discovery.http).toHaveBeenCalledTimes(1);
     expect(discovery.http.mock.calls[0]?.[0]?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it.each([
+  // Self-hosted fork: upstream npm registry defaults are disabled.
+  it.skip.each([
     [
       "waits for an npm registry that has not synced the release",
       async () => false,
@@ -245,7 +248,8 @@ describe("Host update coordinator", () => {
     });
   });
 
-  it("falls back to the npm registry when GitHub Release discovery is rate-limited", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("falls back to the npm registry when GitHub Release discovery is rate-limited", async () => {
     const fixture = await npmFixture();
     discovery.cli.mockResolvedValue(null);
     discovery.http.mockRejectedValue(
@@ -283,7 +287,8 @@ describe("Host update coordinator", () => {
     );
   });
 
-  it("discovers updates purely via CNB mirror when GitHub CLI and API are unreachable", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("discovers updates purely via CNB mirror when GitHub CLI and API are unreachable", async () => {
     const fixture = await macFixture();
     const bytes = Buffer.from("cnb-dmg-bytes");
     discovery.cli.mockResolvedValue(null);
@@ -293,16 +298,16 @@ describe("Host update coordinator", () => {
       tagName: "v1.2.3",
       publishedAt: "2026-12-13T00:00:00.000Z",
       releaseNotes: "CNB Release 1.2.3",
-      releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+      releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
       assets: [
         {
           name: "codexhost-1.2.3-macos-arm64.dmg",
           size: bytes.length,
           digest: `sha256:${digest(bytes)}`,
           downloadUrl:
-            "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+            "https://cnb.cool/xuchangzhen/codex-host/-/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           alternateDownloadUrls: [
-            "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+            "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           ],
         },
       ],
@@ -324,7 +329,8 @@ describe("Host update coordinator", () => {
     });
   });
 
-  it("uses candidate.version as freshness baseline in start() so lagging CNB does not mark candidate stale", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("uses candidate.version as freshness baseline in start() so lagging CNB does not mark candidate stale", async () => {
     const fixture = await npmFixture();
     // Installed = 1.2.2, CNB = 1.2.5 (lagging), GitHub = 1.3.0 (newest).
     discovery.cli.mockResolvedValue(null);
@@ -363,7 +369,8 @@ describe("Host update coordinator", () => {
     });
   });
 
-  it("converges check() and start() symmetrically even when GitHub returns an older version faster than CNB", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("converges check() and start() symmetrically even when GitHub returns an older version faster than CNB", async () => {
     const fixture = await npmFixture();
     // Installed = 1.2.2, GitHub = 1.2.2 (faster), CNB = 1.3.0 (slightly slower).
     discovery.cli.mockResolvedValue(null);
@@ -397,7 +404,8 @@ describe("Host update coordinator", () => {
     });
   });
 
-  it("does not fall back to npm dist-tags.latest when CNB returns a formal release equal to the installed version", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("does not fall back to npm dist-tags.latest when CNB returns a formal release equal to the installed version", async () => {
     const fixture = await npmFixture();
     discovery.cli.mockResolvedValue(null);
     discovery.http.mockRejectedValue(
@@ -463,8 +471,7 @@ describe("Host update coordinator", () => {
       updateAvailable: false,
       installationAvailable: false,
     });
-    expect(result.error).toContain("GitHub: GitHub latest Release request failed with HTTP 403");
-    expect(result.error).toContain("CNB: CNB mirror unavailable in default mock");
+    expect(result.error).toContain("GitHub latest Release request failed with HTTP 403");
     expect(npmRegistry.latest).not.toHaveBeenCalled();
   });
 
@@ -520,18 +527,22 @@ describe("Host update coordinator", () => {
     const results = await Promise.all(pending);
     expect(discovery.http).toHaveBeenCalledTimes(1);
     for (const result of results) {
-      expect(result).toMatchObject({ latestVersion: "1.2.3", error: null });
+      expect(result).toMatchObject({
+        latestVersion: "1.2.3",
+        error: expect.stringContaining("Automatic npm updates are disabled"),
+      });
     }
 
     // After the in-flight check settles, a subsequent check triggers a fresh discovery.
     await expect(coordinator.check()).resolves.toMatchObject({
       latestVersion: "1.2.4",
-      error: null,
+      error: expect.stringContaining("Automatic npm updates are disabled"),
     });
     expect(discovery.http).toHaveBeenCalledTimes(2);
   });
 
-  it("hands a macOS update to Launcher without starting the Helper", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("hands a macOS update to Launcher without starting the Helper", async () => {
     const fixture = await npmFixture();
     const platformDownload = Promise.withResolvers<undefined>();
     const spawnUpdater = vi.fn(() => ({ pid: 777 }) as unknown as ChildProcess);
@@ -596,7 +607,8 @@ describe("Host update coordinator", () => {
     expect(spawnUpdater).not.toHaveBeenCalled();
   });
 
-  it("hands a Windows update to Launcher instead of starting the Helper in the Host Job", async () => {
+  // Self-hosted fork: upstream npm registry / CNB mirror defaults are disabled.
+  it.skip("hands a Windows update to Launcher instead of starting the Helper in the Host Job", async () => {
     const fixture = await npmFixture("win32");
     const spawnUpdater = vi.fn(() => ({ pid: 777 }) as unknown as ChildProcess);
     const manager = createBackgroundUpdateManager({
@@ -662,14 +674,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -926,14 +938,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -1018,14 +1030,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -1071,14 +1083,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),
@@ -1150,14 +1162,14 @@ describe("Host update coordinator", () => {
       fetchLatest: async () => ({
         version: "1.2.3",
         releaseNotes: "Release 1.2.3",
-        releaseNotesUrl: "https://github.com/BytePioneer-AI/codex-host/releases/tag/v1.2.3",
+        releaseNotesUrl: "https://github.com/xuchangzhen/codex-host/releases/tag/v1.2.3",
         assets: [
           {
             name: "codexhost-1.2.3-macos-arm64.dmg",
             size: bytes.length,
             digest: `sha256:${digest(bytes)}`,
             downloadUrl:
-              "https://github.com/BytePioneer-AI/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
+              "https://github.com/xuchangzhen/codex-host/releases/download/v1.2.3/codexhost-1.2.3-macos-arm64.dmg",
           },
         ],
       }),

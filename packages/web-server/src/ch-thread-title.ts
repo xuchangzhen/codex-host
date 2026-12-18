@@ -2,6 +2,33 @@ import { basename, win32 } from "node:path";
 import { parseDelegationMentionFooter, stripDelegationMentions } from "@codexhost/shared-contracts";
 import { nativePreviewText } from "./native-user-input.ts";
 
+export function threadPromptTitle(prompt: string | null | undefined): string | null {
+  const text = prompt?.trim();
+  if (!text) return null;
+  let content: string | undefined;
+  if (text.startsWith("<codexhost_group ")) {
+    const raw = /<messages>\s*<msg\b[^>]*>([^<]*)/u
+      .exec(text)?.[1]
+      ?.replace(
+        /&(amp|lt|gt|quot|apos);/gu,
+        (entity) =>
+          ({ "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'" })[entity] ??
+          entity,
+      );
+    const stripped = raw
+      ?.replace(/\[@([^\]]+)\]\(group-member:\/\/[^)]+\)/gu, "")
+      .replace(/\s+/gu, " ")
+      .trim();
+    content = stripped || raw?.replace(/\[@([^\]]+)\]\(group-member:\/\/[^)]+\)/gu, "@$1");
+  } else {
+    content = nativePreviewText(text);
+  }
+  const preview = content?.replace(/\s+/gu, " ").trim();
+  if (!preview) return null;
+  const characters = Array.from(preview);
+  return characters.length > 80 ? `${characters.slice(0, 80).join("")}…` : preview;
+}
+
 /** Old Host previews folded every run of whitespace to one space. Restore only
  * the candidate separator for validation, never change an unverified preview. */
 function previewRequest(text: string): string {

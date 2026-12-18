@@ -18,7 +18,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
   execFile: vi.fn(),
 }));
 const run = vi.mocked(execFile);
-const endpoint = "user/starred/BytePioneer-AI/codex-host";
+const endpoint = "user/starred/xuchangzhen/codex-host";
 const starred = { ghAvailable: true, starred: true };
 const unstarred = { ghAvailable: true, starred: false };
 const unavailable = { ghAvailable: false, starred: false };

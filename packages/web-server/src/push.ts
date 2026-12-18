@@ -42,7 +42,7 @@ export class PushNotifier {
 
   constructor(
     private readonly data: DataDir,
-    subject = "https://github.com/BytePioneer-AI/codex-host",
+    subject = "https://github.com/xuchangzhen/codex-host",
   ) {
     const stored = data.readJson<{ publicKey?: string; privateKey?: string }>(KEYS_FILE, {});
     if (stored.publicKey === undefined || stored.privateKey === undefined) {

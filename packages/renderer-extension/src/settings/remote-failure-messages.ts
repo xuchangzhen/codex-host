@@ -17,6 +17,8 @@ export const REMOTE_FAILURE_CHINESE: Readonly<Record<string, string>> = Object.f
   // SSH helper: installing, updating and repairing over SSH.
   "Invalid SSH address or port": "SSH 地址或端口无效",
   "Install requires a published stable version": "只能安装已发布的正式版本",
+  "Automatic npm installation over SSH is disabled in this self-hosted build; install CodexHost from https://github.com/xuchangzhen/codex-host/releases/latest instead":
+    "本自有构建已停用通过 SSH 执行 npm 自动安装，请改为从 https://github.com/xuchangzhen/codex-host/releases/latest 安装对应平台版本",
   "SSH operation timed out; check the remote computer before retrying":
     "SSH 操作超时，请检查远程电脑后重试",
   "Remote service is already installed. Connect and use its update button":

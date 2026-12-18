@@ -43,7 +43,11 @@ export function normalizeExtensionGitHubRepository(value: string | undefined): s
     if (match) repository = `${match[1]}/${match[2]}`;
   }
   if (!repository || !REPOSITORY.test(repository)) return undefined;
-  return repository.toLowerCase() === CODEXHOST_GITHUB_REPO.toLowerCase() ? undefined : repository;
+  const slug = repository.toLowerCase();
+  // Extensions distributed with either the fork or its upstream belong to the host itself.
+  return slug === CODEXHOST_GITHUB_REPO.toLowerCase() || slug === "bytepioneer-ai/codex-host"
+    ? undefined
+    : repository;
 }
 
 /**

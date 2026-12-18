@@ -1,4 +1,6 @@
-# CodexHost Privacy Policy
+# CodexHost · Data and privacy
+
+This page describes the inherited data flows in [xuchangzhen/codex-host](https://github.com/xuchangzhen/codex-host). References to official releases and hosted services refer to the upstream project. This fork does not operate those services.
 
 ## About CodexHost
 
@@ -43,4 +45,4 @@ After stopping CodexHost, you can delete its applicable local data. Native Harne
 
 ## Contact
 
-For non-sensitive privacy questions, open an issue at [BytePioneer-AI/codex-host](https://github.com/BytePioneer-AI/codex-host/issues). Do not include credentials, private code, or unredacted logs in public reports.
+For changes to this fork, see the [contribution guide](../CONTRIBUTING.md). Do not include credentials, private code, or unredacted logs in public reports.

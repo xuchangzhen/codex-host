@@ -11,7 +11,7 @@ import { copyTextToClipboard, type ExtensionLocale } from "./web-extensions-help
 import css from "./CreateWebExtensionDialog.module.css";
 
 const EXTENSION_DOCS_URL =
-  "https://github.com/BytePioneer-AI/codex-host/blob/main/.agents/skills/codexhost-add-desktop-extension/SKILL.md";
+  "https://github.com/xuchangzhen/codex-host/blob/custom/daily/.agents/skills/codexhost-add-desktop-extension/SKILL.md";
 const MARKETPLACE_SUBMIT_URL =
   "https://github.com/BytePioneer-AI/codexhost-extensions-registry/issues/new/choose";
 
@@ -43,7 +43,7 @@ const CREATE_EXTENSION_COPY: Record<ExtensionLocale, Record<CreateExtensionCopyK
     "extensions.create.promptLabel": "Prompt for your AI assistant",
     "extensions.create.promptTemplate": [
       "Please read the codexhost plugin authoring guide:",
-      "https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
+      "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
       "",
       "Build a codexhost plugin (manifestVersion: 2) for me with this goal:",
       "[Describe what you want the plugin to do, e.g. a standalone page with a floating timer widget]",
@@ -70,7 +70,7 @@ const CREATE_EXTENSION_COPY: Record<ExtensionLocale, Record<CreateExtensionCopyK
     "extensions.create.promptLabel": "发给 AI 的提示词（可直接编辑后复制）",
     "extensions.create.promptTemplate": [
       "请先阅读 codexhost 插件开发规范：",
-      "https://raw.githubusercontent.com/BytePioneer-AI/codex-host/main/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
+      "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/.agents/skills/codexhost-add-desktop-extension/SKILL.md",
       "",
       "帮我开发一个 codexhost 插件（manifestVersion: 2），需求如下：",
       "【在这里描述你想做的插件功能，例如：带悬浮计时挂件的独立页面】",

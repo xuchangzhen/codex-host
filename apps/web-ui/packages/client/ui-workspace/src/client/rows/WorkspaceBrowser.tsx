@@ -1,3 +1,4 @@
+import { partitionProjectGroupRooms, recentGroupRoomRows } from "./project-group-rooms.ts";
 import { canReorderWorkspaces, resolveWorkspaceDropAnchor } from "./workspace-reorder.ts";
 import {
   computeWorkspaceParents,
@@ -611,6 +612,7 @@ type SessionTreeProps = Pick<
   | "setWorkspacePinned"
   | "reorderPinnedSession"
   | "loadMoreSessions"
+  | "createProjectGroup"
   | "t"
   | "usePanelInfo"
 > &
@@ -830,6 +832,7 @@ function SessionTree({
   onSessionRevealed,
   shortcuts,
   loadMoreSessions,
+  createProjectGroup,
   pendingSelectedId,
   hostScopeFiltered = false,
   singleRemoteHostScoped = false,
@@ -1290,14 +1293,26 @@ function SessionTree({
     for (const root of rootGroups) visit(root, root.key);
     return roots;
   }, [childrenByParent, rootGroups]);
+  const recentGroupRooms = useMemo(
+    () => [...groupRooms].sort((a, b) => b.updatedAt - a.updatedAt),
+    [groupRooms],
+  );
+  const projectGroupRooms = useMemo(
+    () => partitionProjectGroupRooms(groups, recentGroupRooms),
+    [groups, recentGroupRooms],
+  );
   const keptWorkspaceRoots = useMemo(() => {
     const keys = new Set<string>();
     for (const key of [currentGroup, revealGroup]) {
       const root = key === undefined ? undefined : rootKeyOf.get(key);
       if (root !== undefined && root !== UNGROUPED_KEY) keys.add(root);
     }
+    for (const wsId of projectGroupRooms.byWorkspaceId.keys()) {
+      const root = rootKeyOf.get(wsId);
+      if (root !== undefined && root !== UNGROUPED_KEY) keys.add(root);
+    }
     return keys;
-  }, [currentGroup, revealGroup, rootKeyOf]);
+  }, [currentGroup, projectGroupRooms.byWorkspaceId, revealGroup, rootKeyOf]);
   const { pinnedGroups, sectionRoots, workspaceRoots } = useMemo(() => {
     const parts = partitionRootWorkspaceGroups(
       rootGroups,
@@ -1359,10 +1374,6 @@ function SessionTree({
   const groupsSectionExpanded = sectionExpanded(sectionExpansion, GROUPS_SECTION_KEY);
   const pinnedGroupRooms = useMemo(
     () => [...groupRooms].filter((room) => room.pinned).sort((a, b) => b.updatedAt - a.updatedAt),
-    [groupRooms],
-  );
-  const recentGroupRooms = useMemo(
-    () => [...groupRooms].sort((a, b) => b.updatedAt - a.updatedAt),
     [groupRooms],
   );
   const revealRoot = revealGroup === undefined ? undefined : rootKeyOf.get(revealGroup);
@@ -1437,7 +1448,7 @@ function SessionTree({
   if (showGroupsSection) {
     groupsKeys.push(`section:${GROUPS_SECTION_KEY}`);
     if (groupsSectionExpanded) {
-      for (const room of recentGroupRooms) {
+      for (const room of projectGroupRooms.unassigned) {
         const groupKey = `group:${room.roomId}`;
         groupsKeys.push(groupKey);
         if (isGroupRowExpanded(groupKey)) {
@@ -1478,10 +1489,14 @@ function SessionTree({
       isRecentGroup && group.expanded
         ? recentSidebarWindow(
             group.sessions,
-            rowState.archivedFilter === "only" ? [] : recentGroupRooms,
+            recentGroupRoomRows(projectGroupRooms.unassigned, {
+              showGroupsSection,
+              archivedOnly: rowState.archivedFilter === "only",
+            }),
             sessionLimits[group.key] ?? GROUP_INITIAL_ROWS,
             current,
             revealSessionId,
+            { hiddenMemberIds: hiddenGroupMemberIds },
           )
         : null;
     const visible = recentWindow === null ? sessionWindow(group) : null;
@@ -1494,6 +1509,10 @@ function SessionTree({
     // A folded project hides its Threads and, in the tree view, its nested Workspaces.
     const foldedActivity = group.expanded ? undefined : nestedActivity(group);
     const hasSessions = visible !== null && visible.rows.length > 0;
+    const matchedGroupRooms =
+      workspaceId !== undefined && group.expanded
+        ? (projectGroupRooms.byWorkspaceId.get(workspaceId) ?? [])
+        : [];
     // A tree shown through a descendant also renders in its root's group; keep its keys unique.
     const linked = linkedRoots.get(group.key);
     const linkedRows = new Set<string>(
@@ -1533,8 +1552,13 @@ function SessionTree({
           for (const key of threadView.rowKeys([entry.node], rowKeyOf)) keys.push(key);
         }
       }
-    } else if (visible !== null) {
-      for (const key of threadView.rowKeys(visible.rows, rowKeyOf)) keys.push(key);
+    } else {
+      for (const room of matchedGroupRooms) {
+        rowKeys.push(`project-group:${group.key}:${room.roomId}`);
+      }
+      if (visible !== null) {
+        for (const key of threadView.rowKeys(visible.rows, rowKeyOf)) rowKeys.push(key);
+      }
     }
     const matchesArchiveFilter = (id: string): boolean => {
       if (rowState.archivedFilter === "show") return true;
@@ -1806,9 +1830,24 @@ function SessionTree({
                 : undefined
             }
             actions={
-              localWorkspace
+              localWorkspace ||
+              (workspaceId !== undefined &&
+                group.remote !== undefined &&
+                !isRemoteFallbackWorkspace(group) &&
+                group.remote.state === "connected")
                 ? {
-                    ...(canMoveToSection
+                    ...(createProjectGroup !== undefined && group.cwd
+                      ? {
+                          newGroup: () => {
+                            phoneSidebar?.close();
+                            createProjectGroup({
+                              cwd: group.cwd!,
+                              ...(group.remote ? { hostId: group.remote.hostId } : {}),
+                            });
+                          },
+                        }
+                      : {}),
+                    ...(localWorkspace && canMoveToSection
                       ? { moveToSection: () => setSectionMoveId(workspaceId) }
                       : {}),
                     rename: () => onRenameRequest(workspaceId, group.label),
@@ -1822,6 +1861,7 @@ function SessionTree({
         )}
         {childRows.length > 0 && <div role="group">{childRows}</div>}
         {(hasSessions ||
+          matchedGroupRooms.length > 0 ||
           (recentWindow !== null && recentWindow.entries.length > 0) ||
           canExpand) && (
           <div
@@ -1918,9 +1958,23 @@ function SessionTree({
                 );
               })
             ) : (
-              <ThreadTreeRows roots={visible?.rows ?? []} rowKeyOf={rowKeyOf}>
-                {renderSessionNode}
-              </ThreadTreeRows>
+              <>
+                {matchedGroupRooms.map((room) => (
+                  <div key={`project-group:${group.key}:${room.roomId}`}>
+                    {renderSlot("sidebar.workspaces.groups.row", {
+                      roomId: room.roomId,
+                      rowKey: `project-group:${group.key}:${room.roomId}`,
+                      placement: "project",
+                      showHost: !group.remote && !singleRemoteHostScoped,
+                    })}
+                  </div>
+                ))}
+                {visible !== null && visible.rows.length > 0 && (
+                  <ThreadTreeRows roots={visible.rows} rowKeyOf={rowKeyOf}>
+                    {renderSessionNode}
+                  </ThreadTreeRows>
+                )}
+              </>
             )}
             {canExpand && (
               <SessionListExpansion
@@ -2036,7 +2090,7 @@ function SessionTree({
             setSectionExpanded(GROUPS_SECTION_KEY, !groupsSectionExpanded);
           },
           rowKey: `section:${GROUPS_SECTION_KEY}`,
-          roomIds: recentGroupRooms.map((room) => room.roomId),
+          roomIds: projectGroupRooms.unassigned.map((room) => room.roomId),
           showHost: !singleRemoteHostScoped,
           allowCreate: !singleRemoteHostScoped,
           scopedRemoteHostIds,
@@ -3322,7 +3376,9 @@ function WorkspaceBrowserContent({
   useMovingSectionSessions,
   useGroupRooms,
   useGroupListStatus,
+  useCanCreateProjectGroup,
   useHostScopeFilter,
+  createProjectGroup,
   requestSearch,
   closeAddWorkspace,
   setDirectoryBusy,
@@ -3347,6 +3403,7 @@ function WorkspaceBrowserContent({
   const nativeThreadIds = useNativeThreads((ids) => ids);
   const groupRooms = useGroupRooms((rooms) => rooms);
   const groupListStatus = useGroupListStatus((status) => status);
+  const canCreateProjectGroup = useCanCreateProjectGroup?.((value) => value) ?? false;
   const finePointer = useFinePointer();
   // Ordering remains live while the rail or search replaces the list body.
   const list = useSessions((state) => state);
@@ -4392,10 +4449,20 @@ function WorkspaceBrowserContent({
   // Self is excluded by identity, not by title: the draft is seeded with the
   // localized label, which for an automatically titled Workspace equals its
   // own displayed title without being a conflict with itself.
+  const renameTargetHostId =
+    renameTarget === null
+      ? undefined
+      : (workspaces.find((w) => w.workspaceId === renameTarget.workspaceId)?.remote?.hostId ??
+        "local");
   const renameDuplicate =
     renameTarget !== null &&
     renameTrimmed !== "" &&
-    workspaces.some((w) => w.workspaceId !== renameTarget.workspaceId && w.title === renameTrimmed);
+    workspaces.some(
+      (w) =>
+        w.workspaceId !== renameTarget.workspaceId &&
+        (w.remote?.hostId ?? "local") === renameTargetHostId &&
+        w.title === renameTrimmed,
+    );
   const renameBlocked =
     renaming ||
     renameTrimmed === "" ||
@@ -4834,6 +4901,7 @@ function WorkspaceBrowserContent({
               allWorkspacesShown={allWorkspacesShown}
               setAllWorkspacesShown={setAllWorkspacesShown}
               loadMoreSessions={loadMoreSessions}
+              createProjectGroup={canCreateProjectGroup ? createProjectGroup : undefined}
               usePanelInfo={usePanelInfo}
               list={scopedList}
               groupRooms={scopedGroupRooms}

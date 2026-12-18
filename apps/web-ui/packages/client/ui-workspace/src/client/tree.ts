@@ -797,6 +797,7 @@ export function deriveThreadForest(
     rowState.archivedFilter,
   ).flatMap((id) => {
     const summary = list.byId[id];
+    // Navigation follows handoffs. The forest still owns both rows and their delegated children.
     return summary === undefined
       ? []
       : [

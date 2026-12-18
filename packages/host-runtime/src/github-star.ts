@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { GitHubStarState } from "@codexhost/shared-contracts";
 
-export const CODEXHOST_GITHUB_REPO = "BytePioneer-AI/codex-host";
+export const CODEXHOST_GITHUB_REPO = "xuchangzhen/codex-host";
 const AVAILABLE_TTL_MS = 300_000;
 const UNAVAILABLE_TTL_MS = 60_000;
 const UNAVAILABLE = Object.freeze({ ghAvailable: false, starred: false });

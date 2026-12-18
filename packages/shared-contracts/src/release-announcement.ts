@@ -27,9 +27,7 @@ export const releaseAnnouncementSchema = z
     url: z
       .string()
       .max(300)
-      .regex(
-        /^https:\/\/github\.com\/BytePioneer-AI\/codex-host\/releases\/tag\/v[0-9A-Za-z.+-]+$/u,
-      ),
+      .regex(/^https:\/\/github\.com\/xuchangzhen\/codex-host\/releases\/tag\/v[0-9A-Za-z.+-]+$/u),
     zh: releaseAnnouncementContentSchema.nullable(),
     en: releaseAnnouncementContentSchema.nullable(),
   })

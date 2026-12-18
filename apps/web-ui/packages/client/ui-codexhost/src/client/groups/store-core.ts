@@ -16,6 +16,7 @@ import type {
 } from "@deepseek-ai/dsh-client-ui-workspace/client";
 import { formerThreadIdsAfterRebind } from "@codexhost/shared-contracts/group-chat";
 import type {
+  GroupMember,
   GroupMessage,
   GroupRoom,
   GroupsAddMemberParams,
@@ -135,6 +136,14 @@ export interface GroupLeaderUpdateError {
   readonly message: string;
 }
 
+export interface FailedDraftGroupJoin {
+  readonly threadId: string;
+  readonly roomId: string;
+  readonly roomTitle: string;
+  readonly errorMessage: string;
+  readonly retrying: boolean;
+}
+
 export interface GroupStoreState {
   readonly rooms: readonly GroupRoom[];
   readonly listStatus: "idle" | "loading" | "ready" | "error";
@@ -155,10 +164,20 @@ export interface GroupStoreState {
   /** Lightweight navigation memory: set when jumping from a group to a member's native Thread. */
   readonly returnToGroupRoomId: string | null;
   readonly returnToGroupThreadId: string | null;
+  /** Blank drafts started from Group Chats (`draftId -> roomId`); auto-attached once the first prompt binds a Thread. */
+  readonly pendingDraftRooms: Readonly<Record<string, string>>;
+  /** Bound threads whose automatic group join failed (`threadId -> failure state`), enabling inline retry and reconnect recovery. */
+  readonly failedDraftJoins: Readonly<Record<string, FailedDraftGroupJoin>>;
   /** Session-scoped dismissed return banners (`${roomId}:${threadId}`). */
   readonly dismissedReturnKeys: readonly string[];
   /** Overlay modals driven from sidebar rows or group page header. */
   readonly createModalOpen: boolean;
+  readonly createModalDefaultCwd: string | null;
+  readonly createModalHostId: string | null;
+  readonly createModalInitialSessionId: SessionId | null;
+  readonly startConversationRoomId: string | null;
+  readonly addMemberRoomId: string | null;
+  readonly addSessionToGroupId: SessionId | null;
   readonly renameRoomId: string | null;
   readonly deleteRoomId: string | null;
   /** Whether Group Chats are shown in the sidebar (togglable from sidebar or Settings -> Appearance). */
@@ -337,8 +356,16 @@ export class GroupStoreCore {
     leaderErrorByRoom: {},
     returnToGroupRoomId: null,
     returnToGroupThreadId: null,
+    pendingDraftRooms: {},
+    failedDraftJoins: {},
     dismissedReturnKeys: [],
     createModalOpen: false,
+    createModalDefaultCwd: null,
+    createModalHostId: null,
+    createModalInitialSessionId: null,
+    startConversationRoomId: null,
+    addMemberRoomId: null,
+    addSessionToGroupId: null,
     renameRoomId: null,
     deleteRoomId: null,
     showInSidebar: readPersistedShowInSidebar(),
@@ -771,6 +798,9 @@ export class GroupStoreCore {
     this.upsertRoom(room);
     this.store.update((draft) => {
       draft.createModalOpen = false;
+      draft.createModalDefaultCwd = null;
+      draft.createModalHostId = null;
+      draft.createModalInitialSessionId = null;
       draft.messagesByRoom = { ...draft.messagesByRoom, [room.roomId]: [] };
       draft.hasMoreByRoom = { ...draft.hasMoreByRoom, [room.roomId]: false };
     });
@@ -960,9 +990,23 @@ export class GroupStoreCore {
   }
 
   async addMember(params: GroupsAddMemberParams): Promise<GroupRoom> {
-    const { room } = await groupsApi.addMember(params);
-    this.upsertRoom(room);
+    const { room } = await this.addMemberWithSeat(params);
     return room;
+  }
+
+  /**
+   * Adds one member and reports the seat the Host actually appended.
+   *
+   * The roster a caller holds before the request can already be stale -- another client may add
+   * members concurrently -- so the Host's own answer is the only safe source for "who was just
+   * added", which a dispatched task must address.
+   */
+  async addMemberWithSeat(
+    params: GroupsAddMemberParams,
+  ): Promise<{ room: GroupRoom; member: GroupMember }> {
+    const { room, member } = await groupsApi.addMember(params);
+    this.upsertRoom(room);
+    return { room, member };
   }
 
   async updateMember(params: GroupsUpdateMemberParams): Promise<GroupRoom> {
@@ -1073,13 +1117,13 @@ export class GroupStoreCore {
       draft.rooms = draft.rooms.map((room) => {
         if (!reboundRoomIds.has(room.roomId)) return room;
         let changed = false;
-        const nextMembers = room.members.map((member) => {
+        const nextMembers = room.members.map((member): (typeof room.members)[number] => {
           if (member.status !== "removed" && member.threadId === sourceThreadId) {
             changed = true;
             return {
               ...member,
               formerThreadIds: formerThreadIdsAfterRebind(member, targetThreadId),
-              threadId: targetThreadId,
+              threadId: targetThreadId as (typeof room.members)[number]["threadId"],
               ...(targetHarnessId !== undefined ? { harnessId: targetHarnessId } : {}),
             };
           }
@@ -1179,6 +1223,117 @@ export class GroupStoreCore {
     this.callbacks.openNativeThread(threadId);
   }
 
+  /** Remember return-to-group context for an already-open Thread without re-navigating. */
+  markReturnToGroup(roomId: string, threadId: string): void {
+    const key = `${roomId}:${threadId}`;
+    this.store.update((draft) => {
+      draft.returnToGroupRoomId = roomId;
+      draft.returnToGroupThreadId = threadId;
+      if (draft.dismissedReturnKeys.includes(key)) {
+        draft.dismissedReturnKeys = draft.dismissedReturnKeys.filter((item) => item !== key);
+      }
+    });
+  }
+
+  setPendingDraftRoom(draftId: SessionId, roomId: string): void {
+    const key = String(draftId);
+    if (this.store.getSnapshot().pendingDraftRooms[key] === roomId) return;
+    this.store.update((draft) => {
+      draft.pendingDraftRooms = { ...draft.pendingDraftRooms, [key]: roomId };
+    });
+  }
+
+  carryPendingDraftRoom(
+    fromDraftId: SessionId,
+    toDraftId: SessionId,
+    targetHostId?: string | undefined,
+  ): void {
+    const fromKey = String(fromDraftId);
+    const toKey = String(toDraftId);
+    if (fromKey === toKey) return;
+    const snap = this.store.getSnapshot();
+    const roomId = snap.pendingDraftRooms[fromKey];
+    if (roomId === undefined) return;
+    const room = snap.rooms.find((item) => item.roomId === roomId);
+    // Remote-owned rooms only accept members on the same remote host; drop the pending join if switched elsewhere.
+    const compatible =
+      room?.remote === undefined ||
+      (targetHostId !== undefined && room.remote.hostId === targetHostId);
+    this.store.update((draft) => {
+      const currentRoomId = draft.pendingDraftRooms[fromKey];
+      if (currentRoomId === undefined) return;
+      const { [fromKey]: _removed, ...rest } = draft.pendingDraftRooms;
+      draft.pendingDraftRooms = compatible ? { ...rest, [toKey]: currentRoomId } : rest;
+    });
+  }
+
+  clearPendingDraftRoom(draftId?: SessionId): void {
+    const current = this.store.getSnapshot().pendingDraftRooms;
+    if (draftId === undefined) {
+      if (Object.keys(current).length === 0) return;
+      this.store.update((draft) => {
+        draft.pendingDraftRooms = {};
+      });
+      return;
+    }
+    const key = String(draftId);
+    if (!Object.hasOwn(current, key)) return;
+    this.store.update((draft) => {
+      if (!Object.hasOwn(draft.pendingDraftRooms, key)) return;
+      const { [key]: _removed, ...rest } = draft.pendingDraftRooms;
+      draft.pendingDraftRooms = rest;
+    });
+  }
+
+  consumePendingDraftRoom(draftId: SessionId): string | undefined {
+    const key = String(draftId);
+    const roomId = this.store.getSnapshot().pendingDraftRooms[key];
+    if (roomId === undefined) return undefined;
+    this.store.update((draft) => {
+      if (!Object.hasOwn(draft.pendingDraftRooms, key)) return;
+      const { [key]: _removed, ...rest } = draft.pendingDraftRooms;
+      draft.pendingDraftRooms = rest;
+    });
+    return roomId;
+  }
+
+  setFailedDraftJoin(entry: FailedDraftGroupJoin): void {
+    this.store.update((draft) => {
+      draft.failedDraftJoins = {
+        ...draft.failedDraftJoins,
+        [entry.threadId]: entry,
+      };
+    });
+  }
+
+  setFailedDraftJoinRetrying(threadId: string, retrying: boolean): void {
+    const existing = this.store.getSnapshot().failedDraftJoins[threadId];
+    if (existing === undefined || existing.retrying === retrying) return;
+    this.store.update((draft) => {
+      const current = draft.failedDraftJoins[threadId];
+      if (current === undefined || current.retrying === retrying) return;
+      draft.failedDraftJoins = {
+        ...draft.failedDraftJoins,
+        [threadId]: { ...current, retrying },
+      };
+    });
+  }
+
+  clearFailedDraftJoin(threadId: string): void {
+    if (!Object.hasOwn(this.store.getSnapshot().failedDraftJoins, threadId)) return;
+    this.store.update((draft) => {
+      if (!Object.hasOwn(draft.failedDraftJoins, threadId)) return;
+      const { [threadId]: _removed, ...rest } = draft.failedDraftJoins;
+      draft.failedDraftJoins = rest;
+    });
+  }
+
+  /** Upsert a freshly fetched room snapshot (e.g. after idempotent auto-join verification). */
+  syncRoomSnapshot(room: GroupRoom): void {
+    this.deletedRoomIds.delete(room.roomId);
+    this.upsertRoom(room);
+  }
+
   /** Return to the originating Group Chat from the top return banner. */
   returnToGroup(): void {
     const roomId = this.store.getSnapshot().returnToGroupRoomId;
@@ -1223,15 +1378,65 @@ export class GroupStoreCore {
     }
   }
 
-  openCreateModal(): void {
+  openCreateModal(options?: {
+    readonly defaultCwd?: string | undefined;
+    readonly hostId?: string | undefined;
+    readonly initialSessionId?: SessionId | undefined;
+  }): void {
+    const rawCwd = options?.defaultCwd;
+    const hostId = options?.hostId?.trim();
     this.store.update((draft) => {
       draft.createModalOpen = true;
+      draft.createModalDefaultCwd =
+        rawCwd !== undefined && rawCwd.trim().length > 0 ? rawCwd : null;
+      draft.createModalHostId = hostId !== undefined && hostId.length > 0 ? hostId : null;
+      draft.createModalInitialSessionId = options?.initialSessionId ?? null;
     });
   }
 
   closeCreateModal(): void {
     this.store.update((draft) => {
       draft.createModalOpen = false;
+      draft.createModalDefaultCwd = null;
+      draft.createModalHostId = null;
+      draft.createModalInitialSessionId = null;
+    });
+  }
+
+  openStartConversationModal(roomId: string): void {
+    this.store.update((draft) => {
+      draft.startConversationRoomId = roomId;
+    });
+  }
+
+  closeStartConversationModal(): void {
+    if (this.store.getSnapshot().startConversationRoomId === null) return;
+    this.store.update((draft) => {
+      draft.startConversationRoomId = null;
+    });
+  }
+
+  openAddMemberModal(roomId: string): void {
+    this.store.update((draft) => {
+      draft.addMemberRoomId = roomId;
+    });
+  }
+
+  closeAddMemberModal(): void {
+    this.store.update((draft) => {
+      draft.addMemberRoomId = null;
+    });
+  }
+
+  openAddSessionToGroupModal(sessionId: SessionId): void {
+    this.store.update((draft) => {
+      draft.addSessionToGroupId = sessionId;
+    });
+  }
+
+  closeAddSessionToGroupModal(): void {
+    this.store.update((draft) => {
+      draft.addSessionToGroupId = null;
     });
   }
 
@@ -1596,6 +1801,28 @@ export class GroupStoreCore {
     const shouldClearReturn =
       snap.returnToGroupRoomId !== null &&
       !sorted.some((room) => room.roomId === snap.returnToGroupRoomId);
+    // Keep pending drafts across transient/stale room list refreshes; only prune rooms explicitly deleted.
+    const nextPendingDraftRooms = Object.entries(snap.pendingDraftRooms).filter(
+      ([, roomId]) => !this.deletedRoomIds.has(roomId),
+    );
+    const pendingDraftRoomsChanged =
+      nextPendingDraftRooms.length !== Object.keys(snap.pendingDraftRooms).length;
+    const roomById = new Map(sorted.map((room) => [room.roomId, room] as const));
+    const nextFailedDraftJoinsEntries = Object.entries(snap.failedDraftJoins).filter(
+      ([threadId, entry]) => {
+        if (this.deletedRoomIds.has(entry.roomId)) return false;
+        const room = roomById.get(entry.roomId);
+        if (
+          room !== undefined &&
+          room.members.some((m) => m.status !== "removed" && m.threadId === threadId)
+        ) {
+          return false;
+        }
+        return true;
+      },
+    );
+    const failedDraftJoinsChanged =
+      nextFailedDraftJoinsEntries.length !== Object.keys(snap.failedDraftJoins).length;
     const failedUnchanged = sameStringList(snap.failedHostIds, failedHostIds);
     const statusUnchanged = snap.listStatus === "ready" && snap.listError === null;
     if (
@@ -1603,7 +1830,9 @@ export class GroupStoreCore {
       statusUnchanged &&
       failedUnchanged &&
       nextLastRead === null &&
-      !shouldClearReturn
+      !shouldClearReturn &&
+      !pendingDraftRoomsChanged &&
+      !failedDraftJoinsChanged
     ) {
       return;
     }
@@ -1616,6 +1845,12 @@ export class GroupStoreCore {
       if (shouldClearReturn) {
         draft.returnToGroupRoomId = null;
         draft.returnToGroupThreadId = null;
+      }
+      if (pendingDraftRoomsChanged) {
+        draft.pendingDraftRooms = Object.fromEntries(nextPendingDraftRooms);
+      }
+      if (failedDraftJoinsChanged) {
+        draft.failedDraftJoins = Object.fromEntries(nextFailedDraftJoinsEntries);
       }
     });
     if (nextLastRead !== null) writePersistedLastReadSeq(nextLastRead);
@@ -1639,7 +1874,23 @@ export class GroupStoreCore {
     const nextLastRead = shouldAdvanceRead
       ? { ...prevLastRead, [merged.roomId]: merged.lastSeq }
       : null;
-    if (roomsUnchanged && snap.listStatus === "ready" && nextLastRead === null) {
+    // Object.entries yields plain string keys, so compare against strings rather than
+    // widening the branded Thread IDs.
+    const joinedMemberThreadIds = new Set<string>(
+      merged.members.filter((m) => m.status !== "removed").map((m) => m.threadId),
+    );
+    const remainingFailedEntries = Object.entries(snap.failedDraftJoins).filter(
+      ([threadId, entry]) =>
+        !(entry.roomId === merged.roomId && joinedMemberThreadIds.has(threadId)),
+    );
+    const failedDraftJoinsChanged =
+      remainingFailedEntries.length !== Object.keys(snap.failedDraftJoins).length;
+    if (
+      roomsUnchanged &&
+      snap.listStatus === "ready" &&
+      nextLastRead === null &&
+      !failedDraftJoinsChanged
+    ) {
       return;
     }
     let statusChanged = false;
@@ -1651,6 +1902,9 @@ export class GroupStoreCore {
         statusChanged = true;
       }
       if (nextLastRead !== null) draft.lastReadSeqByRoom = nextLastRead;
+      if (failedDraftJoinsChanged) {
+        draft.failedDraftJoins = Object.fromEntries(remainingFailedEntries);
+      }
     });
     if (nextLastRead !== null) writePersistedLastReadSeq(nextLastRead);
     if (!roomsUnchanged) this.syncSidebarRooms(next);
@@ -1677,6 +1931,20 @@ export class GroupStoreCore {
         draft.returnToGroupRoomId = null;
         draft.returnToGroupThreadId = null;
       }
+      const remainingPendingDrafts = Object.entries(draft.pendingDraftRooms).filter(
+        ([, pendingRoomId]) => pendingRoomId !== roomId,
+      );
+      if (remainingPendingDrafts.length !== Object.keys(draft.pendingDraftRooms).length) {
+        draft.pendingDraftRooms = Object.fromEntries(remainingPendingDrafts);
+      }
+      const remainingFailedJoins = Object.entries(draft.failedDraftJoins).filter(
+        ([, entry]) => entry.roomId !== roomId,
+      );
+      if (remainingFailedJoins.length !== Object.keys(draft.failedDraftJoins).length) {
+        draft.failedDraftJoins = Object.fromEntries(remainingFailedJoins);
+      }
+      if (draft.startConversationRoomId === roomId) draft.startConversationRoomId = null;
+      if (draft.addMemberRoomId === roomId) draft.addMemberRoomId = null;
       if (draft.renameRoomId === roomId) draft.renameRoomId = null;
       if (draft.deleteRoomId === roomId) draft.deleteRoomId = null;
       const { [roomId]: _removedMsgs, ...restMsgs } = draft.messagesByRoom;

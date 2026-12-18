@@ -99,7 +99,7 @@ export { CODEXHOST_GITHUB_REPOSITORY_URL };
 export const CODEXHOST_RELEASES_URL = `${CODEXHOST_GITHUB_REPOSITORY_URL}/releases`;
 export const CODEXHOST_RELEASES_LATEST_URL = `${CODEXHOST_RELEASES_URL}/latest`;
 export const CODEXHOST_ISSUES_URL = `${CODEXHOST_GITHUB_REPOSITORY_URL}/issues`;
-export const CODEXHOST_NPM_MANUAL_UPDATE_COMMAND = "npm install -g @codexhost/cli@latest";
+export const CODEXHOST_NPM_MANUAL_UPDATE_COMMAND = CODEXHOST_RELEASES_LATEST_URL;
 
 interface RendererUserAgentData {
   readonly platform?: string;
@@ -123,7 +123,7 @@ function windowsInstallerDownloadUrl(window: Window | null | undefined, version:
   const hints = navigator ? rendererUserAgentData(navigator) : undefined;
   const identity = `${hints?.architecture ?? ""} ${hints?.platform ?? ""} ${navigator?.platform ?? ""} ${navigator?.userAgent ?? ""}`;
   const architecture = /arm64|aarch64|\barm\b/iu.test(identity) ? "arm64" : "x64";
-  return `https://github.com/BytePioneer-AI/codex-host/releases/download/v${version}/codexhost-${version}-windows-${architecture}.exe`;
+  return `https://github.com/xuchangzhen/codex-host/releases/download/v${version}/codexhost-${version}-windows-${architecture}.exe`;
 }
 
 export const DEFAULT_RENDERER_SETTINGS_PAGE_IDS = [
@@ -462,7 +462,7 @@ function aboutPage(
           title: messages.aboutRepository,
           description: messages.aboutRepositoryDescription,
           href: CODEXHOST_GITHUB_REPOSITORY_URL,
-          meta: "BytePioneer-AI/codex-host",
+          meta: "xuchangzhen/codex-host",
         }),
         createAboutLinkRow(document, {
           title: messages.aboutReleases,

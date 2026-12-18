@@ -30,7 +30,7 @@ Desktop and Web share one set of plugins, and Widgets and Pages work on both; in
 const markdown = `${zh}\n\n---\n\n${en}`;
 const version = "0.24.0";
 const publishedAt = "2026-11-22T00:00:00Z";
-const url = `https://github.com/BytePioneer-AI/codex-host/releases/tag/v${version}`;
+const url = `https://github.com/xuchangzhen/codex-host/releases/tag/v${version}`;
 
 test.each([
   {
@@ -140,7 +140,7 @@ test.each([
     });
     const announcement = await fetchGitHubReleaseAnnouncement(version, { fetch });
     expect(fetch).toHaveBeenCalledWith(
-      `https://github.com/BytePioneer-AI/codex-host/releases/download/v${version}/release-manifest.json`,
+      `https://github.com/xuchangzhen/codex-host/releases/download/v${version}/release-manifest.json`,
       expect.objectContaining({ redirect: "manual", signal: expect.any(AbortSignal) }),
     );
     if (available) expect(announcement).toMatchObject({ version, publishedAt, url });
@@ -148,17 +148,14 @@ test.each([
   },
 );
 
-test("falls back to CNB tag manifest and preserves untruncated body beyond 20,000 chars", async () => {
+test("reads the GitHub tag manifest and preserves untruncated body beyond 20,000 chars", async () => {
   const paddedBody = `${zh}\n\n${"x".repeat(21_000)}\n\n---\n\n${en}`;
   const fetch = vi.fn(async (input: string | URL | Request) => {
     const requestUrl = String(input);
     expect(requestUrl).not.toContain("api.github.com");
-    if (requestUrl.startsWith("https://github.com/")) {
-      return new Response(null, { status: 503 });
-    }
     if (
       requestUrl ===
-      `https://cnb.cool/BytePioneer-AI/codex-host/-/releases/download/v${version}/release-manifest.json`
+      `https://github.com/xuchangzhen/codex-host/releases/download/v${version}/release-manifest.json`
     ) {
       return Response.json(
         {

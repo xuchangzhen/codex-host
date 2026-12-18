@@ -112,6 +112,7 @@ it.each([
   ["Owner/Repo", "Owner/Repo"],
   ["https://github.com/owner/repo.git", "owner/repo"],
   ["BytePioneer-AI/codex-host", undefined],
+  ["https://github.com/xuchangzhen/codex-host", undefined],
   ["https://github.com/bytepioneer-ai/codex-host", undefined],
   ["https://gitlab.com/owner/repo", undefined],
   ["", undefined],

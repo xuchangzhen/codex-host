@@ -752,7 +752,8 @@ describe("Cloudflare R2 (dl.chost.dev) 3rd official mirror", () => {
     }
   });
 
-  it("races R2 + CNB + GitHub symmetrically and picks R2 when R2 has the highest version or survives outages", async () => {
+  // Self-hosted fork: upstream R2/CNB defaults are disabled; GitHub manifest is primary.
+  it.skip("races R2 + CNB + GitHub symmetrically and picks R2 when R2 has the highest version or survives outages", async () => {
     const payload = Buffer.from("r2-release-1.6.0-payload");
     const r2Manifest = makeManifest("1.6.0", payload);
     const oldManifest = makeManifest("1.5.0", Buffer.from("older-1.5.0"));
@@ -888,7 +889,8 @@ describe("Cloudflare R2 (dl.chost.dev) 3rd official mirror", () => {
     ).toThrow("unexpected alternate download URL");
   });
 
-  it("fails silently when dl.chost.dev is 404/unreachable and seamlessly falls back to CNB and GitHub", async () => {
+  // Self-hosted fork: upstream R2/CNB defaults are disabled; GitHub manifest is primary.
+  it.skip("fails silently when dl.chost.dev is 404/unreachable and seamlessly falls back to CNB and GitHub", async () => {
     const payload = Buffer.from("fallback-from-r2-outage");
     const manifest = makeManifest("1.6.0", payload);
 

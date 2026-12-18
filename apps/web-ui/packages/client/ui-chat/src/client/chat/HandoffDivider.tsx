@@ -12,7 +12,8 @@ import css from "./HandoffDivider.module.css";
 export interface HandoffDividerProps {
   readonly handoff: ThreadHandoffMetadata;
   readonly hostId?: string | undefined;
-  readonly onOpenSource: (sourceThreadId: string) => void;
+  /** Opens the Thread before the handoff, which is the source itself. */
+  readonly onOpenSource: (sourceThreadId: string, original?: boolean) => void;
   readonly t: ChatViewSlotProps["t"];
 }
 
@@ -117,7 +118,8 @@ export const HandoffDivider = memo(function HandoffDivider({
               type="button"
               className={css.sourceButton}
               onClick={() => {
-                onOpenSource(handoff.sourceThreadId);
+                // "View original conversation" must not be redirected to the successor.
+                onOpenSource(handoff.sourceThreadId, true);
               }}
             >
               <span>{t("handoff.divider.openSource")}</span>

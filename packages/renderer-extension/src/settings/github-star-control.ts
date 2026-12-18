@@ -7,7 +7,7 @@ import { createRendererSettingsIcon } from "./icons.js";
 import type { RendererSettingsMessages } from "./localization.js";
 import { runBoundedRendererUpdateRequest } from "./update-request.js";
 
-export const CODEXHOST_GITHUB_REPOSITORY_URL = "https://github.com/BytePioneer-AI/codex-host";
+export const CODEXHOST_GITHUB_REPOSITORY_URL = "https://github.com/xuchangzhen/codex-host";
 
 export interface GitHubStarClient {
   getGitHubStarStatus?(): Promise<GitHubStarState>;

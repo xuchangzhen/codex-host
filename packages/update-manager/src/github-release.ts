@@ -5,13 +5,19 @@ import { stripGitHubReleaseSections } from "./release-announcement.js";
 import { fetchReleaseAnnouncementFromManifests } from "./release-manifest.js";
 import { requireSemanticVersion } from "./status.js";
 
-export const OFFICIAL_GITHUB_REPO = "BytePioneer-AI/codex-host";
-export const OFFICIAL_CNB_REPO = "BytePioneer-AI/codex-host";
+/**
+ * This build has its own release channel.
+ *
+ * Updates come only from our repository (xuchangzhen/codex-host). Upstream CNB/R2 mirrors
+ * carry upstream builds and must never be queried by default.
+ */
+export const OFFICIAL_GITHUB_REPO = "xuchangzhen/codex-host";
+export const OFFICIAL_CNB_REPO = "xuchangzhen/codex-host";
 export const OFFICIAL_R2_MIRROR_ORIGIN = "https://dl.chost.dev";
 export const CODEXHOST_LATEST_RELEASE_URL =
-  "https://api.github.com/repos/BytePioneer-AI/codex-host/releases/latest";
+  "https://api.github.com/repos/xuchangzhen/codex-host/releases/latest";
 export const CODEXHOST_CNB_LATEST_MANIFEST_URL =
-  "https://cnb.cool/BytePioneer-AI/codex-host/-/releases/latest/download/release-manifest.json";
+  "https://cnb.cool/xuchangzhen/codex-host/-/releases/latest/download/release-manifest.json";
 export const CODEXHOST_R2_LATEST_MANIFEST_URL =
   "https://dl.chost.dev/releases/latest/release-manifest.json";
 
@@ -304,14 +310,10 @@ export function selectInstallerReleaseArtifact(
     "GitHub repository",
   );
   const cnbRepo =
-    options.cnbRepo === null
+    options.cnbRepo === null || options.cnbRepo === undefined
       ? null
-      : options.cnbRepo !== undefined
-        ? validateRepoSlug(options.cnbRepo, "CNB repository")
-        : githubRepo === OFFICIAL_GITHUB_REPO
-          ? OFFICIAL_CNB_REPO
-          : null;
-  const r2Enabled = githubRepo === OFFICIAL_GITHUB_REPO && options.r2Mirror !== false;
+      : validateRepoSlug(options.cnbRepo, "CNB repository");
+  const r2Enabled = options.r2Mirror === true && githubRepo === OFFICIAL_GITHUB_REPO;
   const name = expectedInstallerAssetName(release.version, target);
   const matches = release.assets.filter((asset) => asset.name === name);
   if (matches.length !== 1) throw new Error(`GitHub Release must contain exactly one ${name}`);

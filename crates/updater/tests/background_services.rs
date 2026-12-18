@@ -325,7 +325,24 @@ fn run_service_update_relaunch_scenario(fail_install: bool, restart_desktop_shel
     fs::create_dir_all(status_path.parent().unwrap()).unwrap();
     let launcher = package_root.join("bin/codexhost");
     if restart_desktop_shell {
-        std::os::unix::fs::symlink("/bin/sleep", package_root.join("bin/codexhost-shell")).unwrap();
+        let shell_copy = package_root.join("bin/codexhost-shell");
+        fs::copy("/bin/sleep", &shell_copy).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            // Apple Silicon AMFI kills copies of platform binaries like /bin/sleep outside the
+            // sealed system volume unless re-signed ad-hoc for the copied path.
+            let status = Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-"])
+                .arg(&shell_copy)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(
+                status.success(),
+                "failed to ad-hoc sign copied fixture shell"
+            );
+        }
     }
     let shell_ready = data.join("desktop-shell-ready.json");
     let version = if fail_install { "1.2.2" } else { "1.2.3" };
@@ -508,7 +525,13 @@ esac
         }
         thread::sleep(Duration::from_millis(20));
     };
-    assert_eq!(exit_status.success(), !fail_install);
+    assert_eq!(
+        exit_status.success(),
+        !fail_install,
+        "unexpected updater exit status (fail_install={fail_install}, restart_desktop_shell={restart_desktop_shell}); status={:?}, order={:?}",
+        fs::read_to_string(&status_path),
+        fs::read_to_string(fixture.root.join("order")),
+    );
 
     let final_status: serde_json::Value =
         serde_json::from_slice(&fs::read(&status_path).unwrap()).unwrap();

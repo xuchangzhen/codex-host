@@ -23,6 +23,7 @@ import { AccessAuth, CredentialConnections } from "../src/auth.ts";
 import { PeerHostManager } from "../src/peer-host-manager.ts";
 import { PeerHostPolicyError, PeerHostStore } from "../src/peer-host-store.ts";
 import { peerOutboundFetch } from "../src/peer-outbound-proxy.ts";
+import { buildRemoteUpgradeCommand } from "../src/peer-ssh-remote-commands.ts";
 import {
   appendRemoteSshAuthorizedKey,
   generateDedicatedSshKey,
@@ -1062,6 +1063,8 @@ it(
     const sysBin = join(root, "sysbin");
     const basePath = `${sysBin}:/usr/bin:/bin`;
 
+    // Isolate OS detection from the host machine so macOS /Applications never leaks into the test.
+    writeExecutable(join(sysBin, "uname"), '#!/bin/sh\necho "Linux"\n');
     // Old system node + npm on PATH (simulating Ubuntu /usr/bin/node v18.19.1)
     writeExecutable(
       join(sysBin, "node"),
@@ -1118,51 +1121,71 @@ it(
       new RegExp(`PATH=${basePath.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}\\n`, "u"),
     );
 
-    // 2. Without nvm default alias, skip 18.x and 23.x and pick highest compatible (24.2.0) with paired npm.
+    // 2. Without nvm default alias, skip 18.x and 23.x and pick highest compatible (24.2.0) for legacy handshake.
     rmSync(join(home, ".nvm/alias/default"));
-    const v24Prefix = join(home, ".nvm/versions/node/v24.2.0");
+    const hsRun24 = spawnSync("/bin/sh", ["-c", handshakeCmd], {
+      env: { HOME: home, PATH: basePath },
+      encoding: "utf8",
+    });
+    assert.equal(hsRun24.status, 0, hsRun24.stderr);
+    assert.match(hsRun24.stdout, /INTERPRETER=24/u);
+
+    // 3. SSH remote install downloads our verified self-hosted Linux installer (never npm @codexhost/cli).
+    const stubBin = join(root, "stub-bin");
+    mkdirSync(stubBin, { recursive: true });
+    writeExecutable(join(stubBin, "uname"), '#!/bin/sh\necho "Linux"\n');
     writeExecutable(
-      join(v24Prefix, "bin/npm"),
+      join(stubBin, "curl"),
       [
         "#!/bin/sh",
-        'if [ "$1" = "prefix" ] && [ "$2" = "-g" ]; then echo "' + v24Prefix + '"; exit 0; fi',
-        'if [ "$1" = "install" ] && [ "$2" = "-g" ] && [ "$3" = "--include=optional" ]; then',
-        '  printf "#!/usr/bin/env node\\n// installed %s\\n" "$4" > "' +
-          join(v24Prefix, "bin/codexhost") +
-          '"',
-        '  chmod +x "' + join(v24Prefix, "bin/codexhost") + '"',
-        "  exit 0",
-        "fi",
-        "exit 1",
+        'out=""',
+        'url=""',
+        'while [ "$#" -gt 0 ]; do',
+        '  case "$1" in',
+        '    -o|--output) out="$2"; shift 2 ;;',
+        "    -*) shift ;;",
+        '    *) url="$1"; shift ;;',
+        "  esac",
+        "done",
+        'printf "%s\\n" "$url" >> "$HOME/curl-urls.log"',
+        "cat <<'EOF' > \"${out:-/dev/stdout}\"",
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        'mkdir -p "$HOME/.local/bin"',
+        'ver="1.0.0"',
+        'if [ "${1:-}" = "--version" ] && [ -n "${2:-}" ]; then ver="$2"; fi',
+        'cat > "$HOME/.local/bin/codexhost" <<BIN',
+        "#!/bin/sh",
+        'if [ "\\$1" = "--version" ]; then echo "$ver"; exit 0; fi',
+        'if [ "${BROKEN_REMOTE_BIN:-0}" = "1" ]; then echo "codexhost: broken native launcher" >&2; exit 1; fi',
+        "exit 0",
+        "BIN",
+        'chmod +x "$HOME/.local/bin/codexhost"',
+        "EOF",
       ].join("\n") + "\n",
     );
 
-    const installCmd = buildRemoteInstallCommand("0.33.0");
+    const installCmd = buildRemoteInstallCommand("1.0.0");
+    assert.ok(!installCmd.includes("@codexhost/cli"));
+    assert.ok(!installCmd.includes("npm install"));
     const installRun = spawnSync("/bin/sh", ["-c", installCmd], {
-      env: { HOME: home, PATH: basePath },
+      env: { HOME: home, PATH: `${stubBin}:${basePath}` },
       encoding: "utf8",
     });
     assert.equal(installRun.status, 0, installRun.stderr);
-    assert.match(installRun.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__=0\.33\.0-24/u);
-
-    // 3. Do not swallow post-install native launcher failure even if `--version` exits 0.
-    writeExecutable(
-      join(v24Prefix, "bin/node"),
-      [
-        "#!/bin/sh",
-        'if [ "$1" = "-v" ]; then echo "v24.2.0"; exit 0; fi',
-        "shift",
-        'if [ "$1" = "--version" ]; then echo "0.33.0-24"; exit 0; fi',
-        "echo \"codexhost: missing optional platform package '@codexhost/cli-linux-x64'.\" >&2",
-        "exit 1",
-      ].join("\n") + "\n",
+    assert.match(installRun.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__=1\.0\.0/u);
+    assert.equal(
+      readFileSync(join(home, "curl-urls.log"), "utf8").trim(),
+      "https://raw.githubusercontent.com/xuchangzhen/codex-host/custom/daily/scripts/install-linux.sh",
     );
+
+    // 4. Do not swallow post-install native launcher failure even if `--version` exits 0.
     const brokenInstallRun = spawnSync("/bin/sh", ["-c", installCmd], {
-      env: { HOME: home, PATH: basePath },
+      env: { HOME: home, PATH: `${stubBin}:${basePath}`, BROKEN_REMOTE_BIN: "1" },
       encoding: "utf8",
     });
     assert.notEqual(brokenInstallRun.status, 0);
-    assert.match(brokenInstallRun.stderr, /missing optional platform package/u);
+    assert.match(brokenInstallRun.stderr, /broken native launcher/u);
     assert.doesNotMatch(brokenInstallRun.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__/u);
   },
 );
@@ -1198,6 +1221,7 @@ it(
 
     const home = join(root, "home");
     const sysBin = join(root, "sysbin");
+    writeExecutable(join(sysBin, "uname"), '#!/bin/sh\necho "Linux"\n');
     writeExecutable(join(sysBin, "codexhost"), '#!/bin/sh\nprintf "NATIVE_ARGS=%s\\n" "$*"\n');
 
     const handshakeCmd = buildRemoteHandshakeCommand();
@@ -1207,5 +1231,167 @@ it(
     });
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /NATIVE_ARGS=web ssh-handshake --json/u);
+  },
+);
+
+it(
+  "aborts SSH install/upgrade immediately on curl exit 22 or version mismatch without reporting stale 0.44.1",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), "codexhost-ssh-install-failclosed-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+
+    for (const osName of ["Linux", "Darwin"] as const) {
+      const caseRoot = join(root, osName.toLowerCase());
+      const home = join(caseRoot, "home");
+      const stubBin = join(caseRoot, "bin");
+      const appsDir = join(caseRoot, "Applications");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stubBin, { recursive: true });
+      mkdirSync(appsDir, { recursive: true });
+
+      writeExecutable(join(stubBin, "uname"), `#!/bin/sh\necho "${osName}"\n`);
+
+      // Pre-install a stale 0.44.1 binary in the isolated install location to prove a failed
+      // download or no-op installer can NEVER report the stale binary as a successful 1.0.0 install.
+      const expectedBin =
+        osName === "Linux"
+          ? join(home, ".local/bin/codexhost")
+          : join(appsDir, "codexhost.app/Contents/MacOS/codexhost");
+      writeExecutable(
+        expectedBin,
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "0.44.1"; exit 0; fi\nexit 0\n',
+      );
+
+      // 1. Simulated curl HTTP error (exit 22): must abort with exit 22 and no installed marker.
+      writeExecutable(
+        join(stubBin, "curl"),
+        '#!/bin/sh\necho "curl: (22) The requested URL returned error: 404" >&2\nexit 22\n',
+      );
+      const env = {
+        HOME: home,
+        TMPDIR: caseRoot,
+        PATH: `${stubBin}:/usr/bin:/bin`,
+        ...(osName === "Darwin" ? { CODEXHOST_INSTALL_DIR: appsDir } : {}),
+      };
+      const installCmd = buildRemoteInstallCommand("1.0.0");
+      const failInstall = spawnSync("/bin/sh", ["-c", installCmd], { env, encoding: "utf8" });
+      assert.equal(failInstall.status, 22, `${osName} install stderr: ${failInstall.stderr}`);
+      assert.doesNotMatch(failInstall.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__/u);
+
+      const upgradeCmd = buildRemoteUpgradeCommand("1.0.0");
+      const failUpgrade = spawnSync("/bin/sh", ["-c", upgradeCmd], { env, encoding: "utf8" });
+      assert.equal(failUpgrade.status, 22, `${osName} upgrade stderr: ${failUpgrade.stderr}`);
+      assert.doesNotMatch(failUpgrade.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__/u);
+      assert.doesNotMatch(failUpgrade.stdout, /__CODEXHOST_SSH_UPGRADE_RESTARTED__/u);
+
+      // 2. No-op installer leaving stale 0.44.1 on disk when 1.0.0 was requested: must fail version check.
+      writeExecutable(
+        join(stubBin, "curl"),
+        [
+          "#!/bin/sh",
+          'out=""',
+          'while [ "$#" -gt 0 ]; do case "$1" in -o|--output) out="$2"; shift 2 ;; *) shift ;; esac; done',
+          'printf "#!/usr/bin/env bash\\nexit 0\\n" > "$out"',
+        ].join("\n") + "\n",
+      );
+      const mismatchInstall = spawnSync("/bin/sh", ["-c", installCmd], { env, encoding: "utf8" });
+      assert.notEqual(mismatchInstall.status, 0, `${osName} must reject version mismatch`);
+      assert.match(mismatchInstall.stderr, /does not match requested version \(1\.0\.0\)/u);
+      assert.doesNotMatch(mismatchInstall.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__/u);
+
+      // 3. Isolated successful install writing requested 1.0.0 into temp install dir succeeds cleanly.
+      writeExecutable(
+        join(stubBin, "curl"),
+        [
+          "#!/bin/sh",
+          'out=""',
+          'while [ "$#" -gt 0 ]; do case "$1" in -o|--output) out="$2"; shift 2 ;; *) shift ;; esac; done',
+          "cat <<'EOF' > \"$out\"",
+          "#!/usr/bin/env bash",
+          "set -euo pipefail",
+          `target="${expectedBin}"`,
+          'mkdir -p "$(dirname "$target")"',
+          "cat > \"$target\" <<'BIN'",
+          "#!/bin/sh",
+          'if [ "$1" = "--version" ]; then echo "1.0.0"; exit 0; fi',
+          "exit 0",
+          "BIN",
+          'chmod +x "$target"',
+          "EOF",
+        ].join("\n") + "\n",
+      );
+      const okInstall = spawnSync("/bin/sh", ["-c", installCmd], { env, encoding: "utf8" });
+      assert.equal(okInstall.status, 0, `${osName} ok install stderr: ${okInstall.stderr}`);
+      assert.match(okInstall.stdout, /__CODEXHOST_SSH_INSTALLED_VERSION__=1\.0\.0/u);
+    }
+  },
+);
+
+it(
+  "prefers self-hosted installer binary over older PATH and npm installations during SSH handshake",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const root = mkdtempSync(join(tmpdir(), "codexhost-ssh-handshake-precedence-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+
+    // 1. Linux coexistence: old 0.44.1 in PATH and nvm/npm vs new 1.0.0 in ~/.local/bin/codexhost.
+    const linuxRoot = join(root, "linux");
+    const linuxHome = join(linuxRoot, "home");
+    const linuxSysBin = join(linuxRoot, "sysbin");
+    writeExecutable(join(linuxSysBin, "uname"), '#!/bin/sh\necho "Linux"\n');
+    writeExecutable(join(linuxSysBin, "codexhost"), '#!/bin/sh\necho "SELECTED=old-path-0.44.1"\n');
+    writeExecutable(
+      join(linuxHome, ".nvm/versions/node/v24.2.0/bin/node"),
+      '#!/bin/sh\nif [ "$1" = "-v" ]; then echo "v24.2.0"; exit 0; fi\necho "SELECTED=old-nvm-0.44.1"\n',
+    );
+    writeExecutable(
+      join(linuxHome, ".nvm/versions/node/v24.2.0/bin/codexhost"),
+      "#!/usr/bin/env node\n// old npm cli 0.44.1\n",
+    );
+    writeExecutable(
+      join(linuxHome, ".local/bin/codexhost"),
+      '#!/bin/sh\necho "SELECTED=self-hosted-linux-1.0.0"\n',
+    );
+
+    const handshakeCmd = buildRemoteHandshakeCommand();
+    const linuxRun = spawnSync("/bin/sh", ["-c", handshakeCmd], {
+      env: { HOME: linuxHome, PATH: `${linuxSysBin}:/usr/bin:/bin` },
+      encoding: "utf8",
+    });
+    assert.equal(linuxRun.status, 0, linuxRun.stderr);
+    assert.equal(linuxRun.stdout.trim(), "SELECTED=self-hosted-linux-1.0.0");
+
+    // 2. macOS coexistence (isolated via CODEXHOST_INSTALL_DIR, never touching /Applications):
+    //    old 0.44.1 in PATH and nvm/npm vs new 1.0.0 in isolated codexhost.app.
+    const macRoot = join(root, "darwin");
+    const macHome = join(macRoot, "home");
+    const macSysBin = join(macRoot, "sysbin");
+    const macAppsDir = join(macRoot, "Applications");
+    writeExecutable(join(macSysBin, "uname"), '#!/bin/sh\necho "Darwin"\n');
+    writeExecutable(join(macSysBin, "codexhost"), '#!/bin/sh\necho "SELECTED=old-path-0.44.1"\n');
+    writeExecutable(
+      join(macHome, ".nvm/versions/node/v24.2.0/bin/node"),
+      '#!/bin/sh\nif [ "$1" = "-v" ]; then echo "v24.2.0"; exit 0; fi\necho "SELECTED=old-nvm-0.44.1"\n',
+    );
+    writeExecutable(
+      join(macHome, ".nvm/versions/node/v24.2.0/bin/codexhost"),
+      "#!/usr/bin/env node\n// old npm cli 0.44.1\n",
+    );
+    writeExecutable(
+      join(macAppsDir, "codexhost.app/Contents/MacOS/codexhost"),
+      '#!/bin/sh\necho "SELECTED=self-hosted-macos-1.0.0"\n',
+    );
+
+    const macRun = spawnSync("/bin/sh", ["-c", handshakeCmd], {
+      env: {
+        HOME: macHome,
+        CODEXHOST_INSTALL_DIR: macAppsDir,
+        PATH: `${macSysBin}:/usr/bin:/bin`,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(macRun.status, 0, macRun.stderr);
+    assert.equal(macRun.stdout.trim(), "SELECTED=self-hosted-macos-1.0.0");
   },
 );

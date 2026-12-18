@@ -41,7 +41,12 @@ import type { CodexAuthChangedEvent, OfficialCodexRuntimeControl } from "./nativ
 import type { RuntimeMaintenance } from "./runtime-maintenance.js";
 import { readThreadCatalog } from "./thread-catalog.js";
 import { readOfficialImportTimes, type OfficialImportTimes } from "./official-import-duplicates.js";
-import { hasCompletedOfficialTurn, isOfficialThreadMissing } from "./official-thread-read.js";
+import {
+  classifyLocalThreadRead,
+  hasCompletedOfficialTurn,
+  isOfficialThreadMissing,
+  type LocalThreadProbe,
+} from "./official-thread-read.js";
 import { confirmNativeThreadArchived } from "./native-thread-archive-confirm.js";
 import { recoverZeroTurnOfficialHandoffArchive } from "./native-handoff-zero-turn-archive.js";
 import { readThreadHandoffHistoryPage } from "./thread-handoff.js";
@@ -3057,7 +3062,12 @@ export class AppServerHost {
       !this.#closeRequested &&
       this.#options.sharedThreads?.options.delegateCreates !== true &&
       this.#options.remoteControlGroupRooms?.primary !== false
-        ? this.#groups.backfillFormerSeatThreads().catch((error) => this.#diagnose(error))
+        ? this.#groups
+            // Restoring the seat's Host comes first: the former-seat pass marks a room done, so it
+            // must see the restored binding to attribute the seat's earlier Threads.
+            .backfillSeatHosts()
+            .then(() => this.#groups.backfillFormerSeatThreads())
+            .catch((error) => this.#diagnose(error))
         : undefined;
     if (!this.#closeRequested && !this.#options.hostExtensions) void this.hostExtensions?.start();
     // Load statistics plugins before native subscription negotiation; Session plugins continue
@@ -5494,12 +5504,21 @@ export class AppServerHost {
   }
 
   async #readLocalNativeThread(threadId: string): Promise<Record<string, unknown> | null> {
+    const probe = await this.#probeLocalNativeThread(threadId);
+    return probe.kind === "found" ? probe.thread : null;
+  }
+
+  /**
+   * Three-state read for callers that must tell "this Thread is not here" from "the official
+   * runtime could not answer". A null `thread` alone cannot express that difference, and a
+   * caller that treats an outage as absence may hand the Thread to the wrong Host.
+   */
+  async #probeLocalNativeThread(threadId: string): Promise<LocalThreadProbe> {
     try {
       const reply = await this.#requestOfficial("thread/read", { threadId, includeTurns: false });
-      const thread = isRecord(reply.result) ? reply.result.thread : undefined;
-      return !reply.error && isRecord(thread) && thread.id === threadId ? thread : null;
+      return classifyLocalThreadRead(reply, threadId);
     } catch {
-      return null;
+      return { kind: "unavailable" };
     }
   }
 
@@ -5583,7 +5602,16 @@ export class AppServerHost {
     }
     // A metadata-only check leaves the official read to the swap that follows.
     if (!options?.metadataOnly) {
-      const nativeThread = await this.#readLocalNativeThread(threadId);
+      const probe = await this.#probeLocalNativeThread(threadId);
+      if (probe.kind === "unavailable") {
+        // The official runtime could not answer, so "absent" is unknown. Surface it so callers
+        // that must not guess (the Group seat repair) can retry instead of concluding "not here".
+        throw new DelegationControlError(
+          "DELEGATION_FAILED",
+          "The local Thread could not be read right now",
+        );
+      }
+      const nativeThread = probe.kind === "found" ? probe.thread : null;
       if (!nativeThread) {
         if (
           !this.#officialRuntime.knowsThread(threadId) ||
@@ -8713,7 +8741,8 @@ export class AppServerHost {
     const hasDeferredPendingContext =
       location.record.state === "creating" &&
       location.record.nativeSessionRef === undefined &&
-      (location.record.pendingInjectedText?.length ?? 0) > 0;
+      ((location.record.pendingInjectedText?.length ?? 0) > 0 ||
+        this.#repository.hasActiveGroupMemberThread(location.record.hostThreadId));
     // Host metadata may precede a Harness's deferred native Session while the
     // loaded Thread owns the provisional record or pending context is persisted.
     if (!hasNativeSession && !hasDeferredPendingContext && !(allowProvisional && location.thread)) {

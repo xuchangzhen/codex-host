@@ -12,11 +12,8 @@ fn executable(path: &std::path::Path, source: &str) {
 fn missing_tools_report_specific_failures_before_installation_or_service_changes() {
     let root = std::env::temp_dir().join(format!("codexhost-ssh-missing-{}", std::process::id()));
     for (action, missing, expected) in [
-        ("install", "node", 45),
-        ("install", "npm", 56),
-        ("install", "codex", 57),
-        ("update", "node", 45),
-        ("update", "npm", 56),
+        ("restart", "node", 45),
+        ("restart", "codexhost", 58),
         ("repair", "node", 45),
         ("repair", "codexhost", 58),
     ] {
@@ -93,9 +90,10 @@ PATH="$SELECTED_BIN:$PATH"; export PATH
 exec /bin/sh -c "$4"
 "#,
     );
+    std::fs::create_dir_all(root.join(".codexhost/remote")).unwrap();
+    std::fs::write(root.join(".codexhost/remote/manifest.json"), "{}").unwrap();
     let mut r = request();
-    r.action = "install".into();
-    r.version = Some("1.2.3".into());
+    r.action = "restart".into();
     let run = |recorded: &std::path::Path| {
         Command::new("/bin/sh")
             .args(["-c", &remote_command(&r, &script(&r).unwrap())])
@@ -118,10 +116,10 @@ exec /bin/sh -c "$4"
     assert_eq!(tail.len(), 16_384);
     assert_eq!(response_state(&tail).unwrap(), "installed");
     // A still-executable recorded runtime wins over the shell default. Unsupported versions
-    // stop before installation instead of silently moving the existing service to another npm.
+    // stop before mutating the service.
     assert_eq!(run(&system.join("node")).status.code(), Some(55));
-    std::fs::remove_file(selected.join("codex")).unwrap();
-    assert_eq!(run(&root.join("removed-node")).status.code(), Some(57));
+    std::fs::remove_file(selected.join("codexhost")).unwrap();
+    assert_eq!(run(&root.join("removed-node")).status.code(), Some(58));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -704,9 +702,9 @@ fn maintenance_finds_tools_beside_the_recorded_node() {
         executable(&bin.join(tool), "#!/bin/sh\nexit 0\n");
     }
     let mut r = request();
-    for (action, version) in [("update", Some("1.2.3")), ("repair", None)] {
+    r.version = None;
+    for action in ["restart", "repair"] {
         r.action = action.into();
-        r.version = version.map(Into::into);
         let run = |node: Option<&std::path::Path>| {
             let mut command = Command::new("/bin/sh");
             command
@@ -753,119 +751,21 @@ fn takes_over_a_lock_left_by_an_interrupted_run() {
     std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
-fn install_refuses_to_replace_existing_remote_services() {
-    let mut r = request();
-    r.action = "install".into();
-    r.version = Some("1.2.3".into());
-    let value = script(&r).unwrap();
-    assert!(value.contains("exit 43"));
-    assert!(value.contains("@codexhost/cli@1.2.3"));
-    assert!(!value.contains("remote stop"));
-}
-#[cfg(unix)]
-#[test]
-fn install_and_update_prefetch_both_packages_and_classify_failures() {
-    let root = std::env::temp_dir().join(format!(
-        "codexhost-ssh-prefetch-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let mocks = r#"
-node(){ case "$*" in *process.platform*) printf '%s' "$TEST_PLATFORM_TARGET";; *) :;; esac; }
-codex(){ :; }
-npm(){
-  printf '%s\n' "$*" >> "$HOME/calls"
-  if [ "$1" = cache ] && [ "$3" = "$MISSING_PACKAGE" ]; then
-    printf '%s\n' "$NPM_ERR" >&2
-    return 1
-  fi
-}
-codexhost(){ printf '%s\n' "$*" >> "$HOME/calls"; }
-"#;
-    for (name, action, target, missing, npm_err, expected_code) in [
-        (
-            "update-platform-404",
-            "update",
-            "linux-x64",
-            "@codexhost/cli-linux-x64@1.2.4",
-            "npm error code E404",
-            62,
-        ),
-        (
-            "install-platform-404",
-            "install",
-            "linux-x64",
-            "@codexhost/cli-linux-x64@1.2.4",
-            "npm error code ETARGET",
-            62,
-        ),
-        (
-            "update-timeout",
-            "update",
-            "darwin-arm64",
-            "@codexhost/cli-darwin-arm64@1.2.4",
-            "npm error code ETIMEDOUT",
-            63,
-        ),
-        (
-            "update-registry-error",
-            "update",
-            "linux-x64",
-            "@codexhost/cli-linux-x64@1.2.4",
-            "npm error code ECONNREFUSED",
-            53,
-        ),
-        (
-            "update-unsupported-platform",
-            "update",
-            "freebsd-x64",
-            "",
-            "",
-            44,
-        ),
-    ] {
-        let home = root.join(name);
-        let manifest = home.join(".codexhost/remote/manifest.json");
-        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
-        if action == "update" {
-            std::fs::write(&manifest, "{}").unwrap();
-        }
+fn install_and_update_refuse_upstream_npm_installation_over_ssh() {
+    for action in ["install", "update"] {
         let mut r = request();
         r.action = action.into();
-        r.version = Some("1.2.4".into());
-        let result = Command::new("/bin/sh")
-            .args(["-c", &format!("{mocks}{}", script(&r).unwrap())])
-            .env("HOME", &home)
-            .env("TEST_PLATFORM_TARGET", target)
-            .env("MISSING_PACKAGE", missing)
-            .env("NPM_ERR", npm_err)
-            .output()
-            .unwrap();
-        assert_eq!(
-            result.status.code(),
-            Some(expected_code),
-            "{name}: {}",
-            String::from_utf8_lossy(&result.stderr)
+        r.version = Some("1.2.3".into());
+        let error = script(&r).unwrap_err().to_string();
+        assert!(
+            error.contains("Automatic npm installation over SSH is disabled"),
+            "{action}: {error}"
         );
-        let calls = std::fs::read_to_string(home.join("calls")).unwrap_or_default();
-        if expected_code == 44 {
-            assert!(calls.is_empty(), "{name}: {calls}");
-        } else {
-            assert_eq!(
-                calls,
-                format!(
-                    "cache add @codexhost/cli@1.2.4 --fetch-retries=0 --fetch-timeout=30000\ncache add {missing} --fetch-retries=0 --fetch-timeout=30000\n"
-                ),
-                "{name}"
-            );
-        }
-        assert_eq!(manifest.exists(), action == "update", "{name}");
-        assert!(!home.join(".codexhost/ssh-setup.lock").exists(), "{name}");
+        assert!(
+            error.contains("https://github.com/xuchangzhen/codex-host/releases/latest"),
+            "{action}: {error}"
+        );
     }
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]
@@ -930,7 +830,7 @@ codexhost(){
 
 #[cfg(unix)]
 #[test]
-fn executes_initial_setup_and_refuses_an_existing_installation() {
+fn executes_repair_and_releases_setup_lock() {
     let root = std::env::temp_dir().join(format!(
         "codexhost-ssh-{}-{}",
         std::process::id(),
@@ -939,61 +839,10 @@ fn executes_initial_setup_and_refuses_an_existing_installation() {
             .unwrap()
             .as_nanos()
     ));
-    std::fs::create_dir_all(&root).unwrap();
-    let mut r = request();
-    r.action = "install".into();
-    r.version = Some("1.2.3".into());
-    let mocks = r#"node(){ case "$*" in *process.platform*) echo darwin-arm64;; *) :;; esac; }; npm(){ printf '%s\n' "$*" >> "$HOME/calls"; }; codex(){ :; }; codexhost(){ printf '%s\n' "$*" >> "$HOME/calls"; }; "#;
-    let value = format!("{mocks}{}", script(&r).unwrap());
-    let first = Command::new("sh")
-        .args(["-c", &value])
-        .env_remove("CODEX_HOME")
-        .env("HOME", &root)
-        .output()
-        .unwrap();
-    assert!(first.status.success());
-    let calls = std::fs::read_to_string(root.join("calls")).unwrap();
-    assert_eq!(
-        calls,
-        "cache add @codexhost/cli@1.2.3 --fetch-retries=0 --fetch-timeout=30000\ncache add @codexhost/cli-darwin-arm64@1.2.3 --fetch-retries=0 --fetch-timeout=30000\ninstall -g --prefer-offline @codexhost/cli@1.2.3 @codexhost/cli-darwin-arm64@1.2.3\nremote install --native-host shared\nremote start\n"
-    );
-    let isolated = root.join("isolated");
-    let custom = Command::new("sh")
-        .args(["-c", &value])
-        .env("HOME", &isolated)
-        .env("CODEX_HOME", isolated.join("custom"))
-        .output()
-        .unwrap();
-    assert!(custom.status.success());
-    assert!(
-        std::fs::read_to_string(isolated.join("calls"))
-            .unwrap()
-            .ends_with("remote install\nremote start\n")
-    );
     std::fs::create_dir_all(root.join(".codexhost/remote")).unwrap();
     std::fs::write(root.join(".codexhost/remote/manifest.json"), "{}").unwrap();
-    let second = Command::new("sh")
-        .args(["-c", &value])
-        .env("HOME", &root)
-        .output()
-        .unwrap();
-    assert_eq!(second.status.code(), Some(43));
-    assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), calls);
-    assert!(!root.join(".codexhost/ssh-setup.lock").exists());
-    r.action = "update".into();
-    r.version = Some("1.2.4".into());
-    let update = format!("{mocks}{}", script(&r).unwrap());
-    let updated = Command::new("sh")
-        .args(["-c", &update])
-        .env("HOME", &root)
-        .output()
-        .unwrap();
-    assert!(updated.status.success());
-    let calls = format!(
-        "{calls}cache add @codexhost/cli@1.2.4 --fetch-retries=0 --fetch-timeout=30000\ncache add @codexhost/cli-darwin-arm64@1.2.4 --fetch-retries=0 --fetch-timeout=30000\nremote stop\ninstall -g --prefer-offline @codexhost/cli@1.2.4 @codexhost/cli-darwin-arm64@1.2.4\nremote install\nremote stop\nremote start\n",
-    );
-    assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), calls);
-    assert!(!root.join(".codexhost/ssh-setup.lock").exists());
+    let mut r = request();
+    let mocks = r#"node(){ case "$*" in *manifest.json*) printf '\n';; *) :;; esac; }; codexhost(){ printf '%s\n' "$*" >> "$HOME/calls"; }; "#;
     r.action = "repair".into();
     r.version = None;
     let repair = format!("{mocks}{}", script(&r).unwrap());
@@ -1005,10 +854,9 @@ fn executes_initial_setup_and_refuses_an_existing_installation() {
     assert!(repaired.status.success());
     assert_eq!(
         std::fs::read_to_string(root.join("calls")).unwrap(),
-        format!(
-            "{calls}remote stop\nremote uninstall\nremote install\nremote stop\nremote start\n"
-        )
+        "remote stop\nremote uninstall\nremote install\nremote stop\nremote start\n"
     );
+    assert!(!root.join(".codexhost/ssh-setup.lock").exists());
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1054,19 +902,18 @@ fn node_version_gate_follows_the_npm_engine_range() {
         ),
     );
     let mut r = request();
-    r.action = "install".into();
-    r.version = Some("1.2.3".into());
+    r.action = "restart".into();
     let script = script(&r).unwrap();
-    // Accepted versions pass the gate and stop at the missing npm (56); rejected ones exit 55.
+    // Accepted versions pass the gate and stop at missing manifest (52); rejected ones exit 55.
     for (version, expected) in [
         ("22.18.9", 55),
-        ("22.19.0", 56),
-        ("22.22.1", 56),
+        ("22.19.0", 52),
+        ("22.22.1", 52),
         ("23.0.0", 55),
         ("23.11.1", 55),
-        ("24.0.0", 56),
-        ("25.1.0", 56),
-        ("26.0.0", 56),
+        ("24.0.0", 52),
+        ("25.1.0", 52),
+        ("26.0.0", 52),
         ("20.19.0", 55),
     ] {
         let home = root.join(format!("home-{version}"));

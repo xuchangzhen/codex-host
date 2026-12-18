@@ -727,6 +727,7 @@ export {
   type RemotePeerUpgradePhase,
 } from "./remote-peers-pure.js";
 export {
+  SELF_HOSTED_UPDATE_CHANNEL,
   REMOTE_PEER_USAGE_FORWARDED_METHODS,
   remotePeerIdSchema,
   remotePeerNodeIdSchema,
@@ -780,6 +781,9 @@ export {
   remotePeerCreateWorkspaceParamsSchema,
   remotePeerRenameWorkspaceParamsSchema,
   remotePeerDeleteWorkspaceParamsSchema,
+  remotePeerPinWorkspaceParamsSchema,
+  remotePeerDefaultHarnessParamsSchema,
+  remotePeerDefaultHarnessResultSchema,
   remotePeerWorkspaceMutationResultSchema,
   delegationRemoteHostsParamsSchema,
   delegationRemoteHostOptionSchema,
@@ -880,6 +884,9 @@ export {
   type RemotePeerCreateWorkspaceParams,
   type RemotePeerRenameWorkspaceParams,
   type RemotePeerDeleteWorkspaceParams,
+  type RemotePeerPinWorkspaceParams,
+  type RemotePeerDefaultHarnessParams,
+  type RemotePeerDefaultHarnessResult,
   type RemotePeerWorkspaceMutationResult,
   type DelegationRemoteHostsParams,
   type DelegationRemoteHostOption,

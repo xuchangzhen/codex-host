@@ -399,25 +399,17 @@ describe("PR #2297 sidebar group delegation tree regressions", () => {
       "room-recent:t-member",
     );
 
-    // 3. Recent view click (reset dismissal first to prove Recent also resets it)
-    workspaceHarness.groupStore.dismissReturnBanner("room-recent", "t-member");
-    expect(workspaceHarness.groupStore.store.getSnapshot().dismissedReturnKeys).toContain(
-      "room-recent:t-member",
-    );
+    // 3. Localized fork: while the Groups section is visible, Recent omits group rows to avoid
+    // duplicating them (recentGroupRoomRows returns [] when showGroupsSection is true).
     const recentMember = wsEl.querySelector<HTMLElement>(
       '[data-row-key="recent-group:room-recent:t-member"]',
     );
-    expect(recentMember).not.toBeNull();
-    act(() => recentMember!.click());
-    expect(workspaceHarness.groupStore.store.getSnapshot().returnToGroupRoomId).toBe("room-recent");
-    expect(workspaceHarness.groupStore.store.getSnapshot().dismissedReturnKeys).not.toContain(
-      "room-recent:t-member",
-    );
+    expect(recentMember).toBeNull();
 
     // Alt+Click uses ordinary split open without mutating group return context
     workspaceHarness.groupStore.clearReturnToGroup();
     act(() => {
-      recentMember!.dispatchEvent(
+      sectionMember!.dispatchEvent(
         new MouseEvent("click", { bubbles: true, cancelable: true, altKey: true }),
       );
     });
@@ -508,14 +500,12 @@ describe("PR #2297 sidebar group delegation tree regressions", () => {
     });
     const el = mount(createElement(WorkspaceBrowser, harness.props));
 
-    // Hidden parent + visible child are rendered in the group tree, NOT duplicated in extraMembers (recent:t-visible)
-    expect(el.querySelectorAll('[data-row-key="recent-group:room-mixed:t-hidden"]')).toHaveLength(
-      1,
-    );
-    expect(el.querySelectorAll('[data-row-key="recent-group:room-mixed:t-visible"]')).toHaveLength(
-      1,
-    );
-    expect(el.querySelector('[data-row-key="recent:t-visible"]')).toBeNull();
+    // Hidden parent + visible child are rendered once in the Groups section tree and never
+    // duplicated in Recents (localized fork hides recent group rows while the section shows).
+    expect(el.querySelectorAll('[data-row-key="group:room-mixed:t-hidden"]')).toHaveLength(1);
+    expect(el.querySelectorAll('[data-row-key="group:room-mixed:t-visible"]')).toHaveLength(1);
+    expect(el.querySelectorAll('[data-row-key="recent-group:room-mixed:t-hidden"]')).toHaveLength(0);
+    expect(el.querySelectorAll('[data-row-key="recent-group:room-mixed:t-visible"]')).toHaveLength(0);
 
     // Blank & unloaded local fallback rows are clickable and call jumpToMemberThread
     const blankRow = el.querySelector<HTMLElement>('[data-row-key="group:room-mixed:t-blank"]');

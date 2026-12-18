@@ -171,9 +171,9 @@
   flex-direction: column;
   box-sizing: border-box;
   max-width: calc(100vw - 20px);
-  padding: 5px 4px;
+  padding: 3px;
   border: none;
-  border-radius: 18px;
+  border-radius: 17px;
   corner-shape: round;
   background: var(--orb-glass-bg);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
@@ -223,7 +223,7 @@
 .orbList {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .dock[data-orientation="horizontal"] .orbList {
@@ -324,7 +324,6 @@
 .orbRing {
   position: absolute;
   inset: 0;
-  margin: auto;
   width: 28px;
   height: 28px;
   fill: none;
@@ -335,12 +334,12 @@
 /* Clean neutral glass track — never muddy tinted brown/olive on dark surfaces. */
 .orbRingTrack {
   stroke: var(--orb-track);
-  stroke-width: 1.6;
+  stroke-width: 1.65;
 }
 
 .orbRingArc {
   stroke: var(--orb-item-tone, var(--orb-tone-normal));
-  stroke-width: 1.75;
+  stroke-width: 1.8;
   stroke-linecap: round;
   filter: var(--orb-arc-glow);
   transition: stroke-dasharray 280ms ease;
@@ -400,15 +399,9 @@
   line-height: 16px;
   letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-secondary);
 }
 
-.dock[data-align-x="start"] .orbRow:not([data-dual]) .orbValue {
-  min-width: 0;
-  text-align: left;
-}
-
-/* Ring position identifies the period; color reflects each window's quota state. */
 .orbRow [data-tone="normal"] {
   --orb-item-tone: var(--orb-tone-normal);
 }
@@ -425,7 +418,7 @@
 
 .dock[data-mode="expanded"] .orbRow[data-dual] .orbValueSlot {
   display: grid;
-  grid-template-columns: repeat(2, minmax(52px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 12px;
   flex: 1 1 auto;
   max-width: min(230px, var(--orb-available-readout));
@@ -533,44 +526,8 @@
 /* Keep the visible glass capsule sleek (36px) on touch screens while extending an
    invisible 44px hit target around each row so tapping stays effortless. */
 @media (pointer: coarse) {
-  .orbRow::before {
-    content: "";
-    position: absolute;
-    inset: -4px -8px;
-  }
-
-  .orbRow:first-child::before {
-    top: -8px;
-  }
-
-  .orbRow:last-child::before {
-    bottom: -8px;
-  }
-
-  .dock[data-orientation="horizontal"] .orbRow::before {
-    inset: -8px -3px;
-  }
-
-  .dock[data-orientation="horizontal"] .orbRow:first-child::before {
-    left: -8px;
-  }
-
-  .dock[data-orientation="horizontal"] .orbRow:last-child::before {
-    right: -8px;
-  }
-
-  .overflowRow::before {
-    content: "";
-    position: absolute;
-    inset: -4px -8px -12px;
-  }
-
-  .dock[data-orientation="horizontal"] .overflowRow::before {
-    inset: -8px -10px -8px -4px;
-  }
-
-  .dock[data-mode="expanded"] .orbRow[data-dual] .orbValueSlot {
-    max-width: min(230px, calc(var(--orb-available-readout) - 16px));
+  .dock[data-mode="expanded"] .orbRow {
+    height: 36px;
   }
 }
 

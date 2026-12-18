@@ -138,7 +138,12 @@ export function LegacyPeerUpgradeModal({
         : t("remotePeers.upgrade.legacy.descriptionNoVersion", {
             name: peer.name,
           });
-  const isMac = normalizeHostPlatform(peer.platform) === "darwin";
+  const platform = normalizeHostPlatform(peer.platform);
+  const isMac = platform === "darwin";
+  const isWindows = platform === "win32";
+  const primaryLabel = isWindows
+    ? t("remotePeers.upgrade.legacy.windowsLabel")
+    : t("remotePeers.upgrade.legacy.commandLabel");
 
   return (
     <Modal
@@ -155,11 +160,7 @@ export function LegacyPeerUpgradeModal({
       }
     >
       <div className={css.upgradeGuideBody}>
-        <CopyCommandRow
-          label={t("remotePeers.upgrade.legacy.commandLabel")}
-          command={recommendedCommand}
-          t={t}
-        />
+        <CopyCommandRow label={primaryLabel} command={recommendedCommand} t={t} />
         {fallbackCommand && fallbackCommand !== recommendedCommand && (
           <CopyCommandRow
             label={t("remotePeers.upgrade.legacy.npmLabel")}
@@ -169,6 +170,9 @@ export function LegacyPeerUpgradeModal({
         )}
         {isMac && (
           <p className={css.upgradeGuideHint}>{t("remotePeers.upgrade.legacy.macosHint")}</p>
+        )}
+        {isWindows && (
+          <p className={css.upgradeGuideHint}>{t("remotePeers.upgrade.legacy.windowsHint")}</p>
         )}
       </div>
     </Modal>

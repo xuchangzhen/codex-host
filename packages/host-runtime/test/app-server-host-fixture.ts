@@ -278,6 +278,7 @@ export function createFixture(
     sharedThreads?: SharedThreadBridge;
     sharedExternalStoreOwner?: AppServerHostOptions["sharedExternalStoreOwner"];
     remoteControlGroupRooms?: AppServerHostOptions["remoteControlGroupRooms"];
+    remoteGroupMemberBridge?: AppServerHostOptions["remoteGroupMemberBridge"];
     sharedDelegation?: DelegationControlRegistration;
     externalOnly?: boolean;
     sharedHarnessEnablement?: AppServerHostOptions["sharedHarnessEnablement"];
@@ -350,6 +351,9 @@ export function createFixture(
     ...(options.sharedThreads ? { sharedThreads: options.sharedThreads } : {}),
     ...(options.sharedExternalStoreOwner
       ? { sharedExternalStoreOwner: options.sharedExternalStoreOwner }
+      : {}),
+    ...(options.remoteGroupMemberBridge
+      ? { remoteGroupMemberBridge: options.remoteGroupMemberBridge }
       : {}),
     ...(options.remoteControlGroupRooms
       ? { remoteControlGroupRooms: options.remoteControlGroupRooms }
