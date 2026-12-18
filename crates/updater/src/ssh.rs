@@ -343,7 +343,7 @@ fi
                 ""
             };
             let package_remove = if request.uninstall_package {
-                r#"if [ -f "$HOME/.local/bin/codexhost" ] && grep -q 'codexhost self-hosted wrapper' "$HOME/.local/bin/codexhost" 2>/dev/null; then rm -f "$HOME/.local/bin/codexhost" || exit 60; rm -rf "$HOME/.local/share/codexhost" "$HOME/Applications/codexhost.app" || exit 60; else npm uninstall --global @codexhost/cli >/dev/null 2>&1 || exit 60; [ ! -e "$NPM_ROOT/@codexhost/cli/package.json" ] || exit 60; fi;"
+                r#"if [ -f "$HOME/.local/bin/codexhost" ] && grep -q 'codexhost self-hosted wrapper' "$HOME/.local/bin/codexhost" 2>/dev/null; then rm -f "$HOME/.local/bin/codexhost" || exit 60; rm -rf "$HOME/.local/share/codexhost" "$HOME/Applications/codexhost.app" || exit 60; else npm uninstall --global @codexhost/cli >/dev/null 2>&1 || exit 60; [ ! -e "$NPM_ROOT/@codexhost/cli/package.json" ] || exit 60; fi;"#
             } else {
                 ""
             };
