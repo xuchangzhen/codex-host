@@ -122,6 +122,13 @@ node -e 'const [major, minor] = process.versions.node.split(".").map(Number); pr
             } else {
                 String::new()
             };
+            let remote_install = if action == "update" {
+                "ch_codexhost remote install >/dev/null 2>&1 || exit 47".to_owned()
+            } else {
+                r#"set -- remote install
+case "${CODEX_HOME:-}" in ""|"$HOME/.codex") set -- "$@" --native-host shared ;; esac
+ch_codexhost "$@" >/dev/null 2>&1 || exit 47"#.to_owned()
+            };
             let template = r#"__CLI_FN____NODE__set -e; __LOCK__
 __GUARD__
 __CODEX_CHECK__CH_VERSION='__VERSION__'
@@ -147,6 +154,8 @@ CH_SHA=$(node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(proc
 curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "https://github.com/__REPO__/releases/download/${CH_TAG}/${CH_ASSET}" -o "$CH_TMP/${CH_ASSET}" 2>/dev/null || { CH_ERR=$?; [ "$CH_ERR" = 28 ] && exit 63; [ "$CH_ERR" = 22 ] && exit 62; exit 53; }
 if command -v sha256sum >/dev/null 2>&1; then CH_ACTUAL=$(sha256sum "$CH_TMP/${CH_ASSET}" | awk '{print tolower($1)}'); else CH_ACTUAL=$(shasum -a 256 "$CH_TMP/${CH_ASSET}" | awk '{print tolower($1)}'); fi
 [ "$CH_ACTUAL" = "$CH_SHA" ] || exit 53
+CH_STAGE=""
+CH_BACKUP=""
 if [ "$CH_OS" = linux ]; then
   CH_ROOT="$HOME/.local/share/codexhost"
   CH_PARENT=$(dirname "$CH_ROOT")
@@ -162,7 +171,8 @@ if [ "$CH_OS" = linux ]; then
   __STOP_BEFORE__
   if [ -e "$CH_ROOT" ]; then rm -rf "$CH_BACKUP"; mv "$CH_ROOT" "$CH_BACKUP" || exit 46; fi
   if ! mv "$CH_SRC" "$CH_ROOT"; then if [ -e "$CH_BACKUP" ]; then mv "$CH_BACKUP" "$CH_ROOT" || true; fi; exit 46; fi
-  rm -rf "$CH_BACKUP" "$CH_STAGE"
+  rm -rf "$CH_STAGE"
+  CH_STAGE=""
 else
   mkdir -p "$CH_TMP/mount"
   /usr/bin/hdiutil attach "$CH_TMP/${CH_ASSET}" -nobrowse -readonly -mountpoint "$CH_TMP/mount" -quiet || exit 46
@@ -179,32 +189,77 @@ else
   __STOP_BEFORE__
   if [ -e "$CH_APP" ]; then rm -rf "$CH_BACKUP"; mv "$CH_APP" "$CH_BACKUP" || exit 46; fi
   if ! mv "$CH_TMP/app" "$CH_APP"; then if [ -e "$CH_BACKUP" ]; then mv "$CH_BACKUP" "$CH_APP" || true; fi; exit 46; fi
-  rm -rf "$CH_BACKUP"
+  CH_STAGE=""
 fi
-cat > "$HOME/.local/bin/codexhost" <<'CODEXHOST_WRAPPER'
+CH_WRAP="$HOME/.local/bin/.codexhost-wrapper-$$"
+cat > "$CH_WRAP" <<'CODEXHOST_WRAPPER'
 #!/bin/sh
 # codexhost self-hosted wrapper
 ROOT="$HOME/.local/share/codexhost"
-if [ ! -f "$ROOT/app/host-runtime.mjs" ] && [ -f "$HOME/Applications/codexhost.app/Contents/Resources/app/host-runtime.mjs" ]; then
-  ROOT="$HOME/Applications/codexhost.app/Contents/Resources"
+MACOS_APP="$HOME/Applications/codexhost.app"
+MACOS_RES="$MACOS_APP/Contents/Resources"
+MACOS_BIN="$MACOS_APP/Contents/MacOS/codexhost"
+if [ ! -f "$ROOT/app/host-runtime.mjs" ] && [ -f "$MACOS_RES/app/host-runtime.mjs" ]; then
+  ROOT="$MACOS_RES"
 fi
+run_macos_brokers() {
+  CH_BROKER_CMD="$1"
+  CH_BROKER_FAIL=0
+  for CH_HARNESS in claude-code antigravity codebuddy workbuddy workbuddy-cn cursor-cli; do
+    if [ "$CH_HARNESS" = claude-code ]; then
+      CH_BROKER_ARGS=""
+    else
+      CH_BROKER_ARGS="--harness $CH_HARNESS"
+    fi
+    if [ "$CH_BROKER_CMD" = status ]; then
+      # Keep remote status JSON stdout clean; broker status belongs on stderr.
+      # shellcheck disable=SC2086
+      "$MACOS_BIN" broker "$CH_BROKER_CMD" $CH_BROKER_ARGS --node "$ROOT/runtime/node" --host-runtime "$ROOT/app/host-runtime.mjs" 1>&2
+    else
+      # shellcheck disable=SC2086
+      "$MACOS_BIN" broker "$CH_BROKER_CMD" $CH_BROKER_ARGS --node "$ROOT/runtime/node" --host-runtime "$ROOT/app/host-runtime.mjs"
+    fi
+    CH_BROKER_STATUS=$?
+    if [ "$CH_BROKER_STATUS" -ne 0 ] && [ "$CH_BROKER_FAIL" -eq 0 ]; then CH_BROKER_FAIL="$CH_BROKER_STATUS"; fi
+  done
+  return "$CH_BROKER_FAIL"
+}
 case "$1" in
   remote)
     shift
-    exec "$ROOT/runtime/node" "$ROOT/app/host-runtime.mjs" --codexhost-remote "$@" --node "$ROOT/runtime/node" --shim "$ROOT/libexec/codexhost-shim" --host-runtime "$ROOT/app/host-runtime.mjs"
+    [ "$#" -gt 0 ] || set -- help
+    CH_REMOTE_ACTION="$1"
+    "$ROOT/runtime/node" "$ROOT/app/host-runtime.mjs" --codexhost-remote "$@" --node "$ROOT/runtime/node" --shim "$ROOT/libexec/codexhost-shim" --host-runtime "$ROOT/app/host-runtime.mjs"
+    CH_REMOTE_STATUS=$?
+    if [ "$CH_REMOTE_STATUS" -eq 0 ] && [ -x "$MACOS_BIN" ] && [ "$ROOT" = "$MACOS_RES" ]; then
+      case "$CH_REMOTE_ACTION" in
+        install|status|uninstall|stop) run_macos_brokers "$CH_REMOTE_ACTION" || exit $? ;;
+      esac
+    fi
+    exit "$CH_REMOTE_STATUS"
+    ;;
+  broker)
+    shift
+    if [ -x "$MACOS_BIN" ] && [ "$ROOT" = "$MACOS_RES" ]; then
+      exec "$MACOS_BIN" broker "$@" --node "$ROOT/runtime/node" --host-runtime "$ROOT/app/host-runtime.mjs"
+    fi
+    if [ -x "$ROOT/bin/codexhost" ]; then exec "$ROOT/bin/codexhost" broker "$@" --node "$ROOT/runtime/node" --host-runtime "$ROOT/app/host-runtime.mjs"; fi
+    echo "codexhost: installation is incomplete" >&2
+    exit 1
     ;;
   *)
     if [ -x "$ROOT/bin/codexhost" ]; then exec "$ROOT/bin/codexhost" "$@"; fi
-    if [ -x "$HOME/Applications/codexhost.app/Contents/MacOS/codexhost" ]; then exec "$HOME/Applications/codexhost.app/Contents/MacOS/codexhost" "$@"; fi
+    if [ -x "$MACOS_BIN" ]; then exec "$MACOS_BIN" "$@"; fi
     echo "codexhost: installation is incomplete" >&2
     exit 1
     ;;
 esac
 CODEXHOST_WRAPPER
-chmod +x "$HOME/.local/bin/codexhost"
-set -- remote install
-case "${CODEX_HOME:-}" in ""|"$HOME/.codex") set -- "$@" --native-host shared ;; esac
-ch_codexhost "$@" >/dev/null 2>&1 || exit 47
+chmod +x "$CH_WRAP" || { rm -f "$CH_WRAP"; exit 46; }
+if [ -L "$HOME/.local/bin/codexhost" ]; then rm -f "$HOME/.local/bin/codexhost" || { rm -f "$CH_WRAP"; exit 46; }; fi
+mv -f "$CH_WRAP" "$HOME/.local/bin/codexhost" || { rm -f "$CH_WRAP"; exit 46; }
+rm -rf "$CH_STAGE" "$CH_BACKUP"
+__REMOTE_INSTALL__
 __POST_INSTALL__
 ch_codexhost remote start >/dev/null 2>&1 || __STARTED__ || exit 48
 printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#;
@@ -217,6 +272,7 @@ printf '\n__CODEXHOST_SSH_STATE__=installed\n'"#;
                 .replace("__VERSION__", version)
                 .replace("__REPO__", "xuchangzhen/codex-host")
                 .replace("__STOP_BEFORE__", stop_before)
+                .replace("__REMOTE_INSTALL__", &remote_install)
                 .replace("__POST_INSTALL__", &post_install)
                 .replace("__STARTED__", &started))
         }

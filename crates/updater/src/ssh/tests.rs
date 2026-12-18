@@ -768,8 +768,17 @@ fn install_and_update_use_self_hosted_release_source_without_upstream_npm() {
         assert!(script.contains("release-manifest.json"), "{action}");
         assert!(script.contains("CH_VERSION='1.2.3'"), "{action}");
         assert!(script.contains("codexhost self-hosted wrapper"), "{action}");
+        assert!(script.contains("[ -L \"$HOME/.local/bin/codexhost\" ]"), "{action}");
+        assert!(script.contains("mv -f \"$CH_WRAP\" \"$HOME/.local/bin/codexhost\""), "{action}");
+        assert!(script.contains("run_macos_brokers"), "{action}");
+        assert!(script.contains("claude-code antigravity codebuddy workbuddy workbuddy-cn cursor-cli"), "{action}");
         assert!(!script.contains("@codexhost/cli"), "{action}");
         assert!(!script.contains("npm install"), "{action}");
+        if action == "update" {
+            assert!(!script.contains("--native-host shared"), "{action}");
+        } else {
+            assert!(script.contains("--native-host shared"), "{action}");
+        }
         let syntax = Command::new("/bin/sh")
             .args(["-n", "-c", &script])
             .output()
@@ -941,6 +950,324 @@ fn node_version_gate_follows_the_npm_engine_range() {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(expected), "Node.js {version}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn self_hosted_install_update_preserve_linux_symlink_and_update_host_config() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "codexhost-ssh-selfhosted-{}-{unique}",
+        std::process::id()
+    ));
+    let home = root.join("home");
+    let bin = root.join("bin");
+    let archive_parent = root.join("archive");
+    let archive = root.join("codexhost-1.2.3-linux-x64.tar.gz");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&archive_parent).unwrap();
+
+    // Simulate an existing official Linux install whose CLI is a symlink into the
+    // installation directory.
+    let old_root = home.join(".local/share/codexhost");
+    std::fs::create_dir_all(old_root.join("bin")).unwrap();
+    executable(
+        &old_root.join("bin/codexhost"),
+        "#!/bin/sh\nprintf '%s\\n' \"new-launcher $*\" >> \"$HOME/launcher_calls\"\n",
+    );
+    std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+    let cli = home.join(".local/bin/codexhost");
+    std::os::unix::fs::symlink(old_root.join("bin/codexhost"), &cli).unwrap();
+
+    let archive_root = archive_parent.join("codexhost-1.2.3-linux-x64");
+    for directory in ["bin", "app", "runtime", "libexec"] {
+        std::fs::create_dir_all(archive_root.join(directory)).unwrap();
+    }
+    executable(
+        &archive_root.join("bin/codexhost"),
+        "#!/bin/sh\nprintf '%s\\n' \"new-launcher $*\" >> \"$HOME/launcher_calls\"\n",
+    );
+    std::fs::write(archive_root.join("app/host-runtime.mjs"), "// runtime\n").unwrap();
+    executable(
+        &archive_root.join("runtime/node"),
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/remote_calls"
+if [ "$3" = status ]; then printf '%s\n' '{"protocol":"codexhost"}'; fi
+exit 0
+"#,
+    );
+    executable(
+        &archive_root.join("libexec/codexhost-shim"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let tar = Command::new("tar")
+        .args([
+            "-czf",
+            archive.to_str().unwrap(),
+            "-C",
+            archive_parent.to_str().unwrap(),
+            "codexhost-1.2.3-linux-x64",
+        ])
+        .status()
+        .unwrap();
+    assert!(tar.success());
+
+    executable(
+        &bin.join("node"),
+        r#"#!/bin/sh
+case "$*" in
+  *release-manifest.json*) printf '%s' "$FAKE_SHA" ;;
+  *) exit 0 ;;
+esac
+"#,
+    );
+    executable(
+        &bin.join("curl"),
+        r#"#!/bin/sh
+url=""; dest=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) dest="$2"; shift 2 ;;
+    http*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+case "$url" in
+  *release-manifest.json)
+    printf '{"assets":[{"name":"codexhost-1.2.3-linux-x64.tar.gz","sha256":"%s"}]}' "$FAKE_SHA" > "$dest"
+    ;;
+  *codexhost-1.2.3-linux-x64.tar.gz) cp "$FAKE_ARCHIVE" "$dest" ;;
+  *) exit 22 ;;
+esac
+"#,
+    );
+    executable(&bin.join("sha256sum"), "#!/bin/sh\nprintf '%s  %s\\n' \"$FAKE_SHA\" \"$1\"\n");
+    executable(&bin.join("uname"), "#!/bin/sh\ncase \"$1\" in -m) echo x86_64 ;; *) echo Linux ;; esac\n");
+    executable(&bin.join("codex"), "#!/bin/sh\nexit 0\n");
+    executable(&bin.join("codexhost"), "#!/bin/sh\nexit 0\n");
+
+    let sha = "a".repeat(64);
+    let run = |action: &str| {
+        let mut r = request();
+        r.action = action.into();
+        r.version = Some("1.2.3".into());
+        Command::new("/bin/sh")
+            .args(["-c", &script(&r).unwrap()])
+            .env_clear()
+            .env("HOME", &home)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", bin.display()),
+            )
+            .env("FAKE_ARCHIVE", &archive)
+            .env("FAKE_SHA", &sha)
+            .output()
+            .unwrap()
+    };
+
+    let installed = run("install");
+    assert!(
+        installed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    assert!(!std::fs::symlink_metadata(&cli).unwrap().file_type().is_symlink());
+    assert!(
+        std::fs::read_to_string(&cli)
+            .unwrap()
+            .contains("codexhost self-hosted wrapper")
+    );
+    assert!(
+        std::fs::read_to_string(old_root.join("bin/codexhost"))
+            .unwrap()
+            .contains("new-launcher")
+    );
+    let installed_calls = std::fs::read_to_string(home.join("remote_calls")).unwrap();
+    assert!(
+        installed_calls
+            .lines()
+            .any(|line| line.contains("--codexhost-remote install --native-host shared")),
+        "{installed_calls}"
+    );
+
+    // Official installs provide a symlink into the install directory. Updating
+    // must replace the link with the wrapper without overwriting the new launcher.
+    std::fs::remove_file(&cli).unwrap();
+    std::os::unix::fs::symlink(old_root.join("bin/codexhost"), &cli).unwrap();
+    std::fs::create_dir_all(home.join(".codexhost/remote")).unwrap();
+    std::fs::write(home.join(".codexhost/remote/manifest.json"), "{}").unwrap();
+    std::fs::remove_file(home.join("remote_calls")).unwrap();
+    let updated = run("update");
+    assert!(
+        updated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&updated.stderr)
+    );
+    assert!(!std::fs::symlink_metadata(&cli).unwrap().file_type().is_symlink());
+    assert!(
+        std::fs::read_to_string(&cli)
+            .unwrap()
+            .contains("codexhost self-hosted wrapper")
+    );
+    assert!(
+        std::fs::read_to_string(old_root.join("bin/codexhost"))
+            .unwrap()
+            .contains("new-launcher")
+    );
+    let updated_calls = std::fs::read_to_string(home.join("remote_calls")).unwrap();
+    assert!(
+        !updated_calls.contains("--native-host shared"),
+        "{updated_calls}"
+    );
+    assert!(
+        updated_calls
+            .lines()
+            .any(|line| line.contains("--codexhost-remote install --node")),
+        "{updated_calls}"
+    );
+    assert!(
+        updated_calls
+            .lines()
+            .any(|line| line.contains("--codexhost-remote stop")),
+        "{updated_calls}"
+    );
+    assert!(
+        updated_calls
+            .lines()
+            .any(|line| line.contains("--codexhost-remote start")),
+        "{updated_calls}"
+    );
+    let wrapper_output = Command::new(&cli)
+        .arg("version-check")
+        .env("HOME", &home)
+        .output()
+        .unwrap();
+    assert!(wrapper_output.status.success());
+    assert!(
+        std::fs::read_to_string(home.join("launcher_calls"))
+            .unwrap()
+            .contains("new-launcher version-check")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn self_hosted_wrapper_runs_macos_harness_brokers_and_keeps_remote_status_clean() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "codexhost-ssh-macbroker-{}-{unique}",
+        std::process::id()
+    ));
+    let home = root.join("home");
+    let mut r = request();
+    r.action = "install".into();
+    r.version = Some("1.2.3".into());
+    let generated = script(&r).unwrap();
+    let wrapper = generated
+        .split("<<'CODEXHOST_WRAPPER'\n")
+        .nth(1)
+        .unwrap()
+        .split("\nCODEXHOST_WRAPPER\n")
+        .next()
+        .unwrap();
+    let wrapper_path = home.join(".local/bin/codexhost");
+    std::fs::create_dir_all(wrapper_path.parent().unwrap()).unwrap();
+    executable(&wrapper_path, wrapper);
+
+    let resources = home.join("Applications/codexhost.app/Contents/Resources");
+    std::fs::create_dir_all(resources.join("app")).unwrap();
+    std::fs::create_dir_all(resources.join("runtime")).unwrap();
+    std::fs::create_dir_all(resources.join("libexec")).unwrap();
+    std::fs::write(resources.join("app/host-runtime.mjs"), "// runtime\n").unwrap();
+    executable(
+        &resources.join("runtime/node"),
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/remote_calls"
+if [ "$3" = status ]; then printf '%s\n' '{"protocol":"codexhost"}'; fi
+exit 0
+"#,
+    );
+    executable(
+        &resources.join("libexec/codexhost-shim"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    let mac_bin = home.join("Applications/codexhost.app/Contents/MacOS/codexhost");
+    std::fs::create_dir_all(mac_bin.parent().unwrap()).unwrap();
+    executable(
+        &mac_bin,
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/broker_calls"
+if [ "$2" = status ]; then echo "broker $2 for $*"; fi
+exit 0
+"#,
+    );
+
+    let run = |action: &str| {
+        Command::new(&wrapper_path)
+            .args(["remote", action])
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap()
+    };
+    for action in ["install", "uninstall", "stop"] {
+        let output = run(action);
+        assert!(
+            output.status.success(),
+            "{action}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let status = run("status");
+    assert!(status.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&status.stdout),
+        "{\"protocol\":\"codexhost\"}\n"
+    );
+    assert!(String::from_utf8_lossy(&status.stderr).contains("broker status for"));
+
+    let calls = std::fs::read_to_string(home.join("broker_calls")).unwrap();
+    let node = resources.join("runtime/node");
+    let runtime = resources.join("app/host-runtime.mjs");
+    for action in ["install", "status", "uninstall", "stop"] {
+        let lines: Vec<_> = calls
+            .lines()
+            .filter(|line| line.starts_with(&format!("broker {action} ")))
+            .collect();
+        assert_eq!(lines.len(), 6, "{action}: {calls}");
+        assert_eq!(
+            lines.iter().filter(|line| !line.contains("--harness")).count(),
+            1,
+            "{action}: {calls}"
+        );
+        for line in lines {
+            assert!(
+                line.contains(&format!("--node {}", node.display())),
+                "{line}"
+            );
+            assert!(
+                line.contains(&format!("--host-runtime {}", runtime.display())),
+                "{line}"
+            );
+        }
+        for harness in ["antigravity", "codebuddy", "workbuddy", "workbuddy-cn", "cursor-cli"] {
+            assert!(
+                calls.lines().any(|line| {
+                    line.starts_with(&format!("broker {action} "))
+                        && line.contains(&format!("--harness {harness} "))
+                }),
+                "{action}: missing {harness}"
+            );
+        }
     }
     std::fs::remove_dir_all(root).unwrap();
 }
