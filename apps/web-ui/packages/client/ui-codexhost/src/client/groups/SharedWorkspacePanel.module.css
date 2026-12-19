@@ -309,6 +309,11 @@
   min-width: 0;
 }
 
+.browseActionRow > :not(:first-child) {
+  flex: none;
+  white-space: nowrap;
+}
+
 .sharedMemberBanner {
   display: flex;
   align-items: center;

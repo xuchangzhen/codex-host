@@ -10,7 +10,11 @@ import { resolveRemotePeerColor } from "@codexhost/shared-contracts";
 import type { DirectoryListing } from "@deepseek-ai/dsh-api-remotes/client";
 import type { WorkspaceView } from "@deepseek-ai/dsh-api-workspace-controller/client";
 import type { TranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
-import { Button, SelectField } from "@deepseek-ai/dsh-client-ui-primitives";
+import {
+  Button,
+  SelectField,
+  useLocalHostDisplayLabel,
+} from "@deepseek-ai/dsh-client-ui-primitives";
 import { workspaceTitleOf } from "@deepseek-ai/dsh-util-workspace-path";
 import { remotePeersApi } from "../api.ts";
 import {
@@ -70,12 +74,13 @@ export function SharedWorkspacePanel({
   const [justSaved, setJustSaved] = useState(false);
   const [checkStatusByKey, setCheckStatusByKey] = useState<Record<string, PathCheckStatus>>({});
 
+  const localHostLabel = useLocalHostDisplayLabel(t("host.local"));
   const allHosts = useMemo(
     () => [
       {
         hostKey: LOCAL_WORKSPACE_HOST_KEY,
         peerId: undefined as string | undefined,
-        displayName: t("host.local"),
+        displayName: localHostLabel,
         color: undefined as string | undefined,
         online: true,
       },
@@ -87,7 +92,7 @@ export function SharedWorkspacePanel({
         online: peer.online,
       })),
     ],
-    [remotePeers, t],
+    [localHostLabel, remotePeers],
   );
 
   const primaryPath = (pathsByHost[primaryHostKey] ?? "").trim();

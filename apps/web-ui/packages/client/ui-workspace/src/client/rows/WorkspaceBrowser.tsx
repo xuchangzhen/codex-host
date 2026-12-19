@@ -2092,7 +2092,7 @@ function SessionTree({
           rowKey: `section:${GROUPS_SECTION_KEY}`,
           roomIds: projectGroupRooms.unassigned.map((room) => room.roomId),
           showHost: !singleRemoteHostScoped,
-          allowCreate: !singleRemoteHostScoped,
+          allowCreate: true,
           scopedRemoteHostIds,
           renderGroupBranch: (roomId, renderHeader) => {
             const groupKey = `group:${roomId}`;
@@ -2849,7 +2849,7 @@ function FlatList({
           rowKey: `section:${GROUPS_SECTION_KEY}`,
           roomIds: recentGroupRooms.map((room) => room.roomId),
           showHost: !singleRemoteHostScoped,
-          allowCreate: !singleRemoteHostScoped,
+          allowCreate: true,
           scopedRemoteHostIds,
           renderGroupBranch: (roomId, renderHeader) => {
             const groupKey = `group:${roomId}`;
@@ -3968,7 +3968,20 @@ function WorkspaceBrowserContent({
     const selectedHost = effectiveHostScopeFilter.selectedHost;
     return groupRooms.filter((room) => {
       const hostKey = room.remote?.hostId ?? "local";
-      if (selectedHost !== "all" && selectedHost !== hostKey) return false;
+      const hasMemberOnHost = (targetHost: string): boolean =>
+        room.members?.some((member) => (member.remote?.hostId ?? "local") === targetHost) ?? false;
+      if (selectedHost !== "all") {
+        if (selectedHost === "local") {
+          if (hostKey !== "local" && !hasMemberOnHost("local")) return false;
+          return localPaginationInScope;
+        }
+        if (hostKey !== selectedHost && !hasMemberOnHost(selectedHost)) return false;
+        const hostScope = effectiveHostScopeFilter.perHost[selectedHost];
+        if (hostScope?.mode === "selected") {
+          return scopedWorkspaces.some((workspace) => workspace.remote?.hostId === selectedHost);
+        }
+        return true;
+      }
       if (hostKey === "local") return localPaginationInScope;
       const hostScope = effectiveHostScopeFilter.perHost[hostKey];
       if (hostScope?.mode === "selected") {
@@ -4005,9 +4018,11 @@ function WorkspaceBrowserContent({
     }
     return [...visibleRemoteHosts];
   }, [hasRemote, hostScopeFiltered, effectiveHostScopeFilter, orderedWorkspaces, scopedWorkspaces]);
-  const showGroupsSection = singleRemoteHostScoped
-    ? scopedGroupRooms.length > 0 || groupListStatus.loading
-    : localPaginationInScope || scopedGroupRooms.length > 0 || groupListStatus.loading;
+  const showGroupsSection =
+    singleRemoteHostScoped ||
+    localPaginationInScope ||
+    scopedGroupRooms.length > 0 ||
+    groupListStatus.loading;
   const scopedSessionIds = useMemo<ReadonlySet<SessionId> | null>(() => {
     if (!hostScopeFiltered) return null;
     return new Set(

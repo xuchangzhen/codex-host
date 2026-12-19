@@ -13,6 +13,7 @@ import type {
   GroupMember,
   GroupRoom,
 } from "@codexhost/shared-contracts";
+import type { DirectoryListing } from "@deepseek-ai/dsh-api-remotes/client";
 import type { SessionListState } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type {
@@ -59,6 +60,9 @@ export interface GroupOverlaysFace {
     | undefined;
   readonly loadSessionSummary?: ((sessionId: SessionId) => Promise<void>) | undefined;
   readonly loadMoreSessions?: (() => Promise<void>) | undefined;
+  readonly listLocalDirectory?:
+    ((path?: string, signal?: AbortSignal) => Promise<DirectoryListing>) | undefined;
+  readonly createLocalDirectory?: ((path: string, name: string) => Promise<string>) | undefined;
   readonly startGroupConversationInWorkspace?:
     ((roomId: string, workspaceId: WorkspaceId | null) => void) | undefined;
   readonly registerWorkspaceForGroup?: ((room: GroupRoom) => Promise<WorkspaceId>) | undefined;
@@ -74,6 +78,8 @@ export function GroupOverlays({
   searchSessions,
   loadSessionSummary,
   loadMoreSessions,
+  listLocalDirectory,
+  createLocalDirectory,
   startGroupConversationInWorkspace,
   registerWorkspaceForGroup,
   t,
@@ -263,6 +269,8 @@ export function GroupOverlays({
         searchSessions={searchSessions}
         loadSessionSummary={loadSessionSummary}
         loadMoreSessions={loadMoreSessions}
+        listLocalDirectory={listLocalDirectory}
+        createLocalDirectory={createLocalDirectory}
         onCreateRoom={(input) => groupStore.createRoom(input)}
         onClose={() => groupStore.closeCreateModal()}
         t={t}
@@ -291,6 +299,8 @@ export function GroupOverlays({
         searchSessions={searchSessions}
         loadSessionSummary={loadSessionSummary}
         loadMoreSessions={loadMoreSessions}
+        listLocalDirectory={listLocalDirectory}
+        createLocalDirectory={createLocalDirectory}
         onAddMembers={handleOverlayAddMembers}
         onClose={() => groupStore.closeAddMemberModal()}
         t={t}

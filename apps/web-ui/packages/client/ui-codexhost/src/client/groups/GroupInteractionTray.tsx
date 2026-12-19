@@ -13,6 +13,7 @@ import type { TranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
 import {
   Button,
   IconWarningOutlineRegular,
+  useLocalHostDisplayLabel,
   type ApprovalCardLabels,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { RoleHarnessIcon } from "../roles/RoleHarnessIcon.tsx";
@@ -77,6 +78,7 @@ function MemberInteractionCard({
       ? (pending as { key: string }).key
       : `${item.member.memberId}:${item.kind}`;
 
+  const localHostLabel = useLocalHostDisplayLabel(t("host.local"));
   const renderMemberHeader = (): ReactNode => (
     <div className={css.cardHeader}>
       <div className={css.cardIdentity}>
@@ -99,7 +101,7 @@ function MemberInteractionCard({
               <span className={css.hostPillName}>{host.displayName}</span>
             </span>
           ) : (
-            <span className={css.localHostPill}>{t("host.local")}</span>
+            <span className={css.localHostPill}>{localHostLabel}</span>
           ))}
         <span className={css.kindTag}>{t(`needsYou.${item.kind}`)}</span>
       </div>

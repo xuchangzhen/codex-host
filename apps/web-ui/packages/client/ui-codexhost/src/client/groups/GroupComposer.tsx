@@ -36,6 +36,7 @@ import {
   Menu,
   ResponseAnnotationTray,
   Tooltip,
+  useLocalHostDisplayLabel,
   type MenuEntry,
   type ResponseAnnotationTrayItem,
 } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -1062,6 +1063,7 @@ export const GroupComposer = memo(function GroupComposer({
       : undefined;
   const replyMenuMembers =
     pinnedMember?.status === "muted" ? [...activeMembers, pinnedMember] : activeMembers;
+  const localHostLabel = useLocalHostDisplayLabel(t("host.local"));
   const replyMenuItems: MenuEntry[] = [
     ...(replyMenuMembers.length > 0
       ? [
@@ -1072,7 +1074,7 @@ export const GroupComposer = memo(function GroupComposer({
           },
           ...replyMenuMembers.map((member) => {
             const memberHost = resolveMemberHost(member, room, workspacesSnapshot, peersByHostId);
-            const memberHostLabel = memberHost.isRemote ? memberHost.displayName : t("host.local");
+            const memberHostLabel = memberHost.isRemote ? memberHost.displayName : localHostLabel;
             return {
               id: `member:${member.memberId}`,
               label: (
@@ -1291,7 +1293,7 @@ export const GroupComposer = memo(function GroupComposer({
                 );
                 const memberHostLabel = memberHost.isRemote
                   ? memberHost.displayName
-                  : t("host.local");
+                  : localHostLabel;
                 const memberOffline = memberHost.isRemote && !memberHost.online;
                 return (
                   <button

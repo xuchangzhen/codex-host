@@ -1757,6 +1757,11 @@
   min-width: 0;
 }
 
+.remoteWorkspaceBar > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .hostOfflineBanner {
   display: flex;
   align-items: center;

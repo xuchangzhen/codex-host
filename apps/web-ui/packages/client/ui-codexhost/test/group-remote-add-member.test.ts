@@ -478,4 +478,120 @@ describe("remote group chat add-member flow", () => {
     expect(Object.keys(snap.snapshots).sort()).toEqual(["m-1", "m-2"]);
     expect(groupsApi.loadModelCatalog).toBeTypeOf("function");
   });
+
+  it("opens full cross-host creation modal with pre-selected host when initialHostId is provided", async () => {
+    const remoteCatalog: ModelCatalog = {
+      groups: [
+        {
+          id: "codex",
+          name: "Codex",
+          models: [{ id: "gpt-5.4", label: "GPT-5.4" }],
+        },
+      ],
+    };
+    const remoteRoles: AgentRole[] = [
+      {
+        slug: "remote-reviewer",
+        name: "Remote Reviewer",
+        description: "Reviews on Dev Box",
+        avatar: "builtin:otter",
+        accentColor: "blue",
+        harnessId: "codex",
+        instructions: "Review code",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      },
+    ];
+    setGroupRpcTransport(async (method, args) => {
+      if (method === "session/modelCatalog") return remoteCatalog;
+      if (method === "roles/list") {
+        return {
+          roles: (args as { hostId?: string }).hostId === REMOTE_HOST_ID ? remoteRoles : [],
+        };
+      }
+      if (method === "codexhost/groups/inspectCwd") {
+        return {
+          isGitRepo: true,
+          hasCommits: true,
+          hasHeadCommit: true,
+          autoInitGitSupported: true,
+        };
+      }
+      return {};
+    });
+
+    const rolesStore = createSnapshotStore<RolesPageStoreState>({
+      phase: "ready",
+      roles: [],
+    });
+    const harnessCatalog = createSnapshotStore<RolesPageCatalogState>({
+      phase: "ready",
+      catalog: remoteCatalog,
+    });
+    const workspacesList = createSnapshotStore<WorkspaceSnapshot>({
+      phase: "ready",
+      items: [
+        {
+          workspaceId: "ws-local" as WorkspaceId,
+          title: "Local Repo",
+          path: "/local/repo",
+          sessionIds: [],
+          pinned: false,
+        },
+        {
+          workspaceId: "ws-remote" as WorkspaceId,
+          title: "Remote App",
+          path: "/remote/app",
+          sessionIds: [],
+          pinned: false,
+          remote: {
+            hostId: REMOTE_HOST_ID,
+            displayName: "Dev Box",
+            state: "connected",
+            color: "blue",
+          },
+        },
+      ],
+      archivedSessionIds: [],
+    });
+    const sessionsList = createSnapshotStore<SessionListState>({
+      phase: "ready",
+      ids: [],
+      byId: {},
+      hasMore: false,
+      loadingMore: false,
+    });
+    const onCreateRoom = vi.fn(async () => undefined);
+
+    await act(async () => {
+      root.render(
+        createElement(GroupEditorModal, {
+          open: true,
+          mode: "create",
+          initialHostId: REMOTE_HOST_ID,
+          initialDefaultCwd: "/remote/app",
+          rolesStore,
+          loadRoles: async () => [],
+          harnessCatalog,
+          workspacesList,
+          sessionsList,
+          onCreateRoom,
+          onClose: () => undefined,
+          t,
+        }),
+      );
+    });
+    await flushMicrotasks();
+
+    // Full cross-host controls must be visible: workspace mode toggle + host switcher bar.
+    expect(document.body.querySelector("[data-group-workspace-mode-toggle]")).not.toBeNull();
+    const hostBar = document.body.querySelector("[data-group-editor-host-bar]");
+    expect(hostBar).not.toBeNull();
+    const localChip = hostBar?.querySelector<HTMLButtonElement>('[data-group-editor-host="local"]');
+    const remoteChip = hostBar?.querySelector<HTMLButtonElement>(
+      `[data-group-editor-host="${REMOTE_HOST_ID}"]`,
+    );
+    expect(localChip).not.toBeNull();
+    expect(remoteChip?.getAttribute("aria-pressed")).toBe("true");
+  });
 });

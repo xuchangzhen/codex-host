@@ -49,6 +49,7 @@ import {
   PermissionIconFullAccessRegular,
   RoleBadgeGlyph,
   Switch,
+  useLocalHostDisplayLabel,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { SelectField } from "../SelectField.tsx";
 import { RoleHarnessIcon } from "../roles/RoleHarnessIcon.tsx";
@@ -359,44 +360,25 @@ function GroupEditorModalContent({
     reconnectingPeerIds,
     reconnectPeer,
   } = useRemotePeers(workspacesSnapshot, { enabled: open && true });
-  const createRemoteHost = useMemo(() => {
-    if (mode !== "create" || initialHostId === undefined) return undefined;
-    const peer = remotePeersByHostId.get(initialHostId);
-    const wsRemote = workspacesSnapshot.items.find(
-      (item) => item.remote?.hostId === initialHostId,
-    )?.remote;
-    return {
-      hostId: initialHostId,
-      displayName:
-        peer?.displayName ||
-        wsRemote?.displayName ||
-        remotePeerIdFromHostId(initialHostId) ||
-        initialHostId,
-      ...(peer?.color !== undefined
-        ? { color: peer.color }
-        : wsRemote?.color !== undefined
-          ? { color: wsRemote.color }
-          : {}),
-      online:
-        peer !== undefined
-          ? peer.online
-          : wsRemote !== undefined
-            ? wsRemote.state === "connected"
-            : true,
-    };
-  }, [mode, initialHostId, remotePeersByHostId, workspacesSnapshot.items]);
-  // Creating a Project group for a remote Host must route to that Host, not fall back to local.
-  const remoteHost = mode === "add-member" ? existingRoom?.remote : createRemoteHost;
+  // Group creation always opens the full cross-host modal (pre-selecting `initialHostId` when
+  // launched from a remote project/session/tab). Only adding members to an already-existing
+  // remote-owned room remains locked to that room's owning peer.
+  const remoteHost = mode === "add-member" ? existingRoom?.remote : undefined;
   const isRemoteRoom = remoteHost !== undefined;
   const remoteHostId = remoteHost?.hostId;
   const remoteHostDisplayName = remoteHost?.displayName ?? "";
   const supportsCrossHost = !isRemoteRoom && remotePeers.length > 0;
+  const localHostLabel = useLocalHostDisplayLabel(t("host.local"));
   const remotePeerOffline =
     mode === "add-member" && existingRoom?.remote !== undefined
       ? isRemoteGroupPeerOffline(existingRoom, workspacesSnapshot)
-      : createRemoteHost !== undefined
-        ? !createRemoteHost.online
-        : false;
+      : false;
+  const preferredInitialHostScope: HostScope =
+    !isRemoteRoom && initialHostId !== undefined && initialHostId.length > 0
+      ? initialHostId
+      : !isRemoteRoom && initialHostScope && initialHostScope.length > 0
+        ? initialHostScope
+        : "local";
 
   const [title, setTitle] = useState("");
   const [defaultCwd, setDefaultCwd] = useState("");
@@ -411,10 +393,14 @@ function GroupEditorModalContent({
     readonly hostKey: string;
     readonly initialPath: string;
   } | null>(null);
-  const [selectedHostScope, setSelectedHostScope] = useState<HostScope>(() =>
-    !isRemoteRoom && initialHostScope && initialHostScope.length > 0 ? initialHostScope : "local",
+  const [selectedHostScope, setSelectedHostScope] = useState<HostScope>(
+    () => preferredInitialHostScope,
   );
-  const [remoteCwdByHost, setRemoteCwdByHost] = useState<Readonly<Record<string, string>>>({});
+  const [remoteCwdByHost, setRemoteCwdByHost] = useState<Readonly<Record<string, string>>>(() =>
+    !isRemoteRoom && mode === "create" && initialHostId && initialDefaultCwd?.trim()
+      ? { [initialHostId]: initialDefaultCwd.trim() }
+      : {},
+  );
   const [cwdInspectionByKey, setCwdInspectionByKey] = useState<
     Readonly<Record<string, GroupEditorCwdInspection>>
   >({});
@@ -436,7 +422,7 @@ function GroupEditorModalContent({
   const fetchedCatalogKeysRef = useRef<Set<string>>(new Set());
   const fetchedRolesKeysRef = useRef<Set<string>>(new Set());
   const fetchedCwdKeysRef = useRef<Set<string>>(new Set());
-  const modalResetKey = `${mode}:${existingRoom?.roomId ?? ""}:${remoteHostId ?? ""}`;
+  const modalResetKey = `${mode}:${existingRoom?.roomId ?? ""}:${remoteHostId ?? ""}:${initialHostId ?? ""}:${initialDefaultCwd ?? ""}:${initialSessionId ?? ""}`;
 
   const effectiveHostScope: HostScope = isRemoteRoom
     ? (remoteHostId ?? "local")
@@ -587,13 +573,17 @@ function GroupEditorModalContent({
     fetchedCatalogKeysRef.current.clear();
     fetchedRolesKeysRef.current.clear();
     fetchedCwdKeysRef.current.clear();
-    setSelectedHostScope(
-      !isRemoteRoom && initialHostScope && initialHostScope.length > 0 ? initialHostScope : "local",
-    );
-    setRemoteCwdByHost({});
+    setSelectedHostScope(preferredInitialHostScope);
+    const seededRemoteCwds: Record<string, string> =
+      !isRemoteRoom && mode === "create" && initialHostId && initialDefaultCwd?.trim()
+        ? { [initialHostId]: initialDefaultCwd.trim() }
+        : {};
+    setRemoteCwdByHost(seededRemoteCwds);
     setWorkspaceMode("per-host");
-    setSharedPrimaryHost(LOCAL_WORKSPACE_HOST_KEY);
-    setSharedPathsByHost({});
+    setSharedPrimaryHost(
+      initialHostId && seededRemoteCwds[initialHostId] ? initialHostId : LOCAL_WORKSPACE_HOST_KEY,
+    );
+    setSharedPathsByHost(seededRemoteCwds);
     setCwdInspectionByKey({});
     setRemoteCatalogByHost({});
     setRemoteRolesByHost({});
@@ -607,7 +597,9 @@ function GroupEditorModalContent({
         ? existingRoom.projectlessWorkspace
           ? ""
           : existingRoom.defaultCwd
-        : (initialDefaultCwd ?? defaultLocalCwd(workspacesSnapshot, sessionsSnapshot)),
+        : initialHostId === undefined
+          ? (initialDefaultCwd ?? defaultLocalCwd(workspacesSnapshot, sessionsSnapshot))
+          : defaultLocalCwd(workspacesSnapshot, sessionsSnapshot),
     );
     setTab(
       initialTab ?? (isRemoteRoom ? "roles" : roleState.roles.length > 0 ? "roles" : "harnesses"),
@@ -619,12 +611,39 @@ function GroupEditorModalContent({
     const initialRole = initial?.projectionValues?.roleSnapshot;
     const initialName =
       initialRole?.name || initial?.displayTitle || initial?.title || initialHarness?.name;
+    const initialRemoteHostId =
+      initial !== undefined
+        ? (remoteSessionHostIdOf(initial) ??
+          (initialHostId !== undefined && initialHostId.length > 0 ? initialHostId : undefined))
+        : undefined;
+    const initialRemoteMeta = initial?.projectionValues?.remoteHost;
+    const initialRemotePeer =
+      initialRemoteHostId !== undefined ? remotePeersByHostId.get(initialRemoteHostId) : undefined;
+    const initialRemoteWs =
+      initialRemoteHostId !== undefined
+        ? workspacesSnapshot.items.find((item) => item.remote?.hostId === initialRemoteHostId)
+            ?.remote
+        : undefined;
+    const initialRemoteColor =
+      initialRemotePeer?.color ?? initialRemoteMeta?.color ?? initialRemoteWs?.color;
     setSelected(
       mode === "create" && initial !== undefined && !initial.blank && initialName
         ? [
             {
               key: `draft-${String(++draftSeq)}`,
               kind: "existing",
+              ...(initialRemoteHostId !== undefined
+                ? {
+                    hostId: initialRemoteHostId,
+                    hostDisplayName:
+                      initialRemotePeer?.displayName ??
+                      initialRemoteMeta?.displayName ??
+                      initialRemoteWs?.displayName ??
+                      remotePeerIdFromHostId(initialRemoteHostId) ??
+                      initialRemoteHostId,
+                    ...(initialRemoteColor !== undefined ? { hostColor: initialRemoteColor } : {}),
+                  }
+                : {}),
               threadId: initial.id,
               harnessId: initialHarness?.id ?? "codex",
               harnessLabel: initialHarness?.name ?? "Codex",
@@ -1586,7 +1605,7 @@ function GroupEditorModalContent({
       if (missingHostDraft !== undefined) {
         const missingHostName =
           missingHostDraft.hostId === undefined
-            ? t("host.local")
+            ? localHostLabel
             : (remotePeersByHostId.get(missingHostDraft.hostId)?.displayName ??
               missingHostDraft.hostDisplayName ??
               missingHostDraft.hostId);
@@ -1815,6 +1834,11 @@ function GroupEditorModalContent({
                         const next: Record<string, string> = { ...prev };
                         if (!next[LOCAL_WORKSPACE_HOST_KEY] && defaultCwd.trim()) {
                           next[LOCAL_WORKSPACE_HOST_KEY] = defaultCwd.trim();
+                        }
+                        for (const [hostKey, cwd] of Object.entries(remoteCwdByHost)) {
+                          if (!next[hostKey] && cwd.trim()) {
+                            next[hostKey] = cwd.trim();
+                          }
                         }
                         const primaryVal = (next[sharedPrimaryHost] ?? "").trim();
                         if (primaryVal) {
@@ -2052,7 +2076,7 @@ function GroupEditorModalContent({
                 data-group-editor-host="local"
                 onClick={() => setSelectedHostScope("local")}
               >
-                <span className={css.hostChipName}>{t("host.local")}</span>
+                <span className={css.hostChipName}>{localHostLabel}</span>
               </button>
               {remotePeers.map((peer) => {
                 const active = effectiveHostScope === peer.hostId;
@@ -3052,7 +3076,7 @@ function GroupEditorModalContent({
           }
           hostDisplayName={
             folderBrowserTarget.hostKey === LOCAL_WORKSPACE_HOST_KEY
-              ? t("host.local")
+              ? localHostLabel
               : (remotePeersByHostId.get(folderBrowserTarget.hostKey)?.displayName ??
                 folderBrowserTarget.hostKey)
           }
