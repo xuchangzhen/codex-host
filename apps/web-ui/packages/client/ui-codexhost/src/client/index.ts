@@ -92,6 +92,7 @@ import {
 import type { GroupOverlaysFace } from "./groups/GroupOverlays.tsx";
 import { LazyGroupOverlays } from "./groups/LazyGroupOverlays.tsx";
 import { HostRenameModal } from "./HostRenameModal.tsx";
+import { setLocalHostIdentity } from "@deepseek-ai/dsh-client-ui-primitives";
 import { en as groupsEn, zh as groupsZh, type GroupsLocaleKey } from "./groups/locales.ts";
 import {
   desktopScreenshotApi,
@@ -100,6 +101,7 @@ import {
   queueMessageEditApi,
   remotePeersApi,
   sentMessageEditApi,
+  subscribeLocalHostIdentitySync,
   turnDiffsApi,
   voiceApi,
 } from "./api.ts";
@@ -2047,6 +2049,10 @@ export function apply(ctx: ClientContext): void {
         sshAuthController.clear();
       }),
     "ui-codexhost: clear stale ssh auth prompts on reconnect",
+  );
+  ctx.effect(
+    () => subscribeLocalHostIdentitySync((update) => setLocalHostIdentity(update)),
+    "ui-codexhost: sync local host display name store",
   );
   ctx.slots.inject("shell.overlay", () =>
     ctx.slots.register(

@@ -1,5 +1,4 @@
 /** Thin client for the CodexHost server's `codexhost/*` RPC methods. */
-import { setLocalHostIdentity } from "@deepseek-ai/dsh-client-ui-primitives";
 import { getRelayV2Global } from "@deepseek-ai/dsh-client-store";
 import { randomUUID } from "@deepseek-ai/dsh-util-crypto";
 import {
@@ -883,6 +882,37 @@ function parseRemotePeerAddResult(value: unknown): {
   return rawPairing === undefined ? { peer } : { peer, pairing: rawPairing };
 }
 
+export interface LocalHostIdentityUpdate {
+  readonly localHostName?: string | null;
+  readonly localHostname?: string | null;
+}
+
+const localHostIdentityListeners = new Set<(update: LocalHostIdentityUpdate) => void>();
+let lastLocalHostIdentityUpdate: LocalHostIdentityUpdate | undefined;
+
+function emitLocalHostIdentityUpdate(update: LocalHostIdentityUpdate): void {
+  lastLocalHostIdentityUpdate = {
+    ...(lastLocalHostIdentityUpdate ?? {}),
+    ...update,
+  };
+  for (const listener of localHostIdentityListeners) {
+    listener(update);
+  }
+}
+
+/** Subscribes UI stores to local host identity updates without pulling UI imports into `api.ts`. */
+export function subscribeLocalHostIdentitySync(
+  listener: (update: LocalHostIdentityUpdate) => void,
+): () => void {
+  localHostIdentityListeners.add(listener);
+  if (lastLocalHostIdentityUpdate !== undefined) {
+    listener(lastLocalHostIdentityUpdate);
+  }
+  return () => {
+    localHostIdentityListeners.delete(listener);
+  };
+}
+
 export const remotePeersApi = {
   list: async (options?: { refreshLatest?: boolean }) => {
     const result = parseRemotePeerListResultWithSsh(
@@ -891,7 +921,7 @@ export const remotePeersApi = {
         options?.refreshLatest ? { refreshLatest: true } : {},
       ),
     );
-    setLocalHostIdentity({
+    emitLocalHostIdentityUpdate({
       localHostName: result.localHostName ?? null,
       ...(result.localHostname !== undefined ? { localHostname: result.localHostname } : {}),
     });
@@ -906,7 +936,7 @@ export const remotePeersApi = {
       typeof result?.localHostName === "string" && result.localHostName.trim().length > 0
         ? result.localHostName.trim()
         : null;
-    setLocalHostIdentity({ localHostName });
+    emitLocalHostIdentityUpdate({ localHostName });
     return { localHostName };
   },
   upgrade: async (input: RemotePeerUpgradeParams): Promise<RemotePeerUpgradeResult> =>
