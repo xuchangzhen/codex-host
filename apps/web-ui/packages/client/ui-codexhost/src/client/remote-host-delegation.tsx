@@ -18,10 +18,12 @@ import type {
   RemotePeerColor,
 } from "@codexhost/shared-contracts";
 import {
+  getLocalHostName,
   harnessIconSources,
   IconDataOutlineRegular,
   IconGlobeOutlineRegular,
   RemotePluginIcon,
+  subscribeLocalHostName,
   type IconProps,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { remoteDelegationApi } from "./api.ts";
@@ -83,7 +85,7 @@ export function registerRemoteHostDelegation(ctx: Context, deps: RemoteHostDeleg
   };
 
   const displayNameOf = (host: DelegationRemoteHostOption): string =>
-    host.isLocal ? t("discovery.localHost") : host.name;
+    host.isLocal ? (getLocalHostName() ?? t("discovery.localHost")) : host.name;
 
   const loadHosts = (sessionHostId: string): Promise<DelegationRemoteHostOption[]> => {
     const cached = hostsData.get(sessionHostId);
@@ -143,6 +145,7 @@ export function registerRemoteHostDelegation(ctx: Context, deps: RemoteHostDeleg
   );
   ctx.effect(
     () => ctx.remote.$on(REMOTE_PEERS_CHANGED_EVENT, invalidate),
+    () => subscribeLocalHostName(invalidate),
     "ui-codexhost: remote host delegation peer changes",
   );
   ctx.effect(() => {

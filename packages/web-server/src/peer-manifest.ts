@@ -69,6 +69,7 @@ export interface PeerEndpointOptions {
   portForward?: boolean;
   relayV2?: boolean;
   nodeId?: string | undefined;
+  localHostName?: string | undefined;
   peerNodes?: Record<string, string> | undefined;
   getShareOrigins?: () => Promise<readonly c.RemotePeerShareOrigin[]>;
 }
@@ -111,7 +112,7 @@ export async function peerEndpoint(
       epoch,
       updateChannel: c.SELF_HOSTED_UPDATE_CHANNEL,
       platform: process.platform,
-      hostname: hostname(),
+      hostname: options?.localHostName?.trim().slice(0, 255) || hostname(),
       homeDir: homedir(),
       ...(options?.nodeId !== undefined ? { nodeId: options.nodeId } : {}),
       ...(options?.peerNodes !== undefined ? { peerNodes: options.peerNodes } : {}),

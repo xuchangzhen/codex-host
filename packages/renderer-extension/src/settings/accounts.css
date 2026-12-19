@@ -2483,3 +2483,198 @@
     transition: none;
   }
 }
+
+/* --- Multi-host switcher & grouped host sections --- */
+.settings-account-host-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.settings-account-host-tabs[hidden] {
+  display: none;
+}
+
+.settings-account-host-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  max-width: 220px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--settings-border);
+  background: transparent;
+  color: var(--settings-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.settings-account-host-tab:hover {
+  color: var(--settings-text);
+  background: light-dark(rgb(0 0 0 / 3.5%), rgb(255 255 255 / 5%));
+}
+
+.settings-account-host-tab[aria-selected="true"] {
+  color: var(--settings-text);
+  background: light-dark(#ffffff, #2c2c30);
+  border-color: light-dark(rgb(52 116 224 / 45%), rgb(91 156 246 / 50%));
+  box-shadow: 0 1px 2px 0 light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 32%));
+}
+
+.settings-account-host-tab__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-account-host-tab__state {
+  font-size: 10.5px;
+  color: var(--settings-subtle);
+  flex: none;
+}
+
+.settings-account-host-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--settings-muted);
+}
+
+.settings-account-host-dot[data-color="blue"] {
+  background: light-dark(#2563eb, #60a5fa);
+}
+
+.settings-account-host-dot[data-color="purple"] {
+  background: light-dark(#7c3aed, #a78bfa);
+}
+
+.settings-account-host-dot[data-color="cyan"] {
+  background: light-dark(#0891b2, #22d3ee);
+}
+
+.settings-account-host-dot[data-color="green"] {
+  background: light-dark(#16a34a, #4ade80);
+}
+
+.settings-account-host-dot[data-color="amber"] {
+  background: light-dark(#d97706, #fbbf24);
+}
+
+.settings-account-host-dot[data-color="rose"] {
+  background: light-dark(#e11d48, #fb7185);
+}
+
+.settings-account-host-dot[data-color="slate"] {
+  background: light-dark(#64748b, #94a3b8);
+}
+
+.settings-account-host-dot[data-state="offline"],
+.settings-account-host-dot[data-state="auth-error"],
+.settings-account-host-dot[data-state="disabled"] {
+  opacity: 0.45;
+}
+
+.settings-account-host-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-account-host-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-account-host-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
+}
+
+.settings-account-host-section__title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.settings-account-host-section__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--settings-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-account-host-section__name:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.settings-account-host-section__count {
+  font-size: 12px;
+  color: var(--settings-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-account-host-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 8%));
+  color: var(--settings-muted);
+}
+
+.settings-account-host-badge[data-state="auth-error"] {
+  background: var(--settings-danger-bg);
+  color: var(--settings-danger);
+}
+
+.settings-account-add-btn--compact {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.settings-account-host-offline {
+  margin-bottom: 8px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--settings-border);
+  background: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 4%));
+  color: var(--settings-muted);
+  font-size: 12px;
+}
+
+.settings-account-host-offline[hidden] {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .settings-account-host-tab {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+}

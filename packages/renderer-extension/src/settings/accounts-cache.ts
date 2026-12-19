@@ -37,8 +37,12 @@ export interface AccountsPageCachedSnapshot {
 
 export type AccountsPageSnapshotInput = Omit<AccountsPageCachedSnapshot, "version" | "savedAt">;
 
-const documentSnapshots = new WeakMap<Document, AccountsPageCachedSnapshot>();
-const documentPausedProbes = new WeakMap<Document, Set<string>>();
+const documentSnapshots = new WeakMap<Document, Map<string, AccountsPageCachedSnapshot>>();
+const documentPausedProbes = new WeakMap<Document, Map<string, Set<string>>>();
+
+function scopedStorageKey(baseKey: string, hostId: string): string {
+  return hostId === "local" ? baseKey : `${baseKey}::${hostId}`;
+}
 
 export function codexAccountProbeKey(accountId: string): string {
   return `codex:${accountId}`;
@@ -151,18 +155,24 @@ function parseSnapshot(raw: unknown, now: number): AccountsPageCachedSnapshot | 
 export function readAccountsPageSnapshot(
   document: Document,
   now = Date.now(),
+  hostId = "local",
 ): AccountsPageCachedSnapshot | null {
-  const inMemory = documentSnapshots.get(document);
+  const byHost = documentSnapshots.get(document);
+  const inMemory = byHost?.get(hostId);
   if (inMemory && now - inMemory.savedAt <= MAX_SNAPSHOT_AGE_MS) {
     return inMemory;
   }
   const storage = storageFor(document);
   if (!storage) return null;
   try {
-    const serialized = storage.getItem(ACCOUNTS_SNAPSHOT_STORAGE_KEY);
+    const serialized = storage.getItem(scopedStorageKey(ACCOUNTS_SNAPSHOT_STORAGE_KEY, hostId));
     if (!serialized) return null;
     const parsed = parseSnapshot(JSON.parse(serialized) as unknown, now);
-    if (parsed) documentSnapshots.set(document, parsed);
+    if (parsed) {
+      const map = byHost ?? new Map<string, AccountsPageCachedSnapshot>();
+      map.set(hostId, parsed);
+      if (!byHost) documentSnapshots.set(document, map);
+    }
     return parsed;
   } catch {
     return null;
@@ -173,6 +183,7 @@ export function writeAccountsPageSnapshot(
   document: Document,
   input: AccountsPageSnapshotInput,
   now = Date.now(),
+  hostId = "local",
 ): void {
   const snapshot: AccountsPageCachedSnapshot = {
     version: 1,
@@ -186,34 +197,40 @@ export function writeAccountsPageSnapshot(
     ...(input.authByHarness ? { authByHarness: input.authByHarness.map(sanitizeAuthStatus) } : {}),
     ...(input.plugins ? { plugins: input.plugins } : {}),
   };
-  documentSnapshots.set(document, snapshot);
+  const map = documentSnapshots.get(document) ?? new Map<string, AccountsPageCachedSnapshot>();
+  map.set(hostId, snapshot);
+  documentSnapshots.set(document, map);
   const storage = storageFor(document);
   if (!storage) return;
   try {
-    storage.setItem(ACCOUNTS_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+    storage.setItem(
+      scopedStorageKey(ACCOUNTS_SNAPSHOT_STORAGE_KEY, hostId),
+      JSON.stringify(snapshot),
+    );
   } catch {
     // Ignore storage quota or private-mode write failures; in-memory cache still applies.
   }
 }
 
-export function clearAccountsPageSnapshot(document: Document): void {
-  documentSnapshots.delete(document);
+export function clearAccountsPageSnapshot(document: Document, hostId = "local"): void {
+  documentSnapshots.get(document)?.delete(hostId);
   const storage = storageFor(document);
   if (!storage) return;
   try {
-    storage.removeItem(ACCOUNTS_SNAPSHOT_STORAGE_KEY);
+    storage.removeItem(scopedStorageKey(ACCOUNTS_SNAPSHOT_STORAGE_KEY, hostId));
   } catch {
     // Ignore storage removal errors.
   }
 }
 
-export function readPausedAccountProbes(document: Document): Set<string> {
-  const inMemory = documentPausedProbes.get(document);
+export function readPausedAccountProbes(document: Document, hostId = "local"): Set<string> {
+  const byHost = documentPausedProbes.get(document);
+  const inMemory = byHost?.get(hostId);
   if (inMemory) return new Set(inMemory);
   const storage = storageFor(document);
   if (!storage) return new Set();
   try {
-    const raw = storage.getItem(PAUSED_PROBES_STORAGE_KEY);
+    const raw = storage.getItem(scopedStorageKey(PAUSED_PROBES_STORAGE_KEY, hostId));
     if (!raw) return new Set();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -222,34 +239,43 @@ export function readPausedAccountProbes(document: Document): Set<string> {
         .filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
         .slice(0, MAX_PAUSED_PROBE_KEYS),
     );
-    documentPausedProbes.set(document, new Set(keys));
+    const map = byHost ?? new Map<string, Set<string>>();
+    map.set(hostId, new Set(keys));
+    if (!byHost) documentPausedProbes.set(document, map);
     return keys;
   } catch {
     return new Set();
   }
 }
 
-export function writePausedAccountProbes(document: Document, keys: ReadonlySet<string>): void {
+export function writePausedAccountProbes(
+  document: Document,
+  keys: ReadonlySet<string>,
+  hostId = "local",
+): void {
   const bounded = [...keys]
     .filter((key) => typeof key === "string" && key.length > 0)
     .slice(0, MAX_PAUSED_PROBE_KEYS);
-  documentPausedProbes.set(document, new Set(bounded));
+  const map = documentPausedProbes.get(document) ?? new Map<string, Set<string>>();
+  map.set(hostId, new Set(bounded));
+  documentPausedProbes.set(document, map);
   const storage = storageFor(document);
   if (!storage) return;
   try {
-    if (bounded.length === 0) storage.removeItem(PAUSED_PROBES_STORAGE_KEY);
-    else storage.setItem(PAUSED_PROBES_STORAGE_KEY, JSON.stringify(bounded));
+    const storageKey = scopedStorageKey(PAUSED_PROBES_STORAGE_KEY, hostId);
+    if (bounded.length === 0) storage.removeItem(storageKey);
+    else storage.setItem(storageKey, JSON.stringify(bounded));
   } catch {
     // Ignore storage quota or private-mode write failures; in-memory set still applies.
   }
 }
 
-export function clearPausedAccountProbes(document: Document): void {
-  documentPausedProbes.delete(document);
+export function clearPausedAccountProbes(document: Document, hostId = "local"): void {
+  documentPausedProbes.get(document)?.delete(hostId);
   const storage = storageFor(document);
   if (!storage) return;
   try {
-    storage.removeItem(PAUSED_PROBES_STORAGE_KEY);
+    storage.removeItem(scopedStorageKey(PAUSED_PROBES_STORAGE_KEY, hostId));
   } catch {
     // Ignore storage removal errors.
   }

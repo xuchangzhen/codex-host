@@ -15,6 +15,7 @@ import {
   type RemotePeerColor,
 } from "@codexhost/shared-contracts/remote-peers";
 import { scopeRelayV2StorageKey } from "@deepseek-ai/dsh-client-store";
+import { useLocalHostDisplayLabel } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   detectFallbackHostPlatform,
   hostPlatformLabel,
@@ -148,7 +149,7 @@ export function RemotePeersTopology({
   const enabledPeers = useMemo(() => peers.filter((peer) => peer.enabled), [peers]);
   const shownPeers = useMemo(() => enabledPeers.slice(0, MAX_SHOWN_PEERS), [enabledPeers]);
   const overflowCount = enabledPeers.length - shownPeers.length;
-  const localLabel = t("remotePeers.pairing.localHost");
+  const localLabel = useLocalHostDisplayLabel(t("remotePeers.pairing.localHost"));
 
   const resolvedLocalPlatform = localPlatform ?? detectFallbackHostPlatform();
 

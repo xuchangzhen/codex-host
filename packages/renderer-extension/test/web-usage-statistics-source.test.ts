@@ -40,6 +40,16 @@ describe("web usage statistics transport", () => {
     await expect(source.hosts()).resolves.toEqual([
       { hostId: "remote-peer:studio", label: "Studio" },
     ]);
+
+    const namedCall = vi.fn(async () => ({
+      localHostName: "Workstation",
+      peers: [{ hostId: "remote-peer:studio", name: "Studio", enabled: true }],
+    }));
+    const namedSource = createWebUsageStatisticsSource({ local, call: namedCall });
+    await expect(namedSource.hosts()).resolves.toEqual([
+      { hostId: "local", label: "Workstation" },
+      { hostId: "remote-peer:studio", label: "Studio" },
+    ]);
     await expect(
       source.request("codexhost/usage/statistics/get", { range: "7d" }, "remote-peer:studio"),
     ).resolves.toEqual({

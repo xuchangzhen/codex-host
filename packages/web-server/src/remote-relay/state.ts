@@ -32,6 +32,7 @@ export interface RemoteRelayV2Options {
   localPort?: (() => number | undefined) | undefined;
   appVersion?: string | undefined;
   peerId?: string | undefined;
+  hostName?: (() => string | undefined) | undefined;
   accessTokens?: AccessTokenStore | undefined;
   getPskCandidates?: (() => readonly string[]) | undefined;
   connectV2?: typeof connectRelayV2 | undefined;
@@ -322,6 +323,7 @@ export class RemoteRelay {
       pin,
       appVersion: this.v2Options?.appVersion ?? "0.0.0",
       peerId: this.v2Options?.peerId,
+      ...(this.v2Options?.hostName?.() ? { hostName: this.v2Options.hostName() } : {}),
       localPort: this.resolveLocalPort,
       getPskCandidates: this.resolvePskCandidates,
       featuresUpdated: (features) => {
@@ -488,6 +490,7 @@ export class RemoteRelay {
       pin: targetPin,
       appVersion: this.v2Options?.appVersion ?? "0.0.0",
       peerId: this.v2Options?.peerId,
+      ...(this.v2Options?.hostName?.() ? { hostName: this.v2Options.hostName() } : {}),
       localPort: this.resolveLocalPort,
       getPskCandidates: this.resolvePskCandidates,
       featuresUpdated: (features) => {

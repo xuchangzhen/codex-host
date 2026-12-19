@@ -69,12 +69,22 @@ export function createWebUsageStatisticsSource(options: {
     },
     async hosts(signal) {
       const value = await options.call(REMOTE_PEERS_METHODS.list, {}, signal);
+      const localHostName =
+        value !== null &&
+        typeof value === "object" &&
+        "localHostName" in value &&
+        typeof (value as { localHostName?: unknown }).localHostName === "string"
+          ? (value as { localHostName: string }).localHostName.trim()
+          : "";
       const peers =
         value !== null && typeof value === "object" && "peers" in value
           ? (value as { peers?: unknown }).peers
           : undefined;
-      if (!Array.isArray(peers)) return [];
       const hosts: RendererUsageStatisticsHost[] = [];
+      if (localHostName.length > 0) {
+        hosts.push({ hostId: "local", label: localHostName });
+      }
+      if (!Array.isArray(peers)) return hosts;
       for (const peer of peers as unknown[]) {
         if (peer === null || typeof peer !== "object") continue;
         const { hostId, name, enabled } = peer as Record<string, unknown>;

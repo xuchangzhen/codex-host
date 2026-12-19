@@ -36,6 +36,7 @@ import type { CliInstallationCache } from "./settings/cli-installation-cache.js"
 import settingsCss from "./settings/shell.css";
 import tailwindCss from "./settings/tailwind.css";
 import { webRequestManager } from "./web-request-manager.js";
+import { createWebAccountsSource } from "./web-accounts-source.js";
 import { createWebUsageStatisticsSource, webServerCall } from "./web-usage-statistics-source.js";
 
 /** The Web settings modal supplies padding and width; compact layout follows the page width. */
@@ -169,11 +170,17 @@ function mount(pageId: string, host: HTMLElement, options: WebSettingsMountOptio
     local: (method, params, _hostId, signal) => manager.sendRequest(method, params, signal),
     call: webServerCall,
   });
+  const localDiagnostics = () =>
+    getWebConnectionDiagnostics(modelClient, options.subscribeInspectionChanged);
+  const accountsSource = createWebAccountsSource({
+    localClient: modelClient,
+    localDiagnostics,
+  });
   const page = [
     ...createDefaultRendererSettingsPages(
       messages,
       () => updateClient,
-      () => getWebConnectionDiagnostics(modelClient, options.subscribeInspectionChanged),
+      localDiagnostics,
       () => modelClient,
       () => null,
       null,
@@ -185,6 +192,8 @@ function mount(pageId: string, host: HTMLElement, options: WebSettingsMountOptio
       () => modelClient,
       undefined,
       () => modelClient,
+      undefined,
+      { hosts: accountsSource },
     ),
     resourcesPage(messages, modelClient),
   ].find((candidate) => candidate.id === pageId);

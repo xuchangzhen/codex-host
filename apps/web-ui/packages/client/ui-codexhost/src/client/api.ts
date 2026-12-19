@@ -1,4 +1,5 @@
 /** Thin client for the CodexHost server's `codexhost/*` RPC methods. */
+import { setLocalHostIdentity } from "@deepseek-ai/dsh-client-ui-primitives";
 import { getRelayV2Global } from "@deepseek-ai/dsh-client-store";
 import { randomUUID } from "@deepseek-ai/dsh-util-crypto";
 import {
@@ -883,13 +884,31 @@ function parseRemotePeerAddResult(value: unknown): {
 }
 
 export const remotePeersApi = {
-  list: async (options?: { refreshLatest?: boolean }) =>
-    parseRemotePeerListResultWithSsh(
+  list: async (options?: { refreshLatest?: boolean }) => {
+    const result = parseRemotePeerListResultWithSsh(
       await call<unknown>(
         REMOTE_PEERS_METHODS.list,
         options?.refreshLatest ? { refreshLatest: true } : {},
       ),
-    ),
+    );
+    setLocalHostIdentity({
+      localHostName: result.localHostName ?? null,
+      ...(result.localHostname !== undefined ? { localHostname: result.localHostname } : {}),
+    });
+    return result;
+  },
+  setLocalName: async (input: { name?: string | null }) => {
+    const result = await call<{ localHostName: string | null }>(
+      REMOTE_PEERS_METHODS.setLocalName,
+      input,
+    );
+    const localHostName =
+      typeof result?.localHostName === "string" && result.localHostName.trim().length > 0
+        ? result.localHostName.trim()
+        : null;
+    setLocalHostIdentity({ localHostName });
+    return { localHostName };
+  },
   upgrade: async (input: RemotePeerUpgradeParams): Promise<RemotePeerUpgradeResult> =>
     call<RemotePeerUpgradeResult>(
       REMOTE_PEERS_METHODS.upgrade,

@@ -9,6 +9,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 import { REMOTE_PEERS_METHODS } from "@codexhost/shared-contracts/remote-peers";
 import {
   remotePeerEnableRelayResultSchema,
+  remotePeerLocalNameSetResultSchema,
   remotePeerPairingReportSchema,
   remotePeerRemoveResultSchema,
   remotePeerTestResultSchema,
@@ -88,6 +89,7 @@ export interface ConnectDevicesAccessTokenApi {
 
 export interface ConnectDevicesRemotePeersApi {
   list(options?: { refreshLatest?: boolean }): Promise<RemotePeerListResultWithSsh>;
+  setLocalName?(input: { name?: string | null }): Promise<{ localHostName: string | null }>;
   upgrade(input: RemotePeerUpgradeParams): Promise<RemotePeerUpgradeResult>;
   add(input: RemotePeerAddParams): Promise<{
     peer: RemotePeerSummaryWithSsh;
@@ -214,6 +216,10 @@ export function createDesktopConnectDevicesHostAdapter(
             REMOTE_PEERS_METHODS.list,
             options?.refreshLatest ? { refreshLatest: true } : {},
           ),
+        ),
+      setLocalName: async (input) =>
+        remotePeerLocalNameSetResultSchema.parse(
+          await call(REMOTE_PEERS_METHODS.setLocalName, input as Record<string, unknown>),
         ),
       upgrade: async (input) =>
         remotePeerUpgradeResultSchema.parse(

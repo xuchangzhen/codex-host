@@ -27,6 +27,7 @@ import {
   Modal,
   Toast,
   Tooltip,
+  useLocalHostDisplayLabel,
   type MenuEntry,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { WorkspaceId } from "@deepseek-ai/dsh-api-workspace-controller/client";
@@ -390,8 +391,9 @@ export function RemoteWorkspaceDialog({
     }
   };
 
+  const localComputerLabel = useLocalHostDisplayLabel(t("createWorkspace.thisComputer"));
   const activeHostLabel = isLocal
-    ? t("createWorkspace.thisComputer")
+    ? localComputerLabel
     : (activePeer?.name ??
       workspaceRemoteMeta?.displayName ??
       selectedHost.replace(/^remote-peer:/u, ""));
@@ -416,7 +418,7 @@ export function RemoteWorkspaceDialog({
   const hostMenuItems: MenuEntry[] = [
     {
       id: LOCAL_HOST_TARGET,
-      label: t("createWorkspace.thisComputer"),
+      label: localComputerLabel,
       icon: <LaptopGlyph className={css.menuLocalIcon} />,
     },
     ...(selectablePeers.length > 0

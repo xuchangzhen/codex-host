@@ -69,6 +69,8 @@ export interface RemotePeerListResultWithSsh {
   localPlatform?: string;
   localVersion?: string;
   latestVersion?: string | null;
+  localHostName?: string;
+  localHostname?: string;
   peers: RemotePeerSummaryWithSsh[];
 }
 
@@ -592,12 +594,24 @@ export function parseRemotePeerListResultWithSsh(value: unknown): RemotePeerList
   ) {
     throw new TypeError("Invalid remote peer list result");
   }
+  if (value.localHostName !== undefined && !isStringWithLength(value.localHostName, 0, 120)) {
+    throw new TypeError("Invalid remote peer list result");
+  }
+  if (value.localHostname !== undefined && !isStringWithLength(value.localHostname, 0, 120)) {
+    throw new TypeError("Invalid remote peer list result");
+  }
   const peers = value.peers.map((item) => parseRemotePeerSummaryWithSsh(item));
   return {
     peers,
     ...(value.localPlatform !== undefined ? { localPlatform: value.localPlatform } : {}),
     ...(value.localVersion !== undefined ? { localVersion: value.localVersion } : {}),
     ...(value.latestVersion !== undefined ? { latestVersion: value.latestVersion } : {}),
+    ...(value.localHostName !== undefined && value.localHostName.trim().length > 0
+      ? { localHostName: value.localHostName.trim() }
+      : {}),
+    ...(value.localHostname !== undefined && value.localHostname.trim().length > 0
+      ? { localHostname: value.localHostname.trim() }
+      : {}),
   };
 }
 

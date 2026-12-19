@@ -33,6 +33,8 @@ export const WEB_CONNECT_DEVICES_ALLOWED_METHODS = [
   "codexhost/remote-peers/list",
   "codexhost/remote-peers/add",
   "codexhost/remote-peers/update",
+  "codexhost/remote-peers/local-name/set",
+  "codexhost/remote-peers/accounts",
   "codexhost/remote-peers/remove",
   "codexhost/remote-peers/reconnect",
   "codexhost/remote-peers/test",

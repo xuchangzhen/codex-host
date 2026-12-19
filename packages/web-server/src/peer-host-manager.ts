@@ -9,11 +9,13 @@ import {
   classifyPeerTransport,
   formatRelayV2PeerOrigin,
   formatSshPeerOrigin,
+  loadLocalHostDisplayName,
   resolveAndValidatePeerHost,
   isRelayV2PeerRecord,
   isSshPeerRecord,
   parseConnectionLink,
   PeerHostPolicyError,
+  saveLocalHostDisplayName,
   validateRelayV2UrlPolicy,
   type PeerDnsLookup,
   type PeerHostStore,
@@ -166,6 +168,7 @@ export class PeerHostManager {
   private readonly latestRelease: PeerLatestReleaseCache | undefined;
   private readonly localVersion: string | undefined;
   private readonly upgrades: PeerUpgradeCoordinator;
+  private localHostNameValue: string | undefined;
   onChange?: (hostId?: string) => void;
   onPeerRemoved?: (hostId: string) => void;
   onThreadChanged?: (hostId: string, threadId: string) => unknown;
@@ -203,6 +206,7 @@ export class PeerHostManager {
     this.onPeerRealtime = options.onPeerRealtime;
     this.latestRelease = options.latestRelease;
     this.localVersion = options.localVersion;
+    this.localHostNameValue = loadLocalHostDisplayName(store.dataDir);
     this.upgrades = new PeerUpgradeCoordinator({
       getClient: (peerId) => this.clients.get(peerId),
       summarize: (client) => this.summarize(client),
@@ -608,6 +612,17 @@ export class PeerHostManager {
 
   selfNodeId(): string | undefined {
     return this.localNodeId;
+  }
+
+  localHostName(): string | undefined {
+    return this.localHostNameValue;
+  }
+
+  setLocalHostName(name: string | null | undefined): string | null {
+    const saved = saveLocalHostDisplayName(this.store.dataDir, name);
+    this.localHostNameValue = saved ?? undefined;
+    this.changed();
+    return saved;
   }
 
   get eventHub(): EventHub {
@@ -1459,7 +1474,7 @@ export class PeerHostManager {
       reachableNodeIds.has(this.localNodeId) &&
       localHost?.delegationAvailable !== false
     ) {
-      const localName = localHost?.hostname?.trim() || "local";
+      const localName = this.localHostNameValue || localHost?.hostname?.trim() || "local";
       results.push({
         hostId: "local",
         name: localName,
@@ -1550,12 +1565,22 @@ export class PeerHostManager {
             ? await this.latestRelease.resolve({ waitMs: 1_200, force: forceLatest })
             : undefined;
           const localVersion = c.formatRemotePeerVersion(this.localVersion);
+          const localHostname = options.localHostname?.trim().slice(0, 120) || undefined;
           return {
             localPlatform: process.platform,
             ...(localVersion !== undefined ? { localVersion } : {}),
             ...(latestVersion !== undefined ? { latestVersion } : {}),
+            ...(this.localHostNameValue !== undefined
+              ? { localHostName: this.localHostNameValue }
+              : {}),
+            ...(localHostname !== undefined ? { localHostname } : {}),
             peers: [...this.clients.values()].map((p) => this.summarize(p)),
           };
+        }
+        if (action === "setLocalName") {
+          const { name } = c.remotePeerLocalNameSetParamsSchema.parse(input);
+          const localHostName = this.setLocalHostName(name);
+          return c.remotePeerLocalNameSetResultSchema.parse({ localHostName });
         }
         if (action === "listSshConfigHosts") {
           return c.remotePeerListSshConfigHostsResultSchema.parse({
@@ -2043,6 +2068,12 @@ export class PeerHostManager {
             // Only the usage page's own methods reach the Peer's Host; it validates the params.
             const { method, params } = c.remotePeerUsageParamsSchema.parse(input);
             return client.post("rpc", { method, params: params ?? {} }, { timeoutMs: 60_000 });
+          }
+          case "accounts": {
+            // Only the Accounts & Quota settings page's allowlisted methods reach the Peer's Host.
+            // Timeout is left unset so peerChRpcTimeoutMs applies 180s for auth mutations and 60s for reads.
+            const { method, params } = c.remotePeerAccountsParamsSchema.parse(input);
+            return client.post("rpc", { method, params: params ?? {} });
           }
           case "listDirs":
             return client.listDirs(c.remotePeerListDirsParamsSchema.parse(input).path);

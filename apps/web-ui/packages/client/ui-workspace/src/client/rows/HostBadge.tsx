@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import { resolveRemotePeerColor } from "@codexhost/shared-contracts/remote-peers";
+import { useLocalHostDisplayLabel } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { WorkspaceBrowserProps } from "../contract/slots.ts";
 import type { GroupNode } from "../tree.ts";
 import css from "./Rows.module.css";
@@ -13,7 +14,8 @@ export function HostBadge({
   variant?: "workspace" | "session";
   t: WorkspaceBrowserProps["t"];
 }) {
-  const label = host?.displayName ?? t("host.local");
+  const localLabel = useLocalHostDisplayLabel(t("host.local"));
+  const label = host?.displayName ?? localLabel;
   const status =
     host?.state === "connected"
       ? t("host.connected")

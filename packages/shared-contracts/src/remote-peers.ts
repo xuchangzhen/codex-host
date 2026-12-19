@@ -1,5 +1,9 @@
 import { z } from "zod";
+import { CODEX_STATUS_METHOD } from "./codex-engine.js";
+import { CREDENTIAL_IMPORTS_METHOD } from "./credential-imports.js";
 import { groupAttachmentSchema } from "./group-chat.js";
+import { HARNESS_AUTH_METHOD } from "./harness-auth.js";
+import { HARNESS_ENABLEMENT_GET_METHOD } from "./harness-enablement.js";
 import { projectHarnessSelectionSchema } from "./harness-preferences.js";
 import { remotePeerHostIdSchema, remotePeerIdSchema, type RemotePeerHostId } from "./ids.js";
 import {
@@ -18,6 +22,7 @@ import {
 } from "./remote-peers-pure.js";
 import { USAGE_STATISTICS_METHOD } from "./usage-statistics.js";
 import { webRelayKindSchema, webRelayPinSchema, webRelayUrlSchema } from "./web-access-tokens.js";
+import { CODEX_RESET_CREDITS_CONSUME_METHOD } from "./web-constants.js";
 
 export {
   DELEGATION_HOST_HARNESSES_METHOD,
@@ -270,9 +275,21 @@ export const remotePeerListResultSchema = z.object({
   localPlatform: z.string().max(64).optional(),
   localVersion: z.string().max(128).optional(),
   latestVersion: z.string().max(128).nullable().optional(),
+  localHostName: z.string().trim().min(1).max(120).optional(),
+  localHostname: z.string().trim().min(1).max(120).optional(),
   peers: z.array(remotePeerSummarySchema),
 });
 export type RemotePeerListResult = z.infer<typeof remotePeerListResultSchema>;
+
+export const remotePeerLocalNameSetParamsSchema = z.object({
+  name: z.string().trim().max(120).nullable().optional(),
+});
+export type RemotePeerLocalNameSetParams = z.infer<typeof remotePeerLocalNameSetParamsSchema>;
+
+export const remotePeerLocalNameSetResultSchema = z.object({
+  localHostName: z.string().trim().min(1).max(120).nullable(),
+});
+export type RemotePeerLocalNameSetResult = z.infer<typeof remotePeerLocalNameSetResultSchema>;
 
 export const remotePeerAddParamsSchema = z
   .object({
@@ -631,6 +648,35 @@ export const remotePeerUsageParamsSchema = z.strictObject({
   params: z.record(z.string(), z.unknown()).optional(),
 });
 export type RemotePeerUsageParams = z.infer<typeof remotePeerUsageParamsSchema>;
+
+/**
+ * Host methods the Accounts & Quota settings page may forward to a Peer's own Host:
+ * Codex accounts/quota, external Harness accounts/quota, in-app auth, credential imports,
+ * and plugin/availability metadata. Nothing else passes through.
+ */
+export const REMOTE_PEER_ACCOUNTS_FORWARDED_METHODS = [
+  "codexhost/account/list",
+  "codexhost/account/refresh",
+  "codexhost/account/usage/inspect",
+  CODEX_RESET_CREDITS_CONSUME_METHOD,
+  "codexhost/harness/accounts/sources",
+  "codexhost/harness/accounts/list",
+  "codexhost/harness/accounts/inspect",
+  HARNESS_AUTH_METHOD,
+  CREDENTIAL_IMPORTS_METHOD,
+  "codexhost/harness/plugins/list",
+  "codexhost/harness/inspect",
+  CODEX_STATUS_METHOD,
+  HARNESS_ENABLEMENT_GET_METHOD,
+] as const;
+
+/** One Accounts & Quota settings request for a Peer's Host; the Peer validates `params` itself. */
+export const remotePeerAccountsParamsSchema = z.strictObject({
+  peerId: remotePeerIdSchema,
+  method: z.enum(REMOTE_PEER_ACCOUNTS_FORWARDED_METHODS),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+export type RemotePeerAccountsParams = z.infer<typeof remotePeerAccountsParamsSchema>;
 
 export const remotePeerListDirsParamsSchema = z.object({
   peerId: remotePeerIdSchema,

@@ -691,7 +691,7 @@ const peerLatestRelease = new PeerLatestReleaseCache({
     events.emit(REMOTE_PEERS_CHANGED_EVENT);
   },
 });
-const peerManager = new PeerHostManager(
+const peerManager: PeerHostManager = new PeerHostManager(
   new PeerHostStore(data),
   async () => [
     ...(await readNetworkAccess()).networkUrls.map((u) => u.url),
@@ -736,7 +736,10 @@ const peerManager = new PeerHostManager(
       return {
         origin: self.origin,
         token: accessTokens.current().secret,
-        name: hostname().trim().slice(0, 120) || new URL(self.origin).hostname.slice(0, 120),
+        name:
+          peerManager.localHostName() ||
+          hostname().trim().slice(0, 120) ||
+          new URL(self.origin).hostname.slice(0, 120),
       };
     },
   },
@@ -1245,6 +1248,7 @@ const server = createWebServer((request, response) => {
             selfUpdate: Boolean(chHost.realtime),
             portForward: auth !== undefined,
             nodeId: peerManager.selfNodeId(),
+            localHostName: peerManager.localHostName(),
             peerNodes: peerManager.peerNodes(),
             getShareOrigins: async () =>
               collectPeerShareOrigins((await readNetworkAccess()).networkUrls).slice(0, 16),
@@ -1501,7 +1505,7 @@ const server = createWebServer((request, response) => {
       return;
     }
     if (pathname === "/harness-icons/presentation.json") {
-      const plugins = await sessions.catalog.list();
+      const plugins = await sessions.catalog.iconPlugins();
       await send(
         request,
         response,
@@ -1554,6 +1558,7 @@ const relay = new RemoteRelay(data, accessTokens !== undefined, server, trust, u
   localPort: () => listeningPort,
   appVersion: SERVER_VERSION,
   peerId: localPeerNodeId,
+  hostName: () => peerManager.localHostName(),
   accessTokens,
 });
 registerRelayRpc(rpc, accessTokens, relay);

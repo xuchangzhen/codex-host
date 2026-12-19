@@ -91,6 +91,7 @@ import {
 } from "./groups/ReturnToGroupBanner.tsx";
 import type { GroupOverlaysFace } from "./groups/GroupOverlays.tsx";
 import { LazyGroupOverlays } from "./groups/LazyGroupOverlays.tsx";
+import { HostRenameModal } from "./HostRenameModal.tsx";
 import { en as groupsEn, zh as groupsZh, type GroupsLocaleKey } from "./groups/locales.ts";
 import {
   desktopScreenshotApi,
@@ -214,6 +215,7 @@ import {
   dispatchRemotePeersServerChanged,
   OPEN_ADD_REMOTE_WORKSPACE_EVENT,
   OPEN_REMOTE_PEERS_SETTINGS_EVENT,
+  REMOTE_PEERS_UPDATED_EVENT,
   type OpenAddRemoteWorkspaceDetail,
 } from "./remote-peers-events.ts";
 import type { PluginsSectionFace } from "./PluginsSection.tsx";
@@ -1704,6 +1706,16 @@ export function apply(ctx: ClientContext): void {
             searchSessions: searchLocalSessions,
             loadSessionSummary,
             loadMoreSessions,
+            ...(typeof ctx.uiWorkspace.listDirectory === "function"
+              ? {
+                  listLocalDirectory: (path, signal) => ctx.uiWorkspace.listDirectory(path, signal),
+                }
+              : {}),
+            ...(typeof ctx.uiWorkspace.createDirectory === "function"
+              ? {
+                  createLocalDirectory: (path, name) => ctx.uiWorkspace.createDirectory(path, name),
+                }
+              : {}),
             startGroupConversationInWorkspace,
             registerWorkspaceForGroup,
           }),
@@ -1985,10 +1997,21 @@ export function apply(ctx: ClientContext): void {
     ),
   );
   const sshAuthController = new RemotePeerSshAuthController();
+  ctx.effect(() => {
+    void remotePeersApi.list().catch(() => undefined);
+    const onUpdated = (): void => {
+      void remotePeersApi.list().catch(() => undefined);
+    };
+    window.addEventListener(REMOTE_PEERS_UPDATED_EVENT, onUpdated);
+    return () => {
+      window.removeEventListener(REMOTE_PEERS_UPDATED_EVENT, onUpdated);
+    };
+  }, "ui-codexhost: sync local host display name");
   ctx.effect(
     () =>
       ctx.remote.$on(REMOTE_PEERS_CHANGED_EVENT, () => {
         dispatchRemotePeersServerChanged();
+        void remotePeersApi.list().catch(() => undefined);
       }),
     "ui-codexhost: remote peers server changed",
   );
@@ -2024,6 +2047,16 @@ export function apply(ctx: ClientContext): void {
         sshAuthController.clear();
       }),
     "ui-codexhost: clear stale ssh auth prompts on reconnect",
+  );
+  ctx.slots.inject("shell.overlay", () =>
+    ctx.slots.register(
+      {
+        name: "shell.overlay",
+        id: "codexhost.host-rename-modal",
+        locale: NS,
+      },
+      HostRenameModal,
+    ),
   );
   ctx.slots.inject("shell.overlay", () =>
     ctx.slots.register(

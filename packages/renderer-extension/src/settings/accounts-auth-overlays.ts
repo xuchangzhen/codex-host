@@ -577,6 +577,7 @@ export interface AddAccountDialogHandle {
 export function openAddAccountDialog(options: {
   readonly root: HTMLElement;
   readonly signal: AbortSignal;
+  readonly hostId?: string;
   readonly getClient: () => RendererHarnessAuthClient | null;
   readonly candidates: readonly AccountsAuthPickerCandidate[];
   readonly hideEmails: boolean;
@@ -968,7 +969,7 @@ export function openAddAccountDialog(options: {
       options.getClient,
       messages,
       {
-        hostId: "local",
+        hostId: options.hostId ?? "local",
         harnessId: candidate.id,
         harnessName: candidate.name,
         ...(candidate.plugin ? { plugin: candidate.plugin } : {}),

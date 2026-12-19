@@ -461,23 +461,52 @@ const NODE_IDENTITY_FILE = "node-identity-v1.json";
 const nodeIdentitySchema = z.object({
   version: z.literal(1),
   nodeId: remotePeerNodeIdSchema,
+  displayName: z.string().trim().min(1).max(120).optional(),
 });
 
-/** Load or generate a persistent, restart-stable nodeId stored under the web data directory. */
-export function loadOrCreatePeerNodeId(data: DataDir): string {
+function readNodeIdentity(data: DataDir): z.infer<typeof nodeIdentitySchema> | undefined {
   try {
     const raw = readFileSync(data.path(NODE_IDENTITY_FILE), "utf8");
     const parsed = nodeIdentitySchema.safeParse(JSON.parse(raw));
-    if (parsed.success) return parsed.data.nodeId;
+    if (parsed.success) return parsed.data;
     console.warn("[remote-peers] invalid node-identity-v1.json; regenerating nodeId");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       console.warn("[remote-peers] unreadable node-identity-v1.json; regenerating nodeId");
     }
   }
+  return undefined;
+}
+
+/** Load or generate a persistent, restart-stable nodeId stored under the web data directory. */
+export function loadOrCreatePeerNodeId(data: DataDir): string {
+  const existing = readNodeIdentity(data);
+  if (existing) return existing.nodeId;
   const nodeId = randomUUID();
   data.writeJson(NODE_IDENTITY_FILE, { version: 1, nodeId }, { mode: 0o600 });
   return nodeId;
+}
+
+/** Read the user-configured display name for this machine, if any. */
+export function loadLocalHostDisplayName(data: DataDir): string | undefined {
+  return readNodeIdentity(data)?.displayName;
+}
+
+/** Persist or clear the user-configured display name for this machine. */
+export function saveLocalHostDisplayName(
+  data: DataDir,
+  name: string | null | undefined,
+): string | null {
+  const normalized = typeof name === "string" ? name.trim().slice(0, 120) : "";
+  const nodeId = loadOrCreatePeerNodeId(data);
+  data.writeJson(
+    NODE_IDENTITY_FILE,
+    normalized.length > 0
+      ? { version: 1, nodeId, displayName: normalized }
+      : { version: 1, nodeId },
+    { mode: 0o600 },
+  );
+  return normalized.length > 0 ? normalized : null;
 }
 
 export class PeerHostStore {

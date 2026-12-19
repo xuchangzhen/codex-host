@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Button,
+  dispatchOpenHostRename,
   IconEditOutlineRegular,
   IconEllipsisOutlineRegular,
   IconGlobeOutlineRegular,
@@ -13,6 +14,8 @@ import {
   MenuItemButton,
   Switch,
   Tooltip,
+  useLocalHostDisplayLabel,
+  useLocalHostname,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   REMOTE_PEER_COLORS,
@@ -656,6 +659,8 @@ export function RemotePeersPanel({
   };
 
   const hasEnabledPeers = view.kind === "ready" && view.peers.some((peer) => peer.enabled);
+  const localHostDisplay = useLocalHostDisplayLabel(t("remotePeers.pairing.localHost"));
+  const localHostname = useLocalHostname();
 
   return (
     <div className={css.panel} data-remote-peers-panel>
@@ -702,6 +707,36 @@ export function RemotePeersPanel({
           </Button>
         </div>
       </header>
+
+      <section className={css.surface} aria-label={t("remotePeers.localHostCard.title")}>
+        <div className={css.peerRow}>
+          <div className={css.peerTopRow}>
+            <div className={css.peerIdentity}>
+              <span className={css.peerName}>{localHostDisplay}</span>
+              <span className={css.transportTag}>{t("remotePeers.localHostCard.title")}</span>
+            </div>
+            <div className={css.peerActions}>
+              <Button
+                variant="outline"
+                size="sm"
+                icon={<IconEditOutlineRegular size={13} />}
+                onClick={() =>
+                  dispatchOpenHostRename({ hostKey: "local", currentName: localHostDisplay })
+                }
+              >
+                {t("remotePeers.localHostCard.rename")}
+              </Button>
+            </div>
+          </div>
+          {localHostname && localHostname !== localHostDisplay && (
+            <div className={css.peerMetaRow}>
+              <span className={css.peerMetaItem}>
+                {t("remotePeers.localHostCard.hostnameMeta", { hostname: localHostname })}
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
 
       {actionError !== null && (
         <p className={css.error} role="alert">

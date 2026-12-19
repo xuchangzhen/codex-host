@@ -27,6 +27,7 @@ import {
   Modal,
   useAnchoredPosition,
   useDismissOnOutsidePointer,
+  useLocalHostDisplayLabel,
   usePhoneSidebar,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { WorkspaceId } from "@deepseek-ai/dsh-api-workspace-controller/client";
@@ -99,8 +100,8 @@ function RemoteHostIcon({ className }: { className?: string }) {
   );
 }
 
-function locationLabelOf(location: HeroLocationOption, t: WorkspacePickerProps["t"]): string {
-  if (location.key === "local") return t("host.thisComputer");
+function locationLabelOf(location: HeroLocationOption, localLabel: string): string {
+  if (location.key === "local") return localLabel;
   return location.displayName || location.hostId || location.key;
 }
 
@@ -490,9 +491,11 @@ export function HeroLocationWorkspacePicker({
     [t],
   );
 
+  const localLabel = useLocalHostDisplayLabel(t("host.thisComputer"));
+
   const filteredLocations = useMemo(
-    () => filterHeroLocations(locations, locationQuery, t("host.thisComputer")),
-    [locations, locationQuery, t],
+    () => filterHeroLocations(locations, locationQuery, localLabel),
+    [locations, locationQuery, localLabel],
   );
 
   const filteredProjects = useMemo(
@@ -539,7 +542,7 @@ export function HeroLocationWorkspacePicker({
   }, [projectRows.length]);
 
   const hasRemoteLocations = locations.length > 1;
-  const activeLocationLabel = locationLabelOf(activeLocation, t);
+  const activeLocationLabel = locationLabelOf(activeLocation, localLabel);
 
   const selectedWorkspace = useMemo(
     () =>
@@ -802,7 +805,7 @@ export function HeroLocationWorkspacePicker({
               ) : (
                 filteredLocations.map((location, index) => {
                   const selected = location.key === activeLocation.key;
-                  const label = locationLabelOf(location, t);
+                  const label = locationLabelOf(location, localLabel);
                   const statusText = statusTextOf(location.state, t);
                   return (
                     <button

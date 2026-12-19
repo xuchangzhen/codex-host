@@ -40,7 +40,16 @@ export function usageHostOptions(
   labels: { local: string; all: string },
   selected: string,
 ): UsageHostOption[] {
-  const options: UsageHostOption[] = [{ key: LOCAL_USAGE_HOST_ID, label: labels.local }];
+  const localOverride = hosts?.find(
+    (host) =>
+      host.hostId === LOCAL_USAGE_HOST_ID &&
+      host.label !== undefined &&
+      host.label.length > 0 &&
+      host.label !== LOCAL_USAGE_HOST_ID,
+  )?.label;
+  const options: UsageHostOption[] = [
+    { key: LOCAL_USAGE_HOST_ID, label: localOverride ?? labels.local },
+  ];
   const seen = new Set([LOCAL_USAGE_HOST_ID, ALL_USAGE_HOSTS]);
   const add = (hostId: string, label: string | undefined): void => {
     if (hostId.length === 0 || seen.has(hostId)) return;

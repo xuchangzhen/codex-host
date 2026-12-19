@@ -6,14 +6,17 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
 import {
+  dispatchOpenHostRename,
   IconCheckOutlineRegular,
   IconChevronDownOutlineRegular,
   IconChevronRightOutlineRegular,
+  IconEditOutlineRegular,
   IconPlusOutlineRegular,
   IconSettingsOutlineRegular,
   MenuSurface,
   useAnchoredPosition,
   useDismissOnOutsidePointer,
+  useLocalHostDisplayLabel,
   usePhoneSidebar,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { resolveRemotePeerColor } from "@codexhost/shared-contracts/remote-peers";
@@ -48,9 +51,13 @@ export interface HostScopeFilterProps {
   t: Translate;
 }
 
-function hostDisplayLabel(host: HostSummary, t: Translate): string {
-  if (host.key === "local") return t("host.local");
+function hostDisplayLabel(host: HostSummary, localLabel: string): string {
+  if (host.key === "local") return localLabel;
   return host.displayName || host.hostId || host.key;
+}
+
+function canRenameHost(host: HostSummary): boolean {
+  return host.key === "local" || host.key.startsWith("remote-peer:");
 }
 
 function hostStatusLabel(state: string | undefined, t: Translate): string {
@@ -81,7 +88,8 @@ function HostScopeWorkspacesEditor({
     [host.workspaces],
   );
   const selectedCount = countSelectedWorkspacesForHost(host, scope);
-  const hostName = hostDisplayLabel(host, t);
+  const localLabel = useLocalHostDisplayLabel(t("host.local"));
+  const hostName = hostDisplayLabel(host, localLabel);
 
   return (
     <div className={css.scopeEditor}>
@@ -205,6 +213,39 @@ export function HostScopeTabBar({ workspaces, state, onChange, t }: HostScopeFil
   const hasRemote = useMemo(() => hasRemoteWorkspaces(workspaces), [workspaces]);
   const hosts = useMemo(() => deriveAvailableHosts(workspaces), [workspaces]);
   const effective = useMemo(() => reconcileHostScopeFilter(state, workspaces), [state, workspaces]);
+  const localLabel = useLocalHostDisplayLabel(t("host.local"));
+  const [contextMenu, setContextMenu] = useState<{
+    readonly hostKey: string;
+    readonly currentName: string;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      setContextMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu(null);
+    };
+    const dismiss = (): void => setContextMenu(null);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", dismiss);
+    window.addEventListener("scroll", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", dismiss);
+      window.removeEventListener("scroll", dismiss, true);
+    };
+  }, [contextMenu]);
 
   if (!hasRemote) return null;
 
@@ -224,7 +265,8 @@ export function HostScopeTabBar({ workspaces, state, onChange, t }: HostScopeFil
         </button>
         {hosts.map((host) => {
           const selected = effective.selectedHost === host.key;
-          const label = hostDisplayLabel(host, t);
+          const label = hostDisplayLabel(host, localLabel);
+          const renamable = canRenameHost(host);
           const title =
             host.hostId !== undefined ? `${label} · ${hostStatusLabel(host.state, t)}` : label;
           return (
@@ -235,8 +277,24 @@ export function HostScopeTabBar({ workspaces, state, onChange, t }: HostScopeFil
               aria-selected={selected}
               className={clsx(css.tabItem, selected && css.tabItemActive)}
               title={title}
+              data-host-scope-tab={host.key}
               onClick={() => {
                 onChange(selectHostScope(effective, host.key));
+              }}
+              onDoubleClick={() => {
+                if (!renamable) return;
+                dispatchOpenHostRename({ hostKey: host.key, currentName: label });
+              }}
+              onContextMenu={(event) => {
+                if (!renamable) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setContextMenu({
+                  hostKey: host.key,
+                  currentName: label,
+                  x: event.clientX,
+                  y: event.clientY,
+                });
               }}
             >
               {host.hostId !== undefined && (
@@ -261,6 +319,40 @@ export function HostScopeTabBar({ workspaces, state, onChange, t }: HostScopeFil
           variant="icon"
         />
       </span>
+      {contextMenu !== null &&
+        createPortal(
+          <MenuSurface
+            ref={menuRef}
+            role="menu"
+            aria-label={contextMenu.currentName}
+            className={css.tabContextMenu}
+            style={{
+              left: Math.min(contextMenu.x, Math.max(8, window.innerWidth - 180)),
+              top: Math.min(contextMenu.y, Math.max(8, window.innerHeight - 56)),
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className={css.footerAction}
+              onClick={() => {
+                const target = contextMenu;
+                setContextMenu(null);
+                dispatchOpenHostRename({
+                  hostKey: target.hostKey,
+                  currentName: target.currentName,
+                });
+              }}
+            >
+              <IconEditOutlineRegular size={14} className={css.footerIcon} />
+              <span>{t("hostScope.action.renameHost")}</span>
+            </button>
+          </MenuSurface>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -279,6 +371,7 @@ export function HostScopeFilter({
   const panelRef = useRef<HTMLDivElement>(null);
   const dialogId = useId();
   const phoneSidebar = usePhoneSidebar();
+  const localLabel = useLocalHostDisplayLabel(t("host.local"));
 
   const hasRemote = useMemo(() => hasRemoteWorkspaces(workspaces), [workspaces]);
   const hosts = useMemo(() => deriveAvailableHosts(workspaces), [workspaces]);
@@ -328,7 +421,7 @@ export function HostScopeFilter({
   const triggerLabel = (() => {
     if (!filtered) return t("hostScope.allShort");
     if (selectedHostSummary !== undefined) {
-      const base = hostDisplayLabel(selectedHostSummary, t);
+      const base = hostDisplayLabel(selectedHostSummary, localLabel);
       const scope = effective.perHost[selectedHostSummary.key];
       if (scope?.mode === "selected") {
         const count = countSelectedWorkspacesForHost(selectedHostSummary, scope);
@@ -487,39 +580,56 @@ export function HostScopeFilter({
                     const countText = isSubset
                       ? `${shownCount}/${host.workspaceCount}`
                       : String(host.workspaceCount);
-                    const label = hostDisplayLabel(host, t);
+                    const label = hostDisplayLabel(host, localLabel);
+                    const renamable = canRenameHost(host);
                     const title =
                       host.hostId !== undefined
                         ? `${label} · ${hostStatusLabel(host.state, t)}`
                         : label;
                     return (
-                      <button
-                        key={host.key}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        className={clsx(css.hostRow, selected && css.hostRowSelected)}
-                        title={title}
-                        onClick={() => {
-                          onChange(selectHostScope(effective, host.key));
-                        }}
-                      >
-                        {host.hostId !== undefined && (
-                          <span
-                            className={css.dot}
-                            data-state={host.state ?? "disconnected"}
-                            data-color={resolveRemotePeerColor(host.hostId, host.color)}
-                            aria-hidden="true"
-                          />
+                      <div key={host.key} className={css.hostRowItem}>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          className={clsx(css.hostRow, selected && css.hostRowSelected)}
+                          title={title}
+                          onClick={() => {
+                            onChange(selectHostScope(effective, host.key));
+                          }}
+                        >
+                          {host.hostId !== undefined && (
+                            <span
+                              className={css.dot}
+                              data-state={host.state ?? "disconnected"}
+                              data-color={resolveRemotePeerColor(host.hostId, host.color)}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className={css.hostName}>{label}</span>
+                          <span className={clsx(css.hostCount, isSubset && css.hostCountFiltered)}>
+                            {countText}
+                          </span>
+                          <span className={css.checkSlot}>
+                            {selected && <IconCheckOutlineRegular size={14} />}
+                          </span>
+                        </button>
+                        {renamable && (
+                          <button
+                            type="button"
+                            className={css.hostRenameBtn}
+                            aria-label={`${t("hostScope.action.renameHost")}: ${label}`}
+                            title={t("hostScope.action.renameHost")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setOpen(false);
+                              dispatchOpenHostRename({ hostKey: host.key, currentName: label });
+                            }}
+                          >
+                            <IconEditOutlineRegular size={13} />
+                          </button>
                         )}
-                        <span className={css.hostName}>{label}</span>
-                        <span className={clsx(css.hostCount, isSubset && css.hostCountFiltered)}>
-                          {countText}
-                        </span>
-                        <span className={css.checkSlot}>
-                          {selected && <IconCheckOutlineRegular size={14} />}
-                        </span>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -579,7 +689,9 @@ export function HostScopeFilter({
                                 aria-hidden="true"
                               />
                             )}
-                            <span className={css.hostName}>{hostDisplayLabel(host, t)}</span>
+                            <span className={css.hostName}>
+                              {hostDisplayLabel(host, localLabel)}
+                            </span>
                             <span
                               className={clsx(
                                 css.scopeSummaryTag,

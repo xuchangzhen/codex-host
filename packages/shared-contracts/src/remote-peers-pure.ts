@@ -23,6 +23,8 @@ export const REMOTE_PEERS_METHODS = {
   installSsh: "codexhost/remote-peers/ssh/install",
   respondSshAuth: "codexhost/remote-peers/ssh/respondAuth",
   usage: "codexhost/remote-peers/usage",
+  accounts: "codexhost/remote-peers/accounts",
+  setLocalName: "codexhost/remote-peers/local-name/set",
 } as const;
 
 export const REMOTE_PEERS_CHANGED_EVENT = "codexhost/remote-peers/changed";

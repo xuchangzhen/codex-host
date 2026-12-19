@@ -42,6 +42,7 @@ export const zh = {
   "hostScope.showAll": "显示全部",
   "hostScope.action.addRemoteWorkspace": "远程新增工作区",
   "hostScope.action.manageRemoteHosts": "管理远程主机",
+  "hostScope.action.renameHost": "重命名主机",
   "workspace.addLocal": "添加本机工作区",
   "workspace.addRemote": "远程新增工作区…",
   "defaultWorkspace.failed": "无法创建默认工作区，请通过“选择工作区”选择文件夹",
@@ -373,6 +374,7 @@ export const en = {
   "hostScope.showAll": "Show all",
   "hostScope.action.addRemoteWorkspace": "Add remote workspace",
   "hostScope.action.manageRemoteHosts": "Manage remote hosts",
+  "hostScope.action.renameHost": "Rename host",
   "workspace.addLocal": "Add local workspace",
   "workspace.addRemote": "Add remote workspace…",
   "defaultWorkspace.failed":

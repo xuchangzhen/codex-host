@@ -1,5 +1,7 @@
 /** Native plugin/model metadata from the same Host as the shared Threads, never local Adapter instances. */
 import {
+  HARNESS_ENABLEMENT_GET_METHOD,
+  harnessEnablementGetResultSchema,
   harnessInspectionSchema,
   harnessModelRefKey,
   harnessIdSchema,
@@ -28,6 +30,7 @@ const INSPECT_TIMED_OUT = Symbol("inspect-timed-out");
 export class ChHarnessCatalog {
   private plugins: Promise<HarnessPluginDescriptor[]> | undefined;
   private lastPlugins: HarnessPluginDescriptor[] | undefined;
+  private enablementPlugins: Promise<HarnessPluginDescriptor[]> | undefined;
   private pluginsEpoch: string | undefined;
   private lastHelloEpoch: string | undefined;
   private pluginsGeneration = 0;
@@ -60,6 +63,7 @@ export class ChHarnessCatalog {
           this.pluginsGeneration += 1;
           this.plugins = undefined;
           this.lastPlugins = undefined;
+          this.enablementPlugins = undefined;
           this.pluginsEpoch = undefined;
           this.invalidate(event.harnessId);
           this.pendingRefreshes.delete(event.harnessId);
@@ -92,6 +96,7 @@ export class ChHarnessCatalog {
         if (!sameInitialEpoch && !sameResumeEpoch) {
           this.pluginsGeneration += 1;
           this.plugins = undefined;
+          this.enablementPlugins = undefined;
           this.pluginsEpoch = undefined;
         }
         this.inspections.clear();
@@ -501,13 +506,40 @@ export class ChHarnessCatalog {
         )
       : catalog;
   }
+  async iconPlugins(): Promise<HarnessPluginDescriptor[]> {
+    const enabled = await this.list();
+    if (!this.enablementPlugins) {
+      const request = this.host
+        .request(HARNESS_ENABLEMENT_GET_METHOD, {})
+        .then((value) =>
+          harnessEnablementGetResultSchema
+            .parse(value)
+            .harnesses.map((entry) => entry.plugin)
+            .filter((plugin) => plugin.kind !== "usage"),
+        )
+        .catch(() => {
+          if (this.enablementPlugins === request) this.enablementPlugins = undefined;
+          return [];
+        });
+      this.enablementPlugins = request;
+    }
+    const discovered = await this.enablementPlugins;
+    if (discovered.length === 0) return enabled;
+    const byId = new Map<string, HarnessPluginDescriptor>();
+    for (const plugin of discovered) byId.set(plugin.id, plugin);
+    for (const plugin of enabled) byId.set(plugin.id, plugin);
+    return [...byId.values()];
+  }
   async name(id: string): Promise<string> {
     if (id === "codex") return "Codex";
     return (await this.list()).find((plugin) => plugin.id === id)?.name ?? id;
   }
   async icon(id: string): Promise<{ body: Buffer; contentType: string } | undefined> {
-    const value = (await this.list()).find((plugin) => plugin.id === id)?.icon;
-    return parsePluginIconDataUrl(value);
+    const enabledValue = (await this.list()).find((plugin) => plugin.id === id)?.icon;
+    const parsed = parsePluginIconDataUrl(enabledValue);
+    if (parsed) return parsed;
+    const discoveredValue = (await this.iconPlugins()).find((plugin) => plugin.id === id)?.icon;
+    return parsePluginIconDataUrl(discoveredValue);
   }
   cachedIcon(id: string): { body: Buffer; contentType: string } | undefined {
     const value = this.lastPlugins?.find((plugin) => plugin.id === id)?.icon;

@@ -6,6 +6,7 @@ import {
   IconLoadingOutlineRegular,
   Modal,
   SelectField,
+  useLocalHostDisplayLabel,
   type SelectFieldOption,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
@@ -435,8 +436,8 @@ export function summarizePairingReport(report: RemotePeerPairingReport): {
 }
 
 function PairingStepRow({ step, t }: { step: RemotePeerPairingStep; t: Translate }): ReactNode {
-  const introducedLabel =
-    step.introducedHost === "local" ? t("remotePeers.pairing.localHost") : step.introducedName;
+  const localLabel = useLocalHostDisplayLabel(t("remotePeers.pairing.localHost"));
+  const introducedLabel = step.introducedHost === "local" ? localLabel : step.introducedName;
   const direction = t("remotePeers.pairing.direction", {
     target: step.targetName,
     introduced: introducedLabel,
@@ -870,7 +871,7 @@ export function SyncMeshModal({
     [candidateLinks, focusedNodeId],
   );
 
-  const localLabel = t("remotePeers.pairing.localHost");
+  const localLabel = useLocalHostDisplayLabel(t("remotePeers.pairing.localHost"));
   const nodeNameById = useMemo(() => {
     const map = new Map<TopologyNodeId, string>([["local", localLabel]]);
     for (const peer of enabledPeers) {

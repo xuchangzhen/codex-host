@@ -303,6 +303,16 @@ export interface RendererSettingsMessages {
   readonly runtimeCapabilityNotInstalled: string;
   readonly connectionsDescription: string;
   readonly accountsDescription: string;
+  readonly accountHostsLabel: string;
+  readonly accountHostAll: string;
+  readonly accountHostLocal: string;
+  readonly accountHostOffline: string;
+  readonly accountHostConnecting: string;
+  readonly accountHostAuthError: string;
+  readonly accountHostOfflineNotice: string;
+  readonly accountHostConnectingNotice: string;
+  readonly accountHostAuthErrorNotice: string;
+  readonly accountHostCachedOfflineHint: string;
   readonly accountColumnAccount: string;
   readonly accountConnected: string;
   readonly accountDefaultBadge: string;
@@ -668,6 +678,16 @@ const ENGLISH_MESSAGES: RendererSettingsMessages = Object.freeze({
   connectionsDescription:
     "View runtime status by Host. Select an item to inspect details or complete its setup.",
   accountsDescription: "Sign in, switch Agent accounts in place, and track real-time quotas.",
+  accountHostsLabel: "Hosts",
+  accountHostAll: "All",
+  accountHostLocal: "Local",
+  accountHostOffline: "Offline",
+  accountHostConnecting: "Connecting",
+  accountHostAuthError: "Auth error",
+  accountHostOfflineNotice: "This host is offline. Accounts and quotas will appear once connected.",
+  accountHostConnectingNotice: "Connecting to this host…",
+  accountHostAuthErrorNotice: "Authentication failed for this remote host.",
+  accountHostCachedOfflineHint: "Host offline — showing last cached quotas.",
   accountConnected: "Accounts",
   accountDefaultBadge: "Current",
   accountColumnAccount: "Account",
@@ -1085,6 +1105,16 @@ const CHINESE_MESSAGES: RendererSettingsMessages = Object.freeze({
   runtimeCapabilityNotInstalled: "运行时尚未安装该项能力，因此暂不可用。",
   connectionsDescription: "按 Host 查看运行时状态。选择一项，在右侧检查详情或完成配置。",
   accountsDescription: "管理已登录的 Agent 账号、查看实时额度并随时切换。",
+  accountHostsLabel: "主机",
+  accountHostAll: "全部",
+  accountHostLocal: "本机",
+  accountHostOffline: "离线",
+  accountHostConnecting: "连接中",
+  accountHostAuthError: "认证失败",
+  accountHostOfflineNotice: "该主机当前离线，连接后即可查看账号与额度。",
+  accountHostConnectingNotice: "正在连接该主机…",
+  accountHostAuthErrorNotice: "该远端主机认证失败，请在远程访问中检查配置。",
+  accountHostCachedOfflineHint: "主机离线，当前显示上次缓存的额度。",
   accountConnected: "账号",
   accountDefaultBadge: "当前",
   accountColumnAccount: "账号",

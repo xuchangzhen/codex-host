@@ -196,6 +196,18 @@ export { BrandWordmark } from "./BrandWordmark.tsx";
 export type { BrandWordmarkProps } from "./BrandWordmark.tsx";
 export { RemotePluginIcon } from "./RemotePluginIcon.tsx";
 export {
+  OPEN_HOST_RENAME_EVENT,
+  dispatchOpenHostRename,
+  getLocalHostName,
+  getLocalHostname,
+  setLocalHostIdentity,
+  subscribeLocalHostName,
+  useLocalHostDisplayLabel,
+  useLocalHostName,
+  useLocalHostname,
+} from "./local-host-name.ts";
+export type { HostRenameRequestDetail } from "./local-host-name.ts";
+export {
   harnessIconSources,
   harnessIconSourcesVersion,
   notifyHarnessIconSourcesChanged,

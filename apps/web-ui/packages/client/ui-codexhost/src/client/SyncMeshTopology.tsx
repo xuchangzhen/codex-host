@@ -14,6 +14,7 @@ import {
   type RemotePeerColor,
 } from "@codexhost/shared-contracts/remote-peers";
 import type { RemotePeerPairingReport, RemotePeerSyncLinkMode } from "@codexhost/shared-contracts";
+import { useLocalHostDisplayLabel } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   detectFallbackHostPlatform,
   hostPlatformLabel,
@@ -150,7 +151,7 @@ export function SyncMeshTopology({
   const shownPeers = useMemo(() => enabledPeers.slice(0, MAX_SHOWN_PEERS), [enabledPeers]);
   const overflowPeers = useMemo(() => enabledPeers.slice(MAX_SHOWN_PEERS), [enabledPeers]);
   const overflowCount = overflowPeers.length;
-  const localLabel = t("remotePeers.pairing.localHost");
+  const localLabel = useLocalHostDisplayLabel(t("remotePeers.pairing.localHost"));
   const resolvedLocalPlatform = localPlatform ?? detectFallbackHostPlatform();
 
   const buildPeerNodeSpec = useCallback(
