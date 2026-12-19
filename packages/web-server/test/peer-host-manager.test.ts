@@ -4006,3 +4006,96 @@ it("immediately refreshes peer manifest defaultHarnessId when last-used workspac
   assert.equal(localNotifications, 0);
   assert.equal(projectDefaultHarness(), "codex");
 });
+
+it("keeps persisted peer nodeId in peerNodes/hostIdForNodeId while offline and exposes manifest.peerNodes on groupPeer", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "codexhost-peer-nodes-offline-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const data = new DataDir(root);
+  const store = new PeerHostStore(data);
+  const offlinePeerId = "offline-mac";
+  const offlineHostId = `remote-peer:${offlinePeerId}`;
+  const offlineNodeId = "334aad4e-2dd4-4fec-889d-ffd39f7fcabf";
+  store.save([
+    {
+      peerId: offlinePeerId,
+      name: "Mac Offline",
+      origin: "http://127.0.0.1:1",
+      token: "unused-token",
+      enabled: true,
+      nodeId: offlineNodeId,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+  ]);
+
+  const events = new EventHub(root);
+  const manager = new PeerHostManager(store, async () => [], events, {
+    allowLoopback: true,
+    localNodeId: "local-node-id",
+  });
+  t.after(() => manager.close());
+
+  // Before the offline peer fetches a manifest, persisted record.nodeId stays resolvable.
+  assert.equal(manager.peerNodes()[offlineHostId], offlineNodeId);
+  assert.equal(manager.nodeIdForHostId(offlineHostId), offlineNodeId);
+  assert.equal(manager.hostIdForNodeId(offlineNodeId), offlineHostId);
+  assert.equal(manager.hostIdForNodeId("local-node-id"), "local");
+
+  // Connecting a peer whose manifest advertises peerNodes exposes them on groupPeer and triggers onGroupChange.
+  let advertisedPeerNodes: Record<string, string> = {};
+  const peerServer = createServer((req, res) => {
+    if (req.url === "/api/peer/v1/manifest") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          version: "1.0.3",
+          epoch: "ep-1",
+          platform: "linux",
+          hostname: "m73",
+          homeDir: "/root",
+          nodeId: "m73-node-id",
+          peerNodes: advertisedPeerNodes,
+          projects: [],
+        }),
+      );
+      return;
+    }
+    if (req.url?.startsWith("/api/ch/v1/events")) {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`event: hello\ndata: ${JSON.stringify({ epoch: "ep-1", sequence: 0 })}\n\n`);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  peerServer.listen(0, "127.0.0.1");
+  await once(peerServer, "listening");
+  t.after(() => {
+    peerServer.closeAllConnections();
+    peerServer.close();
+  });
+  const origin = `http://127.0.0.1:${(peerServer.address() as AddressInfo).port}`;
+
+  const rpc = new RpcRegistry();
+  manager.register(rpc);
+  const groupChanges: Array<{ hostId: string; roomId?: string }> = [];
+  const stopGroup = manager.onGroupChange((ev) => groupChanges.push(ev));
+  t.after(stopGroup);
+
+  const added = await rpc.dispatch(
+    methods.add,
+    { args: { connectionUrl: `${origin}/#token=tok-m73`, name: "M73" } },
+    { local: true, credential: "local", release() {} },
+  );
+  assert.equal(added.ok, true);
+  const m73HostId = (added.value as { peer: { hostId: string } }).peer.hostId;
+  await manager.waitForInitialConnection(m73HostId);
+
+  advertisedPeerNodes = { "remote-peer:mac-on-m73": "local-node-id" };
+  const changesBefore = groupChanges.length;
+  await manager.client(m73HostId)!.probe();
+  // Trigger manager's changed hook as manifest refresh does when peerNodes changes.
+  (manager as unknown as { changed(hostId?: string): void }).changed(m73HostId);
+
+  assert.deepEqual(manager.groupPeer(m73HostId)?.peerNodes, advertisedPeerNodes);
+  assert.ok(groupChanges.length > changesBefore);
+});

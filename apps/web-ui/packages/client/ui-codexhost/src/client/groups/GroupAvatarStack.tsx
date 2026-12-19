@@ -120,6 +120,7 @@ export interface MemberAvatarProps {
     readonly hostId?: string | undefined;
     readonly threadId?: string | undefined;
     readonly remote?: { readonly hostId: string } | undefined;
+    readonly localHost?: boolean | undefined;
   };
   readonly hostId?: string | undefined;
   readonly size?: number;
@@ -144,10 +145,12 @@ export function MemberAvatar({
     (member.roleSlug !== undefined ? knownRoleAvatar(member.roleSlug) : undefined);
   const accent = resolveAccentHex(roleIdentity?.accentColor);
   const resolvedHostId =
-    hostId ??
-    member.hostId ??
-    member.remote?.hostId ??
-    (member.threadId !== undefined ? remoteSessionHostIdOf(member.threadId) : undefined);
+    member.localHost === true
+      ? undefined
+      : (hostId ??
+        member.hostId ??
+        member.remote?.hostId ??
+        (member.threadId !== undefined ? remoteSessionHostIdOf(member.threadId) : undefined));
 
   const harnessNode = (
     <span

@@ -13,6 +13,7 @@ import type { SessionStatusSnapshot } from "@deepseek-ai/dsh-client-ui-session/c
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type { GroupMember, GroupRoom, ThreadRoleSnapshot } from "@codexhost/shared-contracts";
 import { extractDelegatedSubsessionIdentity } from "../summary-island/model.ts";
+import { memberRemoteHostIdOf } from "./member-host.ts";
 
 declare module "@deepseek-ai/dsh-api-session-controller/client" {
   interface SessionProjectionMap {
@@ -77,7 +78,7 @@ function sessionHostId(summary: SessionSummary): string {
 }
 
 function memberHostId(member: GroupMember, room: GroupRoom): string {
-  return room.remote?.hostId ?? member.hostId ?? "local";
+  return memberRemoteHostIdOf(member, room) ?? "local";
 }
 
 export function delegatedParentIdOf(

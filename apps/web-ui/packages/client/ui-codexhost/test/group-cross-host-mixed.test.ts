@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { GroupRoom, RemotePeerHostId } from "@codexhost/shared-contracts";
-import type { SessionId } from "@deepseek-ai/dsh-api-session-controller/client";
+import type {
+  SessionId,
+  SessionListState,
+  SessionSummary,
+} from "@deepseek-ai/dsh-api-session-controller/client";
 import type {
   WorkspaceId,
   WorkspaceSnapshot,
@@ -11,10 +15,15 @@ import type {
 } from "@deepseek-ai/dsh-client-ui-session/client";
 import {
   deriveRoomNeedsYou,
+  isMemberHostOffline,
   isMixedHostRoom,
+  isUnresolvedRemoteMemberThreadId,
+  memberRemoteHostIdOf,
   resolveMemberHost,
   type RemotePeerSummaryLike,
 } from "../src/client/groups/derive.ts";
+import { deriveSidebarGroupMembers } from "../src/client/groups/group-members.ts";
+import { deriveRoomDelegatedThreads } from "../src/client/groups/subsessions.ts";
 import { formatGroupSystemNotice } from "../src/client/groups/group-system-notice.ts";
 import { en as groupsEn, zh as groupsZh } from "../src/client/groups/locales.ts";
 import {
@@ -537,5 +546,137 @@ describe("cross-host mixed group chat pure logic", () => {
     expect(unknownExplicitNotice.text).not.toContain("Mac Studio A");
     expect(unknownExplicitNotice.text).not.toContain("Linux Worker B");
     expect(unknownExplicitNotice.text).not.toContain("remote-peer:");
+  });
+
+  it("resolves local, room-owner, cross-peer, and unresolved members inside a remote mixed room", () => {
+    const peerAThreadId = makeRemoteSessionId(PEER_A_HOST_ID, "thr-on-a");
+    const peerBThreadId = makeRemoteSessionId(PEER_B_HOST_ID, "thr-on-b");
+    const unresolvedThreadId = makeRemoteSessionId(
+      PEER_A_HOST_ID,
+      "remote-peer:unpaired-c\0thr-on-c",
+    );
+    const localThreadId = "thr-local-on-viewer" as SessionId;
+    const remoteMixedRoom: GroupRoom = {
+      ...makeMixedRoom(),
+      roomId: "remote:room-on-peer-a",
+      remote: {
+        hostId: PEER_A_HOST_ID,
+        displayName: "Mac Studio A",
+        state: "connected",
+        filePreview: true,
+      },
+      members: [
+        {
+          ...makeMixedRoom().members[0]!,
+          memberId: "11111111-1111-4111-8111-111111111111",
+          threadId: peerAThreadId as unknown as GroupRoom["members"][number]["threadId"],
+          hostId: undefined,
+          remote: undefined,
+          localHost: undefined,
+        },
+        {
+          ...makeMixedRoom().members[0]!,
+          memberId: "22222222-2222-4222-8222-222222222222",
+          threadId: localThreadId as unknown as GroupRoom["members"][number]["threadId"],
+          hostId: undefined,
+          remote: undefined,
+          localHost: true,
+        },
+        {
+          ...makeMixedRoom().members[2]!,
+          memberId: "33333333-3333-4333-8333-333333333333",
+          threadId: peerBThreadId as unknown as GroupRoom["members"][number]["threadId"],
+          hostId: PEER_B_HOST_ID,
+          localHost: undefined,
+        },
+        {
+          ...makeMixedRoom().members[0]!,
+          memberId: "44444444-4444-4444-8444-444444444444",
+          threadId: unresolvedThreadId as unknown as GroupRoom["members"][number]["threadId"],
+          hostId: undefined,
+          remote: undefined,
+          localHost: undefined,
+        },
+      ],
+    };
+
+    const workspaces = makeWorkspaces();
+    const peersByHostId = makePeersByHostId();
+    const [mOwner, mLocal, mPeerB, mUnresolved] = remoteMixedRoom.members;
+
+    expect(isMixedHostRoom(remoteMixedRoom)).toBe(true);
+    expect(memberRemoteHostIdOf(mOwner!, remoteMixedRoom)).toBe(PEER_A_HOST_ID);
+    expect(memberRemoteHostIdOf(mLocal!, remoteMixedRoom)).toBeUndefined();
+    expect(memberRemoteHostIdOf(mPeerB!, remoteMixedRoom)).toBe(PEER_B_HOST_ID);
+    expect(isUnresolvedRemoteMemberThreadId(mUnresolved!.threadId)).toBe(true);
+    expect(isUnresolvedRemoteMemberThreadId(mOwner!.threadId)).toBe(false);
+    expect(isUnresolvedRemoteMemberThreadId(mLocal!.threadId)).toBe(false);
+
+    // Local member in a remote room resolves as local (online and openable on Desktop)
+    expect(resolveMemberHost(mLocal!, remoteMixedRoom, workspaces, peersByHostId)).toEqual({
+      isRemote: false,
+      displayName: "",
+      online: true,
+    });
+    expect(isMemberHostOffline(mLocal!, remoteMixedRoom, workspaces, peersByHostId)).toBe(false);
+
+    // Cross-peer member resolves to Peer B's own offline state even though room owner Peer A is online
+    const resolvedB = resolveMemberHost(mPeerB!, remoteMixedRoom, workspaces, peersByHostId);
+    expect(resolvedB).toMatchObject({
+      isRemote: true,
+      hostId: PEER_B_HOST_ID,
+      displayName: "Linux Worker B",
+      online: false,
+    });
+    expect(isMemberHostOffline(mPeerB!, remoteMixedRoom, workspaces, peersByHostId)).toBe(true);
+    expect(isMemberHostOffline(mOwner!, remoteMixedRoom, workspaces, peersByHostId)).toBe(false);
+
+    // Desktop sidebar marks only the local member inside the remote room as natively openable
+    expect(
+      deriveSidebarGroupMembers(remoteMixedRoom).map(({ member, openable }) => [
+        member.memberId,
+        openable,
+      ]),
+    ).toEqual([
+      [mOwner!.memberId, false],
+      [mLocal!.memberId, true],
+      [mPeerB!.memberId, false],
+      [mUnresolved!.memberId, false],
+    ]);
+
+    // Delegated local subsession under the local member of a remote room matches hostId === "local"
+    const childId = "thr-local-child" as SessionId;
+    const sessionList: SessionListState = {
+      ids: [localThreadId, childId],
+      byId: {
+        [localThreadId]: {
+          id: localThreadId,
+          displayTitle: "Local Codex",
+          cwd: "/repo",
+          updatedAt: 100,
+          running: false,
+          blank: false,
+          retainedBy: {},
+          projectionValues: {},
+        } as unknown as SessionSummary,
+        [childId]: {
+          id: childId,
+          displayTitle: "Child Task",
+          cwd: "/repo",
+          updatedAt: 200,
+          running: true,
+          blank: false,
+          retainedBy: {},
+          projectionValues: { threadTreeParent: localThreadId },
+        } as unknown as SessionSummary,
+      },
+      phase: "ready",
+      loading: false,
+      hasMore: false,
+    } as unknown as SessionListState;
+    const delegated = deriveRoomDelegatedThreads(remoteMixedRoom, sessionList, new Map());
+    expect(delegated.items.map((item) => [item.memberId, item.threadId])).toEqual([
+      [mLocal!.memberId, childId],
+    ]);
   });
 });

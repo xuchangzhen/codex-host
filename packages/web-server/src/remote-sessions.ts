@@ -180,6 +180,9 @@ const pageSchema = z.object({
   loaded: z.array(z.string()).optional(),
   epoch: z.string().optional(),
 });
+const UNPAIRED_REMOTE_MEMBER_MESSAGE =
+  "This group member runs on another remote host that is not paired with this server. Pair that host to open its conversation.";
+
 export function remoteSessionId(hostId: string, threadId: string): string {
   return PREFIX + Buffer.from(JSON.stringify([hostId, threadId])).toString("base64url");
 }
@@ -378,6 +381,7 @@ export class RemoteSessions {
   private discoveryUnavailable = false;
   private closed = false;
   private hiddenGroupVisibilityProvider?: () => WebGroupsSidebarVisibility;
+  private ensureHiddenGroupVisibility?: (() => Promise<WebGroupsSidebarVisibility>) | undefined;
   private readonly timer: NodeJS.Timeout;
   private readonly idleViewTimer: NodeJS.Timeout;
   private readonly peerHandlers: {
@@ -903,8 +907,12 @@ export class RemoteSessions {
   peerClient(hostId: string): PeerAttachmentEndpoint | undefined {
     return this.peerEndpoint(hostId);
   }
-  setHiddenGroupVisibilityProvider(provider: () => WebGroupsSidebarVisibility): void {
+  setHiddenGroupVisibilityProvider(
+    provider: () => WebGroupsSidebarVisibility,
+    ensureHydrated?: () => Promise<WebGroupsSidebarVisibility>,
+  ): void {
     this.hiddenGroupVisibilityProvider = provider;
+    this.ensureHiddenGroupVisibility = ensureHydrated;
   }
   private draftOnline(hostId: string): boolean {
     const host = this.hosts.get(hostId);
@@ -2630,6 +2638,9 @@ export class RemoteSessions {
       if (canonicalId.startsWith(`${PREFIX}draft-`))
         throw new RpcError("session/not-found", "Remote draft Session is no longer available.");
       const identity = remoteSessionIdentity(canonicalId);
+      if (identity?.threadId.includes("\0")) {
+        throw new RpcError("remote/unpaired-host", UNPAIRED_REMOTE_MEMBER_MESSAGE);
+      }
       let entry: Entry | undefined;
       if (identity?.hostId.startsWith(REMOTE_PEER_HOST_ID_PREFIX)) {
         entry = await this.lookupPeerSummary(canonicalId, identity.hostId);
@@ -3213,10 +3224,20 @@ export class RemoteSessions {
   ): Promise<ChThreadView> {
     const identity = remoteSessionIdentity(id);
     if (!identity) throw new RpcError("remote/identity-invalid", "Remote identity required");
+    if (identity.threadId.includes("\0")) {
+      throw new RpcError("remote/unpaired-host", UNPAIRED_REMOTE_MEMBER_MESSAGE);
+    }
     let entry = this.entries.get(id);
     if (!entry) {
-      await this.refresh();
-      entry = this.entries.get(id);
+      if (
+        identity.hostId.startsWith(REMOTE_PEER_HOST_ID_PREFIX) &&
+        this.peers?.source(identity.hostId)
+      ) {
+        entry = await this.lookupPeerSummary(id, identity.hostId);
+      } else {
+        await this.refresh();
+        entry = this.entries.get(id);
+      }
     }
     if (!entry) throw new RpcError("remote/not-found", "Remote Thread not found");
     const current = entry;
@@ -3712,6 +3733,10 @@ export class RemoteSessions {
     request: Parameters<ChThreadView["log"]["follow"]>[1],
   ): Promise<void> {
     if (sink.closed || this.closed) return;
+    if (threadId.includes("\0")) {
+      sink.fail("remote/unpaired-host", UNPAIRED_REMOTE_MEMBER_MESSAGE);
+      return;
+    }
     const unfollow = source.follow(threadId);
     let released = false;
     const release = () => {
@@ -4151,6 +4176,10 @@ export class RemoteSessions {
     }
   }
   private async lookupPeerSummary(id: string, hostId: string): Promise<Entry | undefined> {
+    const requestedIdentity = remoteSessionIdentity(id);
+    if (requestedIdentity?.threadId.includes("\0")) {
+      throw new RpcError("remote/unpaired-host", UNPAIRED_REMOTE_MEMBER_MESSAGE);
+    }
     if (this.peerEndpoint(hostId)?.state === "connecting") {
       await this.peers?.waitForInitialConnection?.(hostId);
     }
@@ -4191,12 +4220,18 @@ export class RemoteSessions {
         // (or while the peer's full sidebar catalog refresh is still retrying).
         // Only registered group members get a targeted read for a missing catalog entry.
         if (!this.isRegisteredGroupMember(id)) {
-          return undefined;
+          if (this.ensureHiddenGroupVisibility !== undefined) {
+            await this.ensureHiddenGroupVisibility().catch(() => undefined);
+          }
+          if (!this.isRegisteredGroupMember(id)) {
+            return undefined;
+          }
         }
         const identity = remoteSessionIdentity(id);
         if (
           !identity ||
           identity.hostId !== hostId ||
+          identity.threadId.includes("\0") ||
           this.peerArchivedIds.get(hostId)?.has(identity.threadId)
         ) {
           return undefined;

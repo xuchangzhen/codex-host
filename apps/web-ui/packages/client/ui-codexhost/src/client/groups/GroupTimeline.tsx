@@ -528,15 +528,22 @@ export const GroupTimeline = memo(function GroupTimeline({
     (path: string, effectiveCwd: string, threadId?: string): boolean => {
       if (!isInlinePreviewableImagePath(path)) return false;
       const threadRemoteHostId = threadId ? remoteSessionHostIdOf(threadId) : undefined;
-      const isRemoteContext = isRemoteRoom || threadRemoteHostId !== undefined;
       const matchedMember =
         threadId !== undefined ? room.members.find((m) => m.threadId === threadId) : undefined;
-      const effectiveRemoteFilePreview = isRemoteRoom
-        ? remoteFilePreview
-        : matchedMember !== undefined
+      const matchedMemberHost =
+        matchedMember !== undefined
           ? resolveMemberHost(matchedMember, room, workspacesSnapshot, peersByHostId)
-              .filePreview === true
-          : false;
+          : undefined;
+      const isRemoteContext =
+        matchedMemberHost !== undefined
+          ? matchedMemberHost.isRemote
+          : isRemoteRoom || threadRemoteHostId !== undefined;
+      const effectiveRemoteFilePreview =
+        matchedMemberHost !== undefined
+          ? matchedMemberHost.filePreview === true
+          : isRemoteRoom
+            ? remoteFilePreview
+            : false;
       const imageUrl = resolveGroupFileImageUrl({
         baseUri: typeof document === "undefined" ? undefined : document.baseURI,
         room: {
@@ -544,7 +551,7 @@ export const GroupTimeline = memo(function GroupTimeline({
           ...(isRemoteContext
             ? {
                 remote: {
-                  hostId: threadRemoteHostId ?? "",
+                  hostId: matchedMemberHost?.hostId ?? threadRemoteHostId ?? "",
                   displayName: "",
                   state: "connected",
                   ...(effectiveRemoteFilePreview ? { filePreview: true } : {}),
@@ -1894,14 +1901,18 @@ export const GroupTimeline = memo(function GroupTimeline({
                   ? resolveMemberHost(member, room, workspacesSnapshot, peersByHostId)
                   : undefined;
               const rowIsRemoteSender =
-                isRemoteRoom ||
-                senderHost?.isRemote === true ||
-                msg.senderHostId !== undefined ||
-                (resolvedThreadId !== undefined &&
-                  remoteSessionHostIdOf(resolvedThreadId) !== undefined);
-              const rowRemoteFilePreview = isRemoteRoom
-                ? remoteFilePreview
-                : senderHost?.filePreview === true;
+                senderHost !== undefined
+                  ? senderHost.isRemote
+                  : isRemoteRoom ||
+                    msg.senderHostId !== undefined ||
+                    (resolvedThreadId !== undefined &&
+                      remoteSessionHostIdOf(resolvedThreadId) !== undefined);
+              const rowRemoteFilePreview =
+                senderHost !== undefined
+                  ? senderHost.filePreview === true
+                  : isRemoteRoom
+                    ? remoteFilePreview
+                    : false;
               const rowCanOpenFiles =
                 msg.senderType === "user"
                   ? canOpenFiles

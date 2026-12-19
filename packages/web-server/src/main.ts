@@ -860,13 +860,17 @@ const groups = new WebGroups(chHost, events, {
   peers: () => peerManager.groupPeers(),
   peer: (hostId) => peerManager.groupPeer(hostId),
   memberHost: (hostId) => peerManager.memberHostMeta(hostId),
+  hostIdForNodeId: (nodeId) => peerManager.hostIdForNodeId(nodeId),
   subscribe: (listener) => peerManager.onGroupChange(listener),
 });
 sessions.setHiddenGroupVisibilityProvider(
   () => groups.sidebarVisibility(),
   () => groups.ensureSidebarVisibility(),
 );
-remoteSessions.setHiddenGroupVisibilityProvider(() => groups.sidebarVisibility());
+remoteSessions.setHiddenGroupVisibilityProvider(
+  () => groups.sidebarVisibility(),
+  () => groups.ensureAllSidebarVisibility(),
+);
 groups.register(rpc);
 displaySettings.register(rpc);
 settings.register(rpc);

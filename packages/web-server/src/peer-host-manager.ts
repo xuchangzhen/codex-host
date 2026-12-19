@@ -148,6 +148,7 @@ export class PeerHostManager {
   private peerGroupCleanups = new Map<string, () => void>();
   private groupChangeListeners = new Set<(event: { hostId: string; roomId?: string }) => void>();
   private roleChangeListeners = new Set<(event: { hostId: string }) => void>();
+  private groupTopologyFingerprint = "";
   private readonly allowLoopback: boolean;
   private readonly localNodeId: string | undefined;
   private readonly streamIdleTimeoutMs: number | undefined;
@@ -234,11 +235,34 @@ export class PeerHostManager {
       terminalClearMs: options.upgradePoll?.terminalClearMs,
     });
     for (const record of store.load()) this.install(record);
+    this.groupTopologyFingerprint = this.computeGroupTopologyFingerprint();
+  }
+
+  private computeGroupTopologyFingerprint(): string {
+    const parts: string[] = [];
+    for (const client of this.clients.values()) {
+      if (!client.record.enabled) continue;
+      const nodeId = peerNodeId(client) ?? "";
+      const peerNodes = client.manifest?.peerNodes
+        ? Object.entries(client.manifest.peerNodes)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join(",")
+        : "";
+      parts.push(`${client.hostId}|${nodeId}|${peerNodes}`);
+    }
+    parts.sort();
+    return parts.join(";");
   }
 
   private changed = (hostId?: string) => {
     this.events.emit(c.REMOTE_PEERS_CHANGED_EVENT);
     this.onChange?.(hostId);
+    const nextFingerprint = this.computeGroupTopologyFingerprint();
+    if (nextFingerprint !== this.groupTopologyFingerprint) {
+      this.groupTopologyFingerprint = nextFingerprint;
+      this.emitGroupChange({ hostId: hostId ?? "" });
+    }
   };
 
   private bumpPeerGeneration(peerId: string): number {
@@ -577,6 +601,7 @@ export class PeerHostManager {
       sharedMemory: client.manifest?.capabilities?.groupSharedMemory === 1,
       leaderMode: client.manifest?.capabilities?.groupLeaderMode === 1,
       sharedMemoryMaxBytes: client.manifest?.capabilities?.groupSharedMemoryMaxBytes === 1,
+      ...(client.manifest?.peerNodes !== undefined ? { peerNodes: client.manifest.peerNodes } : {}),
       host,
     };
   }
@@ -680,8 +705,9 @@ export class PeerHostManager {
     const connected: Array<[string, string]> = [];
     const other: Array<[string, string]> = [];
     for (const client of this.clients.values()) {
-      if (!client.record.enabled || !client.manifest?.nodeId) continue;
-      const entry: [string, string] = [client.hostId, client.manifest.nodeId];
+      const nodeId = peerNodeId(client);
+      if (!client.record.enabled || !nodeId) continue;
+      const entry: [string, string] = [client.hostId, nodeId];
       if (client.state === "connected") connected.push(entry);
       else other.push(entry);
     }
@@ -691,7 +717,7 @@ export class PeerHostManager {
   nodeIdForHostId(hostId: string): string | undefined {
     if (hostId === "local") return this.localNodeId;
     const client = this.client(hostId);
-    return client?.record.enabled ? client.manifest?.nodeId : undefined;
+    return client?.record.enabled ? peerNodeId(client) : undefined;
   }
 
   hostIdForNodeId(nodeId: string): string | undefined {
@@ -699,7 +725,7 @@ export class PeerHostManager {
     if (this.localNodeId !== undefined && nodeId === this.localNodeId) return "local";
     let fallback: string | undefined;
     for (const client of this.clients.values()) {
-      if (!client.record.enabled || client.manifest?.nodeId !== nodeId) continue;
+      if (!client.record.enabled || peerNodeId(client) !== nodeId) continue;
       if (client.state === "connected") return client.hostId;
       fallback ??= client.hostId;
     }

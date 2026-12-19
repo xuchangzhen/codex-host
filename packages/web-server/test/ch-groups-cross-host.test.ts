@@ -15,6 +15,7 @@ import {
   GROUPS_DELETE_METHOD,
   GROUPS_GET_METHOD,
   GROUPS_INSPECT_CWD_METHOD,
+  GROUPS_INSPECT_MEMBER_CONFIG_METHOD,
   GROUPS_LIST_METHOD,
   GROUPS_POST_MESSAGE_METHOD,
   GROUPS_STEER_WAKE_METHOD,
@@ -2354,6 +2355,494 @@ it("RemoteSessions re-checks group membership before committing an unlisted dire
     assert.equal(result.ok, false);
     const cached = (remote as unknown as { entries: Map<string, unknown> }).entries.get(sid);
     assert.equal(cached, undefined);
+  } finally {
+    remote.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("WebGroups resolves remote mixed-room members to local or viewer-paired Peer IDs via peerNodes and keeps unpaired members namespaced without leaking foreign hostIds", async () => {
+  const rpc = new RpcRegistry();
+  const events = new EventHub(mkdtempSync(join(tmpdir(), "codexhost-remote-mixed-proj-")));
+  const peerB = "remote-peer:peer-b" as RemotePeerHostId;
+  const peerAOnB = "remote-peer:mac-on-b" as RemotePeerHostId;
+  const peerCOnB = "remote-peer:tb-on-b" as RemotePeerHostId;
+  const peerDOnB = "remote-peer:unpaired-on-b" as RemotePeerHostId;
+  const peerCOnA = "remote-peer:tb-on-a" as RemotePeerHostId;
+  const nodeA = "node-viewer-a";
+  const nodeC = "node-peer-c";
+  const nodeD = "node-unpaired-d";
+  const rawRoomId = randomUUID();
+  const memberBId = randomUUID();
+  const memberAId = randomUUID();
+  const memberCId = randomUUID();
+  const memberDId = randomUUID();
+
+  const rawRoom: GroupRoom = {
+    roomId: rawRoomId,
+    title: "M73 Mixed Room",
+    defaultCwd: "/srv/b/repo",
+    unmentionedPolicy: "none",
+    allowAgentMentions: true,
+    maxAgentHops: 10,
+    lastSeq: 4,
+    rosterVersion: 1,
+    memoryVersion: 0,
+    humanEpoch: 1,
+    relayPaused: false,
+    pinned: false,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:05:00.000Z",
+    members: [
+      {
+        memberId: memberBId,
+        threadId: hostThreadIdSchema.parse("thr-on-b"),
+        formerThreadIds: [hostThreadIdSchema.parse("thr-on-b-old")],
+        handle: "agent-b",
+        displayName: "Agent B",
+        harnessId: harnessIdSchema.parse("antigravity"),
+        status: "active",
+        showInSidebar: false,
+        joinedAtSeq: 0,
+        lastDeliveredSeq: 4,
+        lastRosterVersion: 1,
+        lastMemoryVersion: 0,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        memberId: memberAId,
+        threadId: hostThreadIdSchema.parse("thr-on-a"),
+        formerThreadIds: [hostThreadIdSchema.parse("thr-on-a-old")],
+        hostId: peerAOnB,
+        handle: "codex-a",
+        displayName: "Codex A",
+        harnessId: harnessIdSchema.parse("codex"),
+        status: "active",
+        showInSidebar: false,
+        joinedAtSeq: 0,
+        lastDeliveredSeq: 4,
+        lastRosterVersion: 1,
+        lastMemoryVersion: 0,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        memberId: memberCId,
+        threadId: hostThreadIdSchema.parse("thr-on-c"),
+        formerThreadIds: [hostThreadIdSchema.parse("thr-on-c-old")],
+        hostId: peerCOnB,
+        handle: "worker-c",
+        displayName: "Worker C",
+        harnessId: harnessIdSchema.parse("opencode"),
+        status: "active",
+        showInSidebar: false,
+        joinedAtSeq: 0,
+        lastDeliveredSeq: 4,
+        lastRosterVersion: 1,
+        lastMemoryVersion: 0,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        memberId: memberDId,
+        threadId: hostThreadIdSchema.parse("thr-on-d"),
+        formerThreadIds: [hostThreadIdSchema.parse("thr-on-d-old")],
+        hostId: peerDOnB,
+        handle: "worker-d",
+        displayName: "Worker D",
+        harnessId: harnessIdSchema.parse("opencode"),
+        status: "active",
+        showInSidebar: false,
+        joinedAtSeq: 0,
+        lastDeliveredSeq: 4,
+        lastRosterVersion: 1,
+        lastMemoryVersion: 0,
+        createdAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
+  };
+
+  const rawMessages = [
+    {
+      messageId: randomUUID(),
+      roomId: rawRoomId,
+      seq: 1,
+      senderType: "agent" as const,
+      senderMemberId: memberAId,
+      senderThreadId: hostThreadIdSchema.parse("thr-on-a"),
+      senderHostId: peerAOnB,
+      senderName: "Codex A",
+      content: "hello from A",
+      mentionedMemberIds: [],
+      hopCount: 0,
+      createdAt: "2026-12-01T00:01:00.000Z",
+    },
+    {
+      messageId: randomUUID(),
+      roomId: rawRoomId,
+      seq: 2,
+      senderType: "agent" as const,
+      senderMemberId: memberCId,
+      senderThreadId: hostThreadIdSchema.parse("thr-on-c"),
+      senderHostId: peerCOnB,
+      senderName: "Worker C",
+      content: "hello from C",
+      mentionedMemberIds: [],
+      hopCount: 0,
+      createdAt: "2026-12-01T00:02:00.000Z",
+    },
+    {
+      messageId: randomUUID(),
+      roomId: rawRoomId,
+      seq: 3,
+      senderType: "agent" as const,
+      senderMemberId: memberDId,
+      senderThreadId: hostThreadIdSchema.parse("thr-on-d"),
+      senderHostId: peerDOnB,
+      senderName: "Worker D",
+      content: "hello from D",
+      mentionedMemberIds: [],
+      hopCount: 0,
+      createdAt: "2026-12-01T00:03:00.000Z",
+    },
+  ];
+
+  const peerRecord = {
+    hostId: peerB,
+    displayName: "M73",
+    state: "connected",
+    online: true,
+    peerNodes: {
+      [peerAOnB]: nodeA,
+      [peerCOnB]: nodeC,
+      [peerDOnB]: nodeD,
+    },
+    host: {
+      request: async (method: string) => {
+        if (method === GROUPS_LIST_METHOD) return { rooms: [rawRoom] };
+        if (method === GROUPS_GET_METHOD) {
+          return { room: rawRoom, messages: rawMessages, hasMore: false };
+        }
+        if (method === GROUPS_INSPECT_MEMBER_CONFIG_METHOD) {
+          return {
+            roomId: rawRoomId,
+            members: rawRoom.members.map((m) => ({
+              memberId: m.memberId,
+              threadId: m.threadId,
+              ...(m.hostId !== undefined ? { hostId: m.hostId } : {}),
+              harnessId: m.harnessId,
+            })),
+          };
+        }
+        if (method === GROUPS_UPDATE_MEMBER_CONFIG_METHOD) {
+          return {
+            roomId: rawRoomId,
+            memberId: memberAId,
+            threadId: "thr-on-a",
+            hostId: peerAOnB,
+            configuration: {},
+          };
+        }
+        if (method === GROUPS_REBIND_MEMBER_METHOD) {
+          return {
+            room: rawRoom,
+            member: rawRoom.members[2]!,
+            previousThreadId: "thr-on-a-prev",
+            previousHostId: peerAOnB,
+            awakened: false,
+          };
+        }
+        if (method === GROUPS_RESET_MEMBER_METHOD) {
+          return {
+            room: rawRoom,
+            member: rawRoom.members[1]!,
+            previousThreadId: "thr-on-a-old",
+          };
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    },
+  };
+
+  const groups = new WebGroups(
+    {
+      request: async (method: string) => {
+        if (method === GROUPS_LIST_METHOD) return { rooms: [] };
+        throw new Error(`unexpected local ${method}`);
+      },
+    },
+    events,
+    {
+      peers: () => [peerRecord],
+      peer: (id: string) => (id === peerB ? peerRecord : undefined),
+      memberHost: (id: string) =>
+        id === peerCOnA
+          ? {
+              hostId: peerCOnA,
+              displayName: "ThinkBook",
+              state: "connected",
+              online: true,
+              filePreview: true,
+            }
+          : undefined,
+      hostIdForNodeId: (nodeId: string) =>
+        nodeId === nodeA ? "local" : nodeId === nodeC ? peerCOnA : undefined,
+    },
+  );
+  groups.register(rpc);
+  try {
+    const projectedRoomId = remoteGroupRoomId(peerB, rawRoomId);
+    const listReply = await rpc.dispatch(GROUPS_LIST_METHOD, { args: {} });
+    assert.equal(listReply.ok, true);
+    const listedRoom = (listReply.value as { rooms: GroupRoom[] }).rooms[0]!;
+    assert.equal(listedRoom.roomId, projectedRoomId);
+
+    const [mB, mA, mC, mD] = listedRoom.members;
+    // Member on Peer B itself -> remoteSessionId(peerB, ...)
+    assert.equal(mB!.threadId, remoteSessionId(peerB, "thr-on-b"));
+    assert.deepEqual(mB!.formerThreadIds, [remoteSessionId(peerB, "thr-on-b-old")]);
+    assert.equal(mB!.hostId, undefined);
+    assert.equal(mB!.localHost, undefined);
+
+    // Member on Viewer A itself -> local thread ID with localHost: true
+    assert.equal(mA!.threadId, "thr-on-a");
+    assert.deepEqual(mA!.formerThreadIds, ["thr-on-a-old"]);
+    assert.equal(mA!.hostId, undefined);
+    assert.equal(mA!.remote, undefined);
+    assert.equal(mA!.localHost, true);
+
+    // Member on Viewer A's paired Peer C -> remoteSessionId(peerCOnA, ...) with translated hostId/remote
+    assert.equal(mC!.threadId, remoteSessionId(peerCOnA, "thr-on-c"));
+    assert.deepEqual(mC!.formerThreadIds, [remoteSessionId(peerCOnA, "thr-on-c-old")]);
+    assert.equal(mC!.hostId, peerCOnA);
+    assert.equal(mC!.remote?.displayName, "ThinkBook");
+    assert.equal(mC!.localHost, undefined);
+
+    // Member on unpaired Peer D -> namespaced under Peer B without leaking peerDOnB into hostId
+    const expectedUnresolvedD = remoteSessionId(peerB, `${peerDOnB}\0thr-on-d`);
+    assert.equal(mD!.threadId, expectedUnresolvedD);
+    assert.deepEqual(mD!.formerThreadIds, [remoteSessionId(peerB, `${peerDOnB}\0thr-on-d-old`)]);
+    assert.equal(mD!.hostId, undefined);
+    assert.equal(mD!.remote, undefined);
+    assert.equal(mD!.localHost, undefined);
+
+    // Sidebar visibility records resolved local & Peer C thread IDs
+    const vis = groups.sidebarVisibility();
+    assert.equal(vis.hiddenIds.has("thr-on-a"), true);
+    assert.equal(vis.hiddenIds.has(remoteSessionId(peerCOnA, "thr-on-c")), true);
+    assert.equal(vis.hiddenIds.has(remoteSessionId(peerB, "thr-on-b")), true);
+
+    // Messages project senderThreadId & senderHostId consistently
+    const getReply = await rpc.dispatch(GROUPS_GET_METHOD, { args: { roomId: projectedRoomId } });
+    assert.equal(getReply.ok, true);
+    const messages = (
+      getReply.value as { messages: Array<{ senderThreadId?: string; senderHostId?: string }> }
+    ).messages;
+    assert.equal(messages[0]?.senderThreadId, "thr-on-a");
+    assert.equal(messages[0]?.senderHostId, undefined);
+    assert.equal(messages[1]?.senderThreadId, remoteSessionId(peerCOnA, "thr-on-c"));
+    assert.equal(messages[1]?.senderHostId, peerCOnA);
+    assert.equal(messages[2]?.senderThreadId, expectedUnresolvedD);
+    assert.equal(messages[2]?.senderHostId, undefined);
+
+    // Member config inspect & update project resolved targets consistently
+    const cfgInspect = await rpc.dispatch(GROUPS_INSPECT_MEMBER_CONFIG_METHOD, {
+      args: { roomId: projectedRoomId },
+    });
+    assert.equal(cfgInspect.ok, true);
+    const cfgMembers = (
+      cfgInspect.value as {
+        members: Array<{
+          threadId: string;
+          hostId?: string;
+          localHost?: boolean;
+          remote?: { displayName: string };
+        }>;
+      }
+    ).members;
+    assert.equal(cfgMembers[1]?.threadId, "thr-on-a");
+    assert.equal(cfgMembers[1]?.localHost, true);
+    assert.equal(cfgMembers[1]?.hostId, undefined);
+    assert.equal(cfgMembers[2]?.threadId, remoteSessionId(peerCOnA, "thr-on-c"));
+    assert.equal(cfgMembers[2]?.hostId, peerCOnA);
+    assert.equal(cfgMembers[2]?.remote?.displayName, "ThinkBook");
+
+    const cfgUpdate = await rpc.dispatch(GROUPS_UPDATE_MEMBER_CONFIG_METHOD, {
+      args: { roomId: projectedRoomId, memberId: memberAId, thinkingOptionId: "high" },
+    });
+    assert.equal(cfgUpdate.ok, true);
+    assert.equal((cfgUpdate.value as { threadId: string; hostId?: string }).threadId, "thr-on-a");
+    assert.equal((cfgUpdate.value as { threadId: string; hostId?: string }).hostId, undefined);
+
+    // Rebind & reset project previousThreadId/previousHostId consistently
+    const rebind = await rpc.dispatch(GROUPS_REBIND_MEMBER_METHOD, {
+      args: {
+        roomId: projectedRoomId,
+        memberId: memberCId,
+        threadId: remoteSessionId(peerB, "thr-new-b"),
+      },
+    });
+    assert.equal(rebind.ok, true);
+    assert.equal(
+      (rebind.value as { previousThreadId: string; previousHostId?: string }).previousThreadId,
+      "thr-on-a-prev",
+    );
+    assert.equal(
+      (rebind.value as { previousThreadId: string; previousHostId?: string }).previousHostId,
+      undefined,
+    );
+
+    const reset = await rpc.dispatch(GROUPS_RESET_MEMBER_METHOD, {
+      args: { roomId: projectedRoomId, memberId: memberAId },
+    });
+    assert.equal(reset.ok, true);
+    assert.equal((reset.value as { previousThreadId: string }).previousThreadId, "thr-on-a-old");
+  } finally {
+    groups.close();
+  }
+});
+
+it("RemoteSessions rejects unresolved nested remote member IDs without forwarding to Peer B and hydrates cold group members on read()", async () => {
+  const root = mkdtempSync(join(tmpdir(), "codexhost-unpaired-nested-"));
+  const data = new DataDir(root);
+  const events = new EventHub(root);
+  const workspaces = new Workspaces(data, root, true);
+  const rpc = new RpcRegistry();
+  const streams = new StreamRegistry();
+  const hostId = "remote-peer:peer-b" as RemotePeerHostId;
+  const epoch = "epoch-unpaired-1";
+  const unresolvedSid = remoteSessionId(hostId, "remote-peer:unpaired-c\0thr-c-1");
+  const unlistedMemberRawId = "thr-hidden-member";
+  const unlistedMemberSid = remoteSessionId(hostId, unlistedMemberRawId);
+
+  const snapshotCalls: string[] = [];
+  let hydrated = false;
+  const source = {
+    hostId,
+    follow: () => () => {},
+    discard: () => {},
+    history: (threadId: string, sessionId: string) => ({
+      log: {
+        events: [],
+        hasFollowers: false,
+        lastSeq: 0,
+        setProjection: () => {},
+        follow: () => {},
+        reconnectFollowers: () => {},
+      },
+      isLoaded: true,
+      thread: {
+        id: sessionId,
+        name: "Hidden Member",
+        cwd: "/srv/repo",
+        modelProvider: "openai",
+        createdAt: 1,
+        updatedAt: 2,
+        status: { type: "idle" },
+        turns: [],
+      },
+      refresh: async () => {
+        snapshotCalls.push(`history:${threadId}`);
+      },
+      retire: () => {},
+    }),
+    catalog: {
+      cachedList: () => [],
+      list: async () => [],
+      models: async () => ({ models: [] }),
+      inspect: async () => undefined,
+    },
+    listThreads: async () => ({
+      rows: [],
+      parents: {},
+      archivedIds: new Set<string>(),
+      harnessIds: new Map<string, string>(),
+      ownershipAvailable: false,
+    }),
+    host: {
+      manifestEpoch: () => epoch,
+      realtime: {
+        subscribe: () => () => {},
+        snapshot: async (threadId: string) => {
+          snapshotCalls.push(`snapshot:${threadId}`);
+          return {
+            cursor: { epoch, sequence: 1 },
+            thread: {
+              id: threadId,
+              name: "Hidden Member",
+              cwd: "/srv/repo",
+              modelProvider: "openai",
+              createdAt: 1,
+              updatedAt: 2,
+              status: { type: "idle" },
+              turns: [],
+            },
+            activeTurnId: null,
+            turnsPage: { data: [], nextCursor: null },
+            interactions: [],
+          };
+        },
+      },
+      request: async () => ({ data: [], nextCursor: null }),
+    },
+  };
+  const peers = {
+    list: () => [{ hostId, state: "connected", manifest: { epoch } }],
+    client: (id: string) =>
+      id === hostId ? { hostId, state: "connected", manifest: { epoch } } : undefined,
+    source: (id: string) => (id === hostId ? source : undefined),
+  };
+
+  const remote = new RemoteSessions(
+    events,
+    async (op) => {
+      if (op.kind === "hosts") return [{ hostId, online: true, epoch }];
+      if (op.kind === "list") return { data: [], nextCursor: null };
+      return {};
+    },
+    workspaces,
+    peers as never,
+  );
+  remote.setHiddenGroupVisibilityProvider(
+    () => ({
+      hiddenIds: hydrated ? new Set([unlistedMemberSid]) : new Set<string>(),
+      visibleIds: new Set([unresolvedSid]),
+    }),
+    async () => {
+      hydrated = true;
+      return {
+        hiddenIds: new Set([unlistedMemberSid]),
+        visibleIds: new Set([unresolvedSid]),
+      };
+    },
+  );
+  rpc.register("session/list", async () => ({ items: [], hasMore: false }));
+  remote.install(rpc, streams);
+  try {
+    await remote.refresh();
+
+    // 1. Unresolved nested Peer C ID fails cleanly with remote/unpaired-host without hitting Peer B
+    const listRes = await rpc.dispatch("session/list", {
+      args: { request: { sessionId: unresolvedSid } },
+    });
+    assert.equal(listRes.ok, false);
+    assert.equal(listRes.error.code, "remote/unpaired-host");
+    await assert.rejects(
+      () => remote.read(unresolvedSid),
+      (err: unknown) => {
+        assert.ok(err instanceof RpcError);
+        assert.equal(err.code, "remote/unpaired-host");
+        return true;
+      },
+    );
+    assert.deepEqual(snapshotCalls, []);
+
+    // 2. Cold read() of an unlisted registered remote group member hydrates visibility & succeeds
+    const view = await remote.read(unlistedMemberSid);
+    assert.ok(view);
+    assert.equal(hydrated, true);
+    assert.deepEqual(snapshotCalls, [
+      `snapshot:${unlistedMemberRawId}`,
+      `history:${unlistedMemberRawId}`,
+    ]);
   } finally {
     remote.close();
     rmSync(root, { recursive: true, force: true });

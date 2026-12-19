@@ -139,6 +139,8 @@ export const groupMemberSchema = z.object({
    * instead of switching to the room's current defaultCwd. */
   cwdPinned: z.boolean().optional(),
   remote: groupMemberRemoteHostSchema.optional(),
+  /** Runtime-only projection hint: true when a member of a remote room resolves to this viewer's local Host. */
+  localHost: z.boolean().optional(),
   handle: groupMemberHandleSchema,
   displayName: nonblankString,
   note: z.string().optional(),
@@ -667,6 +669,7 @@ export const groupMemberConfigSnapshotSchema = z.object({
   threadId: hostThreadIdSchema,
   hostId: remotePeerHostIdSchema.optional(),
   remote: groupMemberRemoteHostSchema.optional(),
+  localHost: z.boolean().optional(),
   harnessId: harnessIdSchema,
   cwd: z.string().optional(),
   effectiveModel: harnessModelRefSchema.optional(),
@@ -713,6 +716,7 @@ export const groupMemberUsageSnapshotSchema = z.object({
   threadId: hostThreadIdSchema,
   hostId: remotePeerHostIdSchema.optional(),
   remote: groupMemberRemoteHostSchema.optional(),
+  localHost: z.boolean().optional(),
   harnessId: harnessIdSchema,
   usage: threadUsageSnapshotSchema.nullable(),
   compactSupported: z.boolean().optional(),

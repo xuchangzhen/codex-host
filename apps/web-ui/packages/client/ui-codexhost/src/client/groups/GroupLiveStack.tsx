@@ -307,10 +307,12 @@ export const GroupLiveStack = memo(function GroupLiveStack({
         );
         const showMemberHostPill =
           !isRemoteRoom && memberHost.isRemote && memberHost.hostId !== undefined;
-        const memberIsRemote = isRemoteRoom || memberHost.isRemote;
-        const memberFilePreview = isRemoteRoom
-          ? remoteFilePreview
-          : memberHost.filePreview === true;
+        const memberIsRemote = memberHost.isRemote;
+        const memberFilePreview = memberIsRemote
+          ? memberHost.hostId === roomRemote?.hostId
+            ? (memberHost.filePreview ?? remoteFilePreview)
+            : memberHost.filePreview === true
+          : false;
         const memberCanOpenFiles = !memberIsRemote || memberFilePreview;
         const memberHideLocalActions = effectiveHideLocalFileActions || memberIsRemote;
         const elapsed = formatWorkDuration(Math.max(0, nowMs - activity.startedAtMs));

@@ -1095,10 +1095,12 @@ export class GroupRoomHost {
 
   async #save(room: GroupRoom): Promise<GroupRoom> {
     room.updatedAt = now();
-    const cleanMembers = room.members.some((member) => member.remote !== undefined)
+    const cleanMembers = room.members.some(
+      (member) => member.remote !== undefined || member.localHost !== undefined,
+    )
       ? room.members.map((member) => {
-          if (member.remote === undefined) return member;
-          const { remote: _omittedRemote, ...cleanMember } = member;
+          if (member.remote === undefined && member.localHost === undefined) return member;
+          const { remote: _omittedRemote, localHost: _omittedLocalHost, ...cleanMember } = member;
           return cleanMember;
         })
       : room.members;

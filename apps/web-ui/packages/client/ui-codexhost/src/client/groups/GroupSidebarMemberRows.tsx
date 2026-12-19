@@ -158,7 +158,13 @@ export const GroupSidebarMemberRows = memo(function GroupSidebarMemberRows({
       >
         <RoleHarnessIcon
           harnessId={item.harnessId ?? item.member.harnessId}
-          {...(room.remote !== undefined ? { hostId: room.remote.hostId } : {})}
+          {...(item.hostId !== undefined
+            ? item.hostId !== "local"
+              ? { hostId: item.hostId }
+              : {}
+            : room.remote !== undefined && item.member.localHost !== true
+              ? { hostId: room.remote.hostId }
+              : {})}
         />
         <span className={css.sidebarDelegatedTitle}>{item.title}</span>
         {statusLabel !== null && (

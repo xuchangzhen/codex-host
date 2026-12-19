@@ -17,6 +17,11 @@ import { REMOTE_PEER_HOST_ID_PREFIX } from "@codexhost/shared-contracts/remote-p
 import type { GroupMember, GroupRoom } from "@codexhost/shared-contracts";
 import type { TranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
 import {
+  isUnresolvedRemoteMemberThreadId,
+  memberRemoteHostIdOf,
+  remoteSessionHostIdOf,
+} from "./member-host.ts";
+import {
   collectHiddenGroupThreadIds,
   collectHiddenGroupThreadIdsByRoom,
   deriveRoomDelegatedThreads,
@@ -29,6 +34,8 @@ import {
   type GroupSubsessionPendingKind,
   type GroupThreadOrigin,
 } from "./subsessions.ts";
+
+export { isUnresolvedRemoteMemberThreadId, memberRemoteHostIdOf, remoteSessionHostIdOf };
 
 export {
   collectHiddenGroupThreadIds,
@@ -233,18 +240,14 @@ export function remotePeerIdFromHostId(hostId: string | undefined): string | und
   return peerId.length > 0 ? peerId : undefined;
 }
 
-/** Return the remote `hostId` of a member belonging to a remote Peer in a local mixed room. */
-export function memberRemoteHostIdOf(
-  member: Pick<GroupMember, "hostId" | "remote" | "threadId">,
-  room?: Pick<GroupRoom, "remote"> | undefined,
-): string | undefined {
-  if (room?.remote !== undefined) return room.remote.hostId;
-  return member.hostId ?? member.remote?.hostId ?? remoteSessionHostIdOf(member.threadId);
-}
-
-/** True when a local Group Chat contains at least one non-removed member hosted on a remote Peer. */
+/** True when a Group Chat contains non-removed members hosted on different Hosts than the room owner. */
 export function isMixedHostRoom(room: Pick<GroupRoom, "remote" | "members">): boolean {
-  if (room.remote !== undefined) return false;
+  if (room.remote !== undefined) {
+    return room.members.some(
+      (member) =>
+        member.status !== "removed" && memberRemoteHostIdOf(member, room) !== room.remote!.hostId,
+    );
+  }
   return room.members.some(
     (member) =>
       member.status !== "removed" &&
@@ -256,7 +259,7 @@ export function isMixedHostRoom(room: Pick<GroupRoom, "remote" | "members">): bo
 
 /** Resolve a member's owning host metadata and live connectivity across room, peer list, and workspaces. */
 export function resolveMemberHost(
-  member: Pick<GroupMember, "hostId" | "remote" | "threadId">,
+  member: Pick<GroupMember, "hostId" | "remote" | "threadId" | "localHost">,
   room?: Pick<GroupRoom, "remote"> | undefined,
   workspaces?: Pick<WorkspaceSnapshot, "items"> | undefined,
   peersByHostId?: ReadonlyMap<string, RemotePeerSummaryLike> | undefined,
@@ -326,16 +329,11 @@ export function resolveMemberHost(
 
 /** True when this specific member's owning remote Peer is offline/unavailable. */
 export function isMemberHostOffline(
-  member: Pick<GroupMember, "hostId" | "remote" | "threadId">,
+  member: Pick<GroupMember, "hostId" | "remote" | "threadId" | "localHost">,
   room?: Pick<GroupRoom, "remote"> | undefined,
   workspaces?: Pick<WorkspaceSnapshot, "items"> | undefined,
   peersByHostId?: ReadonlyMap<string, RemotePeerSummaryLike> | undefined,
 ): boolean {
-  if (room?.remote !== undefined) {
-    const peerInfo = peersByHostId?.get(room.remote.hostId);
-    if (peerInfo !== undefined && !peerInfo.online) return true;
-    return isRemoteGroupPeerOffline(room, workspaces);
-  }
   const resolved = resolveMemberHost(member, room, workspaces, peersByHostId);
   return resolved.isRemote && !resolved.online;
 }
@@ -376,36 +374,6 @@ export function isRemoteGroupPeerOffline(
     }
   }
   return false;
-}
-
-/** Decode the owning `hostId` from a projected `web-remote:` session ID (excluding remote drafts). */
-export function remoteSessionHostIdOf(sessionId: string): string | undefined {
-  if (!sessionId.startsWith("web-remote:") || sessionId.startsWith("web-remote:draft-")) {
-    return undefined;
-  }
-  const encoded = sessionId.slice("web-remote:".length);
-  try {
-    const base64 = encoded.replace(/-/gu, "+").replace(/_/gu, "/");
-    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-    const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 2 &&
-      typeof parsed[0] === "string" &&
-      parsed[0].length > 0 &&
-      parsed[0] !== "local" &&
-      parsed[0] !== "durable" &&
-      typeof parsed[1] === "string" &&
-      parsed[1].length > 0
-    ) {
-      return parsed[0];
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 interface FormerGroupSeat {

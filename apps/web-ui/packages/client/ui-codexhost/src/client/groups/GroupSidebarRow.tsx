@@ -41,6 +41,7 @@ import {
   deriveRoomDelegatedThreads,
   formatGroupRelativeTime,
   isRemoteGroupPeerOffline,
+  isUnresolvedRemoteMemberThreadId,
   resolveMemberHost,
   roomRemoteHostSummaries,
   visibleRoomMembers,
@@ -202,6 +203,7 @@ export const GroupSidebarRowView = memo(function GroupSidebarRowView({
   useEffect(() => {
     if (!expanded || typeof loadSessionSummary !== "function") return;
     for (const member of visibleRoomMembers(room)) {
+      if (isUnresolvedRemoteMemberThreadId(member.threadId)) continue;
       const id = SessionId(member.threadId);
       if (list.byId[id] || requestedSummaries.current.has(id)) continue;
       requestedSummaries.current.add(id);
@@ -286,267 +288,274 @@ export const GroupSidebarRowView = memo(function GroupSidebarRowView({
 
   return (
     <>
-    <div
-      role="treeitem"
-      tabIndex={memberExpand && !memberExpand.roving ? 0 : -1}
-      data-row-key={rowKey}
-      data-group-room-id={room.roomId}
-      aria-selected={selected}
-      aria-expanded={canExpand ? expanded : undefined}
-      className={clsx(
-        css.row,
-        placement === "project" && css.rowProject,
-        selected && css.selected,
-        menuOpen && css.menuOpen,
-        expanded && css.expanded,
-      )}
-      onClick={openRoom}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        setContextPoint(new DOMRect(event.clientX, event.clientY, 0, 0));
-        setMenuOpen(true);
-      }}
-      onKeyDown={(event) => {
-        if (
-          event.target !== event.currentTarget ||
-          event.nativeEvent.isComposing ||
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey
-        )
-          return;
-        if (event.key === "Enter" || event.key === " ") {
+      <div
+        role="treeitem"
+        tabIndex={memberExpand && !memberExpand.roving ? 0 : -1}
+        data-row-key={rowKey}
+        data-group-room-id={room.roomId}
+        aria-selected={selected}
+        aria-expanded={canExpand ? expanded : undefined}
+        className={clsx(
+          css.row,
+          placement === "project" && css.rowProject,
+          selected && css.selected,
+          menuOpen && css.menuOpen,
+          expanded && css.expanded,
+        )}
+        onClick={openRoom}
+        onContextMenu={(event) => {
           event.preventDefault();
-          openRoom();
-        }
-        if (memberExpand?.hasMembers && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-          const extensionToggle = event.currentTarget.querySelector<HTMLButtonElement>(
-            `.${css.avatarSlot} > [data-cx-web-ext-mount] button[aria-expanded]`,
-          );
-          if (extensionToggle) {
-            const extensionExpanded = extensionToggle.getAttribute("aria-expanded") === "true";
-            // Only the host's expanded tree participates in workspace focus navigation.
-            if (
-              memberExpand.roving &&
-              memberExpand.expanded &&
-              extensionExpanded &&
-              event.key === "ArrowRight"
-            ) {
-              const members = event.currentTarget.nextElementSibling;
-              if (members?.querySelector("[data-row-key]")) {
-                return;
-              }
-            }
-            event.preventDefault();
-            if ((event.key === "ArrowLeft") === extensionExpanded) extensionToggle.click();
+          setContextPoint(new DOMRect(event.clientX, event.clientY, 0, 0));
+          setMenuOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.target !== event.currentTarget ||
+            event.nativeEvent.isComposing ||
+            event.altKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey
+          )
             return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openRoom();
           }
-          if (memberExpand.roving && event.key === "ArrowRight" && memberExpand.expanded) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if ((event.key === "ArrowLeft") === memberExpand.expanded) toggleExpand(event);
-        }
-      }}
-    >
-      <span className={css.avatarSlot}>
-        <GroupAvatarStack members={room.members} size="xs" />
-      </span>
-      <span
-        className={css.title}
-        title={
-          room.remote
-            ? `${room.title} · ${room.remote.displayName}`
-            : mixedRemoteHosts.length > 0
-              ? `${room.title} · ${mixedRemoteHosts.map((h) => h.displayName).join(", ")}`
-              : room.title
-        }
-      >
-        {room.title}
-      </span>
-      {showHost && room.remote !== undefined && (
-        <span
-          className={css.remoteHostBadge}
-          data-color={resolveRemotePeerColor(room.remote.hostId, room.remote.color)}
-          title={room.remote.displayName}
-        >
-          <span className={css.remoteHostDot} aria-hidden="true" />
-          <span className={css.remoteHostName}>{room.remote.displayName}</span>
-        </span>
-      )}
-      {showHost && room.remote === undefined && mixedRemoteHosts.length === 1 && (
-        <span
-          className={css.remoteHostBadge}
-          data-color={resolveRemotePeerColor(
-            mixedRemoteHosts[0]!.hostId!,
-            mixedRemoteHosts[0]!.color,
-          )}
-          data-group-sidebar-mixed-hosts="1"
-          title={mixedRemoteHosts[0]!.displayName}
-        >
-          <span className={css.remoteHostDot} aria-hidden="true" />
-          <span className={css.remoteHostName}>{mixedRemoteHosts[0]!.displayName}</span>
-        </span>
-      )}
-      {showHost && room.remote === undefined && mixedRemoteHosts.length > 1 && (
-        <span
-          className={css.mixedHostBadge}
-          data-group-sidebar-mixed-hosts={String(mixedRemoteHosts.length)}
-          title={mixedRemoteHosts.map((h) => h.displayName).join(", ")}
-        >
-          {mixedRemoteHosts.slice(0, 3).map((host) => (
-            <span
-              key={host.hostId}
-              className={css.mixedHostDot}
-              data-color={resolveRemotePeerColor(host.hostId!, host.color)}
-              aria-hidden="true"
-            />
-          ))}
-          <span>+{mixedRemoteHosts.length}</span>
-        </span>
-      )}
-      <span
-        className={css.trailing}
-        onClick={(event) => {
-          event.stopPropagation();
+          if (
+            memberExpand?.hasMembers &&
+            (event.key === "ArrowLeft" || event.key === "ArrowRight")
+          ) {
+            const extensionToggle = event.currentTarget.querySelector<HTMLButtonElement>(
+              `.${css.avatarSlot} > [data-cx-web-ext-mount] button[aria-expanded]`,
+            );
+            if (extensionToggle) {
+              const extensionExpanded = extensionToggle.getAttribute("aria-expanded") === "true";
+              // Only the host's expanded tree participates in workspace focus navigation.
+              if (
+                memberExpand.roving &&
+                memberExpand.expanded &&
+                extensionExpanded &&
+                event.key === "ArrowRight"
+              ) {
+                const members = event.currentTarget.nextElementSibling;
+                if (members?.querySelector("[data-row-key]")) {
+                  return;
+                }
+              }
+              event.preventDefault();
+              if ((event.key === "ArrowLeft") === extensionExpanded) extensionToggle.click();
+              return;
+            }
+            if (memberExpand.roving && event.key === "ArrowRight" && memberExpand.expanded) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if ((event.key === "ArrowLeft") === memberExpand.expanded) toggleExpand(event);
+          }
         }}
       >
-        {canExpand && (
-          <button
-            type="button"
-            className={css.expandTrigger}
-            data-group-expand={room.roomId}
-            data-thread-icon-toggle=""
-            tabIndex={memberExpand?.roving ? -1 : 0}
-            aria-label={t(expanded ? "row.hideMembers" : "row.showMembers", {
-              title: room.title,
-            })}
-            aria-expanded={expanded}
-            onClick={toggleExpand}
+        <span className={css.avatarSlot}>
+          <GroupAvatarStack members={room.members} size="xs" />
+        </span>
+        <span
+          className={css.title}
+          title={
+            room.remote
+              ? `${room.title} · ${room.remote.displayName}`
+              : mixedRemoteHosts.length > 0
+                ? `${room.title} · ${mixedRemoteHosts.map((h) => h.displayName).join(", ")}`
+                : room.title
+          }
+        >
+          {room.title}
+        </span>
+        {showHost && room.remote !== undefined && (
+          <span
+            className={css.remoteHostBadge}
+            data-color={resolveRemotePeerColor(room.remote.hostId, room.remote.color)}
+            title={room.remote.displayName}
           >
-            <IconChevronDownOutlineRegular
-              size={12}
-              className={clsx(css.expandChevron, !expanded && css.expandChevronCollapsed)}
-            />
-          </button>
+            <span className={css.remoteHostDot} aria-hidden="true" />
+            <span className={css.remoteHostName}>{room.remote.displayName}</span>
+          </span>
         )}
-        <span className={css.trailingSlot}>
-          {statusIndicator !== null ? (
-            <span
-              className={clsx(css.metaCluster, css.statusCluster)}
-              data-group-status={statusIndicator.state}
-              title={statusIndicator.label}
-              aria-label={statusIndicator.label}
-            >
-              <StateDot
-                state={statusIndicator.state}
-                size={statusIndicator.state === "ongoing" ? 16 : undefined}
-              />
-            </span>
-          ) : (
-            <span className={css.metaCluster}>
-              <span className={css.memberCount}>{timeText ?? String(activity.activeCount)}</span>
-            </span>
-          )}
-          {startGroupConversation !== undefined && (
-            <Tooltip label={newSessionTooltip} side="bottom" align="end" delayMs={400}>
-              <button
-                type="button"
-                className={css.menuTrigger}
-                aria-label={t("row.newSessionAria", { title: room.title })}
-                disabled={remotePeerOffline}
-                data-group-new-session={room.roomId}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (remotePeerOffline) return;
-                  phoneSidebar?.close();
-                  startGroupConversation(room);
-                }}
-              >
-                <IconNewChatOutlineRegular size={14} />
-              </button>
-            </Tooltip>
-          )}
-          <Menu
-            open={menuOpen}
-            onClose={closeMenu}
-            align="end"
-            dense
-            portal
-            autoFocus
-            getAnchorRect={contextPoint === null ? undefined : () => contextPoint}
-            anchor={
-              <button
-                type="button"
-                className={css.menuTrigger}
-                aria-label={t("row.more", { title: room.title })}
-                aria-expanded={menuOpen}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setContextPoint(null);
-                  setMenuOpen((prev) => !prev);
-                }}
-              >
-                <IconEllipsisOutlineRegular size={14} />
-              </button>
-            }
+        {showHost && room.remote === undefined && mixedRemoteHosts.length === 1 && (
+          <span
+            className={css.remoteHostBadge}
+            data-color={resolveRemotePeerColor(
+              mixedRemoteHosts[0]!.hostId!,
+              mixedRemoteHosts[0]!.color,
+            )}
+            data-group-sidebar-mixed-hosts="1"
+            title={mixedRemoteHosts[0]!.displayName}
           >
+            <span className={css.remoteHostDot} aria-hidden="true" />
+            <span className={css.remoteHostName}>{mixedRemoteHosts[0]!.displayName}</span>
+          </span>
+        )}
+        {showHost && room.remote === undefined && mixedRemoteHosts.length > 1 && (
+          <span
+            className={css.mixedHostBadge}
+            data-group-sidebar-mixed-hosts={String(mixedRemoteHosts.length)}
+            title={mixedRemoteHosts.map((h) => h.displayName).join(", ")}
+          >
+            {mixedRemoteHosts.slice(0, 3).map((host) => (
+              <span
+                key={host.hostId}
+                className={css.mixedHostDot}
+                data-color={resolveRemotePeerColor(host.hostId!, host.color)}
+                aria-hidden="true"
+              />
+            ))}
+            <span>+{mixedRemoteHosts.length}</span>
+          </span>
+        )}
+        <span
+          className={css.trailing}
+          onClick={(event) => {
+            event.stopPropagation();
+          }}
+        >
+          {canExpand && (
+            <button
+              type="button"
+              className={css.expandTrigger}
+              data-group-expand={room.roomId}
+              data-thread-icon-toggle=""
+              tabIndex={memberExpand?.roving ? -1 : 0}
+              aria-label={t(expanded ? "row.hideMembers" : "row.showMembers", {
+                title: room.title,
+              })}
+              aria-expanded={expanded}
+              onClick={toggleExpand}
+            >
+              <IconChevronDownOutlineRegular
+                size={12}
+                className={clsx(css.expandChevron, !expanded && css.expandChevronCollapsed)}
+              />
+            </button>
+          )}
+          <span className={css.trailingSlot}>
+            {statusIndicator !== null ? (
+              <span
+                className={clsx(css.metaCluster, css.statusCluster)}
+                data-group-status={statusIndicator.state}
+                title={statusIndicator.label}
+                aria-label={statusIndicator.label}
+              >
+                <StateDot
+                  state={statusIndicator.state}
+                  size={statusIndicator.state === "ongoing" ? 16 : undefined}
+                />
+              </span>
+            ) : (
+              <span className={css.metaCluster}>
+                <span className={css.memberCount}>{timeText ?? String(activity.activeCount)}</span>
+              </span>
+            )}
             {startGroupConversation !== undefined && (
+              <Tooltip label={newSessionTooltip} side="bottom" align="end" delayMs={400}>
+                <button
+                  type="button"
+                  className={css.menuTrigger}
+                  aria-label={t("row.newSessionAria", { title: room.title })}
+                  disabled={remotePeerOffline}
+                  data-group-new-session={room.roomId}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (remotePeerOffline) return;
+                    phoneSidebar?.close();
+                    startGroupConversation(room);
+                  }}
+                >
+                  <IconNewChatOutlineRegular size={14} />
+                </button>
+              </Tooltip>
+            )}
+            <Menu
+              open={menuOpen}
+              onClose={closeMenu}
+              align="end"
+              dense
+              portal
+              autoFocus
+              getAnchorRect={contextPoint === null ? undefined : () => contextPoint}
+              anchor={
+                <button
+                  type="button"
+                  className={css.menuTrigger}
+                  aria-label={t("row.more", { title: room.title })}
+                  aria-expanded={menuOpen}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setContextPoint(null);
+                    setMenuOpen((prev) => !prev);
+                  }}
+                >
+                  <IconEllipsisOutlineRegular size={14} />
+                </button>
+              }
+            >
+              {startGroupConversation !== undefined && (
+                <MenuItemButton
+                  icon={<IconNewChatOutlineRegular size={14} />}
+                  disabled={remotePeerOffline}
+                  onSelect={() => {
+                    closeMenu();
+                    if (remotePeerOffline) return;
+                    phoneSidebar?.close();
+                    startGroupConversation(room);
+                  }}
+                >
+                  {t("row.newSession")}
+                </MenuItemButton>
+              )}
               <MenuItemButton
-                icon={<IconNewChatOutlineRegular size={14} />}
+                icon={<IconPlusOutlineRegular size={14} />}
                 disabled={remotePeerOffline}
                 onSelect={() => {
                   closeMenu();
                   if (remotePeerOffline) return;
                   phoneSidebar?.close();
-                  startGroupConversation(room);
+                  groupStore.openAddMemberModal(room.roomId);
                 }}
               >
-                {t("row.newSession")}
+                {t("row.addMember")}
               </MenuItemButton>
-            )}
-            <MenuItemButton
-              icon={<IconPlusOutlineRegular size={14} />}
-              disabled={remotePeerOffline}
-              onSelect={() => {
-                closeMenu();
-                if (remotePeerOffline) return;
-                phoneSidebar?.close();
-                groupStore.openAddMemberModal(room.roomId);
-              }}
-            >
-              {t("row.addMember")}
-            </MenuItemButton>
-            <MenuItemButton
-              icon={
-                room.pinned ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />
-              }
-              onSelect={togglePin}
-            >
-              {room.pinned ? t("row.unpin") : t("row.pin")}
-            </MenuItemButton>
-            <MenuItemButton
-              icon={<IconEditOutlineRegular size={14} />}
-              onSelect={() => {
-                closeMenu();
-                groupStore.openRenameModal(room.roomId);
-              }}
-            >
-              {t("row.rename")}
-            </MenuItemButton>
-            <MenuItemButton
-              separatorBefore
-              danger
-              icon={<IconTrashOutlineRegular size={14} />}
-              onSelect={() => {
-                closeMenu();
-                groupStore.openDeleteModal(room.roomId);
-              }}
-            >
-              {t("row.delete")}
-            </MenuItemButton>
-          </Menu>
-        </span>
+              <MenuItemButton
+                icon={
+                  room.pinned ? (
+                    <IconPinFillRegular size={14} />
+                  ) : (
+                    <IconPinOutlineRegular size={14} />
+                  )
+                }
+                onSelect={togglePin}
+              >
+                {room.pinned ? t("row.unpin") : t("row.pin")}
+              </MenuItemButton>
+              <MenuItemButton
+                icon={<IconEditOutlineRegular size={14} />}
+                onSelect={() => {
+                  closeMenu();
+                  groupStore.openRenameModal(room.roomId);
+                }}
+              >
+                {t("row.rename")}
+              </MenuItemButton>
+              <MenuItemButton
+                separatorBefore
+                danger
+                icon={<IconTrashOutlineRegular size={14} />}
+                onSelect={() => {
+                  closeMenu();
+                  groupStore.openDeleteModal(room.roomId);
+                }}
+              >
+                {t("row.delete")}
+              </MenuItemButton>
+            </Menu>
+          </span>
         </span>
       </div>
       {expanded && rendersOwnMemberRows && (
@@ -557,15 +566,19 @@ export const GroupSidebarRowView = memo(function GroupSidebarRowView({
           data-group-member-threads={room.roomId}
         >
           {members.map((member) => {
-            const mixedMemberHost =
-              room.remote === undefined
-                ? resolveMemberHost(member, room, workspacesList ? workspaces : undefined)
-                : undefined;
+            const resolvedMemberHost = resolveMemberHost(
+              member,
+              room,
+              workspacesList ? workspaces : undefined,
+            );
             const visibleMemberHost =
-              mixedMemberHost !== undefined && mixedMemberHost.isRemote
-                ? mixedMemberHost
+              resolvedMemberHost.isRemote &&
+              (room.remote === undefined || resolvedMemberHost.hostId !== room.remote.hostId)
+                ? resolvedMemberHost
                 : undefined;
-            const tooltipHostLabel = visibleMemberHost?.displayName ?? room.remote?.displayName;
+            const tooltipHostLabel = resolvedMemberHost.isRemote
+              ? resolvedMemberHost.displayName
+              : undefined;
             const summary = list.byId[SessionId(member.threadId)];
             const title = summary?.displayTitle?.trim();
             const agentLabels = [member.displayName, member.roleSnapshot?.name, member.harnessId];
