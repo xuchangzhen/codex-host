@@ -8,10 +8,19 @@ import type {
   HarnessInspection,
   HarnessResult,
   HarnessSession,
+  InspectHarnessAccountInput,
   InspectHarnessInput,
   OpenSessionInput,
 } from "@codexhost/harness-adapter";
-import { nativeSessionRefSchema, type HarnessModelRef } from "@codexhost/shared-contracts";
+import {
+  nativeSessionRefSchema,
+  type AccountCreditsSnapshot,
+  type HarnessAccountSnapshot,
+  type HarnessModelRef,
+} from "@codexhost/shared-contracts";
+import { readZcodeStartPlanBalance } from "./account.js";
+import { parseZcodeBalanceSnapshot, ZcodeAccountUsageCache } from "./account-usage.js";
+import { resolveInstallation } from "./installation.js";
 import { CliTransport, type TransportOptions } from "./transport.js";
 import type { ReadSystemKeyOptions } from "./credential-keyring.js";
 import {
@@ -45,6 +54,7 @@ export interface ZcodeAdapterOptions {
   openLocalPage?: (url: string) => Promise<HarnessLocalPage>;
   createVerifier?: (options: ZcodeVerifierOptions) => ZcodeVerifier;
   createTransport?: (options: TransportOptions) => CliTransport;
+  fetchImpl?: typeof fetch;
 }
 /** A deferred native draft yields the full model catalog and is discarded unpersisted. */
 async function readCatalog(transport: CliTransport) {
@@ -93,9 +103,24 @@ export class ZcodeAdapter implements HarnessAdapter {
   #prewarmed = false;
   readonly usageStatistics: ReturnType<typeof createZcodeUsageStatistics>;
   readonly auth: ZcodeAuthController;
+  readonly #accountUsage: ZcodeAccountUsageCache;
   constructor(readonly options: ZcodeAdapterOptions = {}) {
     const environment = options.environment ?? process.env;
     this.usageStatistics = createZcodeUsageStatistics(environment);
+    this.#accountUsage = new ZcodeAccountUsageCache({
+      fetchSnapshot: async (signal) => {
+        const installation = await resolveInstallation(environment, options.app).catch(() => null);
+        if (!installation) return null;
+        const reading = await readZcodeStartPlanBalance(installation, environment, {
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          signal,
+        });
+        if (!reading) return null;
+        return parseZcodeBalanceSnapshot(reading.balance, {
+          label: reading.userId ?? (reading.channel === "zai_cn" ? "ZCode CN" : "ZCode"),
+        });
+      },
+    });
     this.auth = new ZcodeAuthController({
       environment,
       app: options.app,
@@ -103,8 +128,23 @@ export class ZcodeAdapter implements HarnessAdapter {
       dependencies: options.authDependencies,
       onAuthChanged: () => {
         this.#inspectedModels.clear();
+        this.#accountUsage.invalidate();
       },
     });
+  }
+
+  credits(): AccountCreditsSnapshot | null {
+    return this.#closed ? null : this.#accountUsage.credits();
+  }
+
+  async refreshCredits(): Promise<AccountCreditsSnapshot | null> {
+    const snapshot = await this.inspectAccount();
+    return snapshot?.credits ?? null;
+  }
+
+  async inspectAccount(input?: InspectHarnessAccountInput): Promise<HarnessAccountSnapshot | null> {
+    if (this.#closed) return null;
+    return this.#accountUsage.inspect(input?.refresh === true);
   }
   #sharedVerifier = (appVersion: string) =>
     (this.#verifier ??= (this.options.createVerifier ?? createZcodeVerifier)({
@@ -381,6 +421,7 @@ export class ZcodeAdapter implements HarnessAdapter {
   }
   async close() {
     this.#closed = true;
+    this.#accountUsage.close();
     this.auth.dispose();
     this.#inspectedModels.clear();
     await Promise.all([...this.#sessions].map((session) => session.close()));

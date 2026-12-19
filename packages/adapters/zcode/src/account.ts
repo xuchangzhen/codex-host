@@ -40,12 +40,16 @@ async function readDeviceMid(installation: ZcodeInstallation): Promise<string> {
   }
 }
 
+const numericFieldSchema = z.union([z.number(), z.string()]).nullish();
+
 const balanceResponseSchema = z.object({
   success: z.boolean().nullish(),
   code: z.number().nullish(),
   data: z
     .object({
       server_time: z.number().nullish(),
+      displayMode: z.string().nullish(),
+      display_mode: z.string().nullish(),
       plans: z
         .array(
           z.object({
@@ -53,7 +57,7 @@ const balanceResponseSchema = z.object({
             user_plan_id: z.string().nullish(),
             name: z.string().nullish(),
             status: z.string().nullish(),
-            ends_at: z.union([z.number(), z.string()]).nullish(),
+            ends_at: numericFieldSchema,
           }),
         )
         .nullish(),
@@ -64,12 +68,20 @@ const balanceResponseSchema = z.object({
             plan_id: z.string().nullish(),
             capabilities: z.array(z.string()).nullish(),
             show_name: z.string().nullish(),
+            unit_type: z.string().nullish(),
+            meter: z.string().nullish(),
+            total_units: numericFieldSchema,
+            used_units: numericFieldSchema,
+            remaining_units: numericFieldSchema,
+            available_units: numericFieldSchema,
+            expires_at: numericFieldSchema,
           }),
         )
         .nullish(),
     })
     .nullish(),
 });
+export type ZcodeBalanceData = NonNullable<z.infer<typeof balanceResponseSchema>["data"]>;
 type BalanceData = z.infer<typeof balanceResponseSchema>["data"];
 
 /**
@@ -145,17 +157,20 @@ async function queryStartPlanBalance(
   appVersion: string,
   jwt: string,
   deviceMid: string,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<BalanceData | undefined> {
   try {
     const url = new URL(`${origin}/api/v1/zcode-plan/billing/balance`);
     url.searchParams.set("app_version", appVersion);
-    const response = await fetch(url, {
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await fetchImpl(url, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${jwt}`,
         "X-Device-Mid": deviceMid,
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) return undefined;
     const parsed = balanceResponseSchema.safeParse(await response.json());
@@ -170,6 +185,47 @@ async function queryStartPlanBalance(
     return payload.data;
   } catch {
     return undefined;
+  }
+}
+
+/** Passive read-only Start Plan balance fetch for account quota telemetry; never prompts Keychain. */
+export async function readZcodeStartPlanBalance(
+  installation: ZcodeInstallation,
+  environment: NodeJS.ProcessEnv,
+  options?: {
+    fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    readSystemKeyOptions?: ReadSystemKeyOptions;
+  },
+): Promise<{ balance: ZcodeBalanceData; userId?: string; channel: LoginChannel } | null> {
+  try {
+    const credential = await readCredentials(
+      installation,
+      environment,
+      undefined,
+      options?.readSystemKeyOptions ?? {},
+    );
+    const channel = await readLoginChannel(credential);
+    if (!channel) return null;
+    const [jwt, deviceMid, userId] = await Promise.all([
+      readStartJwt(credential, channel),
+      readDeviceMid(installation),
+      readOAuthUserId(credential, channel),
+    ]);
+    if (!jwt || !deviceMid) return null;
+    const origin = resolveEndpointOrigin(environment);
+    const balance = await queryStartPlanBalance(
+      origin,
+      installation.version,
+      jwt,
+      deviceMid,
+      options?.fetchImpl,
+      options?.signal,
+    );
+    if (!balance) return null;
+    return { balance, ...(userId ? { userId } : {}), channel };
+  } catch {
+    return null;
   }
 }
 

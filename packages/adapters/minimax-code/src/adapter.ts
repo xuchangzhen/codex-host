@@ -7,16 +7,20 @@ import type {
   HarnessSession,
   HarnessSubagentCapability,
   HostThreadSnapshot,
+  InspectHarnessAccountInput,
   InspectHarnessInput,
   OpenSessionInput,
   ReadThreadSnapshotInput,
 } from "@codexhost/harness-adapter";
 import {
   harnessInspectionSchema,
+  type AccountCreditsSnapshot,
+  type HarnessAccountSnapshot,
   type HarnessInspection,
   type HarnessInstallationState,
 } from "@codexhost/shared-contracts";
 import { AcpTransport } from "./acp-transport.js";
+import { fetchMiniMaxAccountSnapshot, MiniMaxAccountUsageCache } from "./account-usage.js";
 import {
   createMiniMaxAuth,
   type MiniMaxAuthController,
@@ -68,6 +72,7 @@ export interface MiniMaxCodeAdapterOptions {
   readonly spawnLogin?: MiniMaxSpawnLogin;
   readonly runLogout?: MiniMaxRunLogout;
   readonly promptIdleTimeoutMs?: number;
+  readonly fetchImpl?: typeof fetch;
 }
 
 export class MiniMaxCodeAdapter implements HarnessAdapter {
@@ -75,6 +80,7 @@ export class MiniMaxCodeAdapter implements HarnessAdapter {
   readonly liveCommandCatalog = true;
   readonly auth: HarnessAuthCapability;
   readonly #auth: MiniMaxAuthController;
+  readonly #accountUsage: MiniMaxAccountUsageCache;
   readonly #sessions = new Set<MiniMaxSession>();
   readonly #inspections = new Set<AcpTransport>();
   readonly #promptIdleTimeoutMs: number | undefined;
@@ -87,6 +93,16 @@ export class MiniMaxCodeAdapter implements HarnessAdapter {
     options: MiniMaxCodeAdapterOptions = {},
   ) {
     this.#promptIdleTimeoutMs = options.promptIdleTimeoutMs;
+    this.#accountUsage = new MiniMaxAccountUsageCache({
+      fetchSnapshot: async (signal) => {
+        const env = await this.#auth.resolveEnvironment(this.environment);
+        return fetchMiniMaxAccountSnapshot({
+          environment: env,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          signal,
+        });
+      },
+    });
     this.#auth = createMiniMaxAuth({
       ...(options.authSlotsDir ? { authSlotsDir: options.authSlotsDir } : {}),
       environment: this.environment,
@@ -95,9 +111,24 @@ export class MiniMaxCodeAdapter implements HarnessAdapter {
       ...(options.runLogout ? { runLogout: options.runLogout } : {}),
       onAuthChanged: () => {
         this.#availability = undefined;
+        this.#accountUsage.invalidate();
       },
     });
     this.auth = this.#auth;
+  }
+
+  credits(): AccountCreditsSnapshot | null {
+    return this.#closed ? null : this.#accountUsage.credits();
+  }
+
+  async refreshCredits(): Promise<AccountCreditsSnapshot | null> {
+    const snapshot = await this.inspectAccount();
+    return snapshot?.credits ?? null;
+  }
+
+  async inspectAccount(input?: InspectHarnessAccountInput): Promise<HarnessAccountSnapshot | null> {
+    if (this.#closed) return null;
+    return this.#accountUsage.inspect(input?.refresh === true);
   }
 
   async installation(action: "check" | "update"): Promise<HarnessInstallationState> {
@@ -290,6 +321,7 @@ export class MiniMaxCodeAdapter implements HarnessAdapter {
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.#accountUsage.close();
     await Promise.all([
       Promise.resolve(this.#auth.dispose?.()),
       ...[...this.#sessions].map((session) => session.close()),

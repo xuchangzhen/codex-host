@@ -717,6 +717,27 @@ export class KiroAcpTransport {
     );
   }
 
+  /** Session-free `_kiro/account/getUsage` query on a short-lived ACP transport. */
+  async queryAccountUsage(): Promise<unknown> {
+    if (this.#closed || this.#closing) {
+      throw new KiroTransportError("unavailable", "Kiro ACP Transport is closed");
+    }
+    try {
+      await this.#ensureInitialized();
+      const connection = this.#connection;
+      if (!connection || this.#closed || this.#closing) {
+        throw new KiroTransportError("unavailable", "Kiro ACP is unavailable");
+      }
+      return await withTimeout(
+        connection.request("_kiro/account/getUsage", {}),
+        this.#commandTimeoutMs,
+        "Kiro account usage",
+      );
+    } catch (error) {
+      throw classifyStartupError(error, this.#stderrTail);
+    }
+  }
+
   async #ensureInitialized(): Promise<InitializeResponse> {
     if (this.#initialize) return this.#initialize;
     if (this.#child || this.#closed) throw new Error("Kiro ACP Transport cannot be started twice");

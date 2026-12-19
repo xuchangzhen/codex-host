@@ -42,6 +42,14 @@ export {
 
 export { KiroSessionImport } from "./session-import.js";
 
+export {
+  KiroAccountUsageCache,
+  parseKiroAccountUsage,
+  parseKiroWhoamiJson,
+  readKiroWhoamiIdentity,
+} from "./account-usage.js";
+export type { KiroAccountIdentity, KiroAccountUsageCacheOptions } from "./account-usage.js";
+
 export { KIRO_COMMANDS, KIRO_COMMAND_CATALOG } from "./commands.js";
 
 export { projectKiroFileChanges, DEFAULT_KIRO_FILE_CHANGE_TEXT_LIMIT } from "./file-diff.js";

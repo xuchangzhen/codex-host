@@ -34,6 +34,7 @@ import type {
   HostQuestionInteraction,
   HostThreadSnapshot,
   HostUsage,
+  InspectHarnessAccountInput,
   InspectHarnessInput,
   InteractionRespondAccepted,
   InteractionRespondCommand,
@@ -61,6 +62,8 @@ import {
   validateHostQuestionResponse,
 } from "@codexhost/harness-adapter";
 import {
+  type AccountCreditsSnapshot,
+  type HarnessAccountSnapshot,
   type HarnessCommandCatalog,
   harnessIdSchema,
   harnessModelRefSchema,
@@ -84,6 +87,12 @@ import {
   type KiroTransportEvent,
 } from "./acp-transport.js";
 import { KiroExecutableError, resolveKiroExecutable } from "./command.js";
+import {
+  KiroAccountUsageCache,
+  parseKiroAccountUsage,
+  readKiroWhoamiIdentity,
+  type KiroAccountIdentity,
+} from "./account-usage.js";
 import { KiroAuthController, type KiroAuthDependencies } from "./auth.js";
 import { KIRO_COMMAND_CATALOG, formatKiroCommandResult } from "./commands.js";
 import {
@@ -163,6 +172,7 @@ export interface KiroAcpTransportLike {
   cancel(): Promise<void>;
   compact(): Promise<unknown>;
   sendExtensionRequest(method: string, params: Record<string, unknown>): Promise<unknown>;
+  queryAccountUsage?(): Promise<unknown>;
   close(): Promise<void>;
   /** Latest native command list of the open Session; absent on older transports. */
   readonly availableCommands?: readonly KiroAvailableCommand[] | null;
@@ -186,6 +196,11 @@ export interface KiroAdapterDependencies {
   ): Promise<KiroNativeSessionLocation | null>;
   readSnapshot?(location: KiroNativeSessionLocation): Promise<HostThreadSnapshot>;
   inspectInstallation?(): void;
+  readWhoami?(options: {
+    command?: string | undefined;
+    environment?: NodeJS.ProcessEnv | undefined;
+    cwd: string;
+  }): Promise<KiroAccountIdentity | undefined>;
 }
 
 export class KiroAdapter implements HarnessAdapter {
@@ -247,11 +262,17 @@ export class KiroAdapter implements HarnessAdapter {
   >();
   readonly #inspectionInFlight = new Map<string, Promise<HarnessInspection>>();
   readonly #inspectionTasks = new Set<Promise<HarnessInspection>>();
+  readonly #accountTransports = new Set<KiroAcpTransportLike>();
+  readonly #accountUsage: KiroAccountUsageCache;
+  #closed = false;
 
   constructor(options: KiroAdapterOptions = {}, deps: KiroAdapterDependencies = {}) {
     this.#options = options;
     this.#deps = deps;
     this.sessionImport = new KiroSessionImport({ ...process.env, ...options.environment });
+    this.#accountUsage = new KiroAccountUsageCache({
+      fetchSnapshot: () => this.#fetchAccountSnapshot(),
+    });
     this.auth = new KiroAuthController({
       baseEnvironment: { ...process.env, ...options.environment },
       command: options.command,
@@ -266,8 +287,67 @@ export class KiroAdapter implements HarnessAdapter {
       onAuthChanged: () => {
         this.#inspectionCache.clear();
         this.#inspectionInFlight.clear();
+        this.#accountUsage.invalidate();
       },
     });
+  }
+
+  credits(): AccountCreditsSnapshot | null {
+    return this.#closed ? null : this.#accountUsage.credits();
+  }
+
+  async refreshCredits(): Promise<AccountCreditsSnapshot | null> {
+    const snapshot = await this.inspectAccount();
+    return snapshot?.credits ?? null;
+  }
+
+  async inspectAccount(input?: InspectHarnessAccountInput): Promise<HarnessAccountSnapshot | null> {
+    if (this.#closed) return null;
+    return this.#accountUsage.inspect(input?.refresh === true);
+  }
+
+  async #fetchAccountSnapshot(): Promise<HarnessAccountSnapshot | null> {
+    if (this.#closed) return null;
+    const effectiveEnvironment = this.#options.authSlotsDir
+      ? await this.auth.ensureEnvironmentLoaded()
+      : this.auth.hasActiveEnvOverride()
+        ? this.auth.effectiveEnvironment()
+        : this.#options.environment;
+    try {
+      if (this.#deps.inspectInstallation) {
+        this.#deps.inspectInstallation();
+      } else {
+        resolveKiroExecutable({
+          ...(this.#options.command ? { command: this.#options.command } : {}),
+          environment: effectiveEnvironment ?? process.env,
+        });
+      }
+    } catch {
+      return null;
+    }
+    if (this.#closed) return null;
+    const cwd = process.cwd();
+    const transport = this.#createTransport(cwd, effectiveEnvironment);
+    if (!transport.queryAccountUsage) return null;
+    this.#accountTransports.add(transport);
+    try {
+      const readWhoami = this.#deps.readWhoami ?? readKiroWhoamiIdentity;
+      const [rawUsage, identity] = await Promise.all([
+        transport.queryAccountUsage(),
+        readWhoami({
+          ...(this.#options.command ? { command: this.#options.command } : {}),
+          environment: effectiveEnvironment ?? process.env,
+          cwd,
+        }).catch(() => undefined),
+      ]);
+      if (this.#closed) return null;
+      return parseKiroAccountUsage(rawUsage, identity);
+    } catch {
+      return null;
+    } finally {
+      this.#accountTransports.delete(transport);
+      await transport.close().catch(() => undefined);
+    }
   }
 
   async inspect(input: InspectHarnessInput = {}): Promise<HarnessInspection> {
@@ -661,14 +741,20 @@ export class KiroAdapter implements HarnessAdapter {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
+    this.#accountUsage.close();
     try {
       await Promise.all([
         this.auth.dispose(),
         this.sessionImport.close(),
         ...this.#inspectionTasks,
+        ...[...this.#accountTransports].map((transport) =>
+          transport.close().catch(() => undefined),
+        ),
         ...[...this.#sessions].map((session) => session.close()),
       ]);
     } finally {
+      this.#accountTransports.clear();
       this.#inspectionCache.clear();
     }
   }
