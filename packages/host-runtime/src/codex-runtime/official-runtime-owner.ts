@@ -260,6 +260,11 @@ export class OfficialRuntimeOwner {
     return this.#hasStartedSuccessfully;
   }
 
+  /** Latest bounded startup failure category, cleared once a generation starts successfully. */
+  get lastStartupFailureReason(): StartupReason | undefined {
+    return this.#lastStartupFailureReason;
+  }
+
   start(): Promise<void> {
     if (this.#starting) return this.#starting;
     if (this.#backend || this.#phase !== "stopped")

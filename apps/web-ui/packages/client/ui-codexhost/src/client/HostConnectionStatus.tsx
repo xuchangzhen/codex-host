@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
+import { detectUserErrorLocale, formatUserActionableError } from "@codexhost/shared-contracts";
 import type { SessionListState } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { ConnectionHandle } from "@deepseek-ai/dsh-client-connection/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
@@ -199,6 +200,15 @@ export function HostConnectionStatus({
   const lastSyncedAt = useSession((session) =>
     notice === undefined || notice.kind === "history" ? undefined : session.lastSyncedAt,
   );
+  const errorLocale = detectUserErrorLocale(t("connection.historyStale"));
+  const formattedHistoryMessage =
+    notice?.kind === "history"
+      ? formatUserActionableError(notice.message, { locale: errorLocale, code: notice.code })
+      : undefined;
+  const formattedErrorDetail =
+    notice?.kind === "error" && notice.detail
+      ? formatUserActionableError(notice.detail, { locale: errorLocale, code: notice.code })
+      : undefined;
   return (
     <>
       {notice?.kind === "connection" ? (
@@ -231,7 +241,7 @@ export function HostConnectionStatus({
             <span>
               {t(notice.unsupported ? "connection.unsupportedHistory" : "connection.historyStale")}
             </span>
-            <span className={css.detail}>{notice.message}</span>
+            <span className={css.detail}>{formattedHistoryMessage}</span>
           </div>
           <button type="button" className={css.retry} disabled={retrying} onClick={retryRead}>
             {t(retrying ? "connection.retryingHistory" : "connection.retryHistory")}
@@ -248,7 +258,9 @@ export function HostConnectionStatus({
             <span>
               {t(notice.unsupported ? "connection.unsupportedHistory" : "connection.error")}
             </span>
-            {notice.detail ? <span className={css.detail}>{notice.detail}</span> : null}
+            {formattedErrorDetail ? (
+              <span className={css.detail}>{formattedErrorDetail}</span>
+            ) : null}
             {lastSyncedAt !== undefined ? (
               <span className={css.detail}>
                 {t("connection.lastSynced", {

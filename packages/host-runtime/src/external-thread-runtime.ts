@@ -1397,6 +1397,9 @@ export class ExternalThreadRuntime {
                 readOnlyProjection: options?.readOnlyProjection === true,
               });
             }
+            if (snapshot.error.code === "sessionNotFound" && isRecreateableEmptyRecord(record)) {
+              return this.#buildEmptyColdRead(record, harnessId, { cacheHistory });
+            }
             if (snapshot.error.code !== "unsupported") {
               return {
                 kind: "error",
@@ -1489,6 +1492,57 @@ export class ExternalThreadRuntime {
         ...(effectiveModel ? { effectiveModel } : {}),
         ...(effectiveThinkingOptionId ? { effectiveThinkingOptionId } : {}),
         ...(effectivePermissionModeId ? { effectivePermissionModeId } : {}),
+      },
+    };
+  }
+
+  async #buildEmptyColdRead(
+    record: StoredThreadRecordV1,
+    harnessId: ExternalHarnessId,
+    {
+      cacheHistory = true,
+    }: {
+      cacheHistory?: boolean;
+    } = {},
+  ): Promise<Extract<ExternalThreadColdRead, { kind: "cold" }>> {
+    const storedSelection = decodeExternalTransportSelection(
+      record.harnessId,
+      record.transportModelId,
+    );
+    const sessionId = await this.#repository.sessionTreeId(record);
+    const thread = externalThreadValue({
+      record,
+      turns: [],
+      sessionId,
+      fallbackPreview: this.#detachedPreviews.get(record.hostThreadId),
+    });
+    if (cacheHistory) {
+      if (this.#coldHistoryCache.size >= 32) {
+        const oldest = this.#coldHistoryCache.keys().next().value;
+        if (oldest !== undefined) this.#coldHistoryCache.delete(oldest);
+      }
+      this.#coldHistoryCache.set(record.hostThreadId, {
+        revision: record.revision,
+        turns: [],
+        historicalPlans: new Map(),
+      });
+    }
+    return {
+      kind: "cold",
+      record,
+      sessionId,
+      thread,
+      turns: [],
+      historicalPlans: new Map(),
+      persistentPlan: this.#persistentPlanHarnesses.has(harnessId),
+      configuration: {
+        ...(storedSelection?.model ? { effectiveModel: storedSelection.model } : {}),
+        ...(storedSelection?.thinkingOptionId
+          ? { effectiveThinkingOptionId: storedSelection.thinkingOptionId }
+          : {}),
+        ...(storedSelection?.permissionModeId
+          ? { effectivePermissionModeId: storedSelection.permissionModeId }
+          : {}),
       },
     };
   }
@@ -1601,6 +1655,9 @@ export class ExternalThreadRuntime {
           }
 
           if (!opened.ok) {
+            if (opened.error.code === -32079 && isRecreateableEmptyRecord(record)) {
+              return this.#buildEmptyColdRead(record, harnessId);
+            }
             return {
               kind: "error",
               error: opened.error,

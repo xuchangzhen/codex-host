@@ -261,6 +261,7 @@ export type {
 export * from "./harness-launch-settings.js";
 export * from "./harness-installation.js";
 export * from "./codex-engine.js";
+export * from "./user-error-guidance.js";
 export { codexhostErrorSchema } from "./errors.js";
 export {
   CODEX_RESET_CREDITS_CONSUME_METHOD,

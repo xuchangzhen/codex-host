@@ -37,6 +37,7 @@ import {
 import { ChatNodeSeat } from "./ChatNodeSeat.tsx";
 import { ChatGroupSeat } from "./ChatGroupSeat.tsx";
 import { chatRenderKey } from "./render-entry.ts";
+import { detectUserErrorLocale, formatUserActionableError } from "@codexhost/shared-contracts";
 import { assertNever } from "@deepseek-ai/dsh-util-values";
 import { TurnNavigator } from "./TurnNavigator.tsx";
 import { RunningStatus } from "./RunningStatus.tsx";
@@ -623,7 +624,13 @@ export function ChatView({
             {openState === "error" && openError !== null && (
               <div className={css.openError} role="alert">
                 <span className={css.openErrorText}>
-                  {t("chat.loadError", { message: openError.message, code: openError.code })}
+                  {t("chat.loadError", {
+                    message: formatUserActionableError(openError.message, {
+                      locale: detectUserErrorLocale(t("chat.loadingHistory")),
+                      code: openError.code,
+                    }),
+                    code: openError.code,
+                  })}
                 </span>
                 {retryOpen !== undefined && (
                   <Button
@@ -642,7 +649,11 @@ export function ChatView({
                 {olderError != null ? (
                   <>
                     <span role="alert">
-                      {t("chat.loadOlderError", { message: olderError.message })}
+                      {t("chat.loadOlderError", {
+                        message: formatUserActionableError(olderError.message, {
+                          locale: detectUserErrorLocale(t("chat.loadingHistory")),
+                        }),
+                      })}
                     </span>
                     <button type="button" disabled={loadingOlder} onClick={scroll.loadEarlier}>
                       {t("chat.retryOlder")}

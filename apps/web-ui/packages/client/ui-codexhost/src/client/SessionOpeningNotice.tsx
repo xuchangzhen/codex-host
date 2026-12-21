@@ -1,10 +1,8 @@
 /** ID resolution remains visible and retryable without hiding the conversation shell. */
 import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import {
-  IconCloseOutlineRegular,
-  usePortalContainer,
-} from "@deepseek-ai/dsh-client-ui-primitives";
+import { IconCloseOutlineRegular, usePortalContainer } from "@deepseek-ai/dsh-client-ui-primitives";
+import { detectUserErrorLocale, formatUserActionableError } from "@codexhost/shared-contracts";
 import type { UiWorkspace } from "@deepseek-ai/dsh-client-ui-workspace/client";
 import type { PropsLocale, PropsRuntime } from "@deepseek-ai/dsh-client-ui-slots";
 import { isMainViewCoveredByPanel } from "./shell-badge.ts";
@@ -38,12 +36,15 @@ function OpeningNoticeContent({
   dismiss?: (() => void) | undefined;
 } & PropsLocale<"codexhostImport">) {
   if (opening.state === "idle") return null;
+  const locale = detectUserErrorLocale(t("opening.error"));
+  const detailMessage =
+    opening.state === "error" ? formatUserActionableError(opening.message, { locale }) : undefined;
   return (
     <>
       <div className={css.copy}>
         <span>{t(opening.state === "loading" ? "opening.loading" : "opening.error")}</span>
         <span className={css.detail}>{opening.sessionId}</span>
-        {opening.state === "error" ? <span className={css.detail}>{opening.message}</span> : null}
+        {detailMessage !== undefined ? <span className={css.detail}>{detailMessage}</span> : null}
       </div>
       {opening.state === "error" ? (
         <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -51,12 +52,7 @@ function OpeningNoticeContent({
             {t("connection.retry")}
           </button>
           {dismiss ? (
-            <button
-              type="button"
-              className={css.retry}
-              aria-label={t("close")}
-              onClick={dismiss}
-            >
+            <button type="button" className={css.retry} aria-label={t("close")} onClick={dismiss}>
               <IconCloseOutlineRegular size={13} />
             </button>
           ) : null}

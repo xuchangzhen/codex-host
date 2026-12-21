@@ -640,7 +640,11 @@ export class HarnessDelegationCoordinator {
     const location = await this.#externalRuntime.locate(input.threadId);
     if (location.kind === "official") return this.#sendOfficial(input);
     if (location.kind === "error") throw externalThreadError(location.error, { notStarted: true });
-    const { thread } = await this.#resolveExternalThread(input.threadId, { notStarted: true });
+    const { thread } = await this.#resolveExternalThread(
+      input.threadId,
+      { notStarted: true },
+      { recreateEmptySessionOnNotFound: true },
+    );
     if (thread.record.subagent) {
       throw new DelegationControlError("DELEGATION_FAILED", "Thread is read-only", {
         readOnly: true,
@@ -822,7 +826,11 @@ export class HarnessDelegationCoordinator {
   async #resolveExternalThread(
     threadId: string,
     details?: { notStarted: true },
-    options?: { touch?: boolean; preserveUpdatedAt?: boolean },
+    options?: {
+      touch?: boolean;
+      preserveUpdatedAt?: boolean;
+      recreateEmptySessionOnNotFound?: boolean;
+    },
   ) {
     const resolution = await this.#externalRuntime.resolve(threadId, options);
     if (resolution.kind === "error") throw externalThreadError(resolution.error, details);

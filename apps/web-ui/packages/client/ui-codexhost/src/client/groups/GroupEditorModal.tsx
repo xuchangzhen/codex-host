@@ -15,6 +15,8 @@ import { DEFAULT_GROUP_MAX_AGENT_HOPS } from "@codexhost/shared-contracts/group-
 import { localizeHarnessPresentation } from "@codexhost/shared-contracts/constants";
 import { resolveRemotePeerColor } from "@codexhost/shared-contracts/remote-peers";
 import {
+  detectUserErrorLocale,
+  formatUserActionableError,
   harnessThinkingOptionIdSchema,
   isKnownHarnessDefaultModel,
   remotePeerHostIdSchema,
@@ -2377,7 +2379,11 @@ function GroupEditorModalContent({
       {error !== null && (
         <div className={css.errorBanner} role="alert">
           <IconWarningOutlineRegular size={14} className={css.errorIcon} />
-          <span>{error}</span>
+          <span>
+            {formatUserActionableError(error, {
+              locale: detectUserErrorLocale(t("editor.hostLabel")),
+            })}
+          </span>
         </div>
       )}
 

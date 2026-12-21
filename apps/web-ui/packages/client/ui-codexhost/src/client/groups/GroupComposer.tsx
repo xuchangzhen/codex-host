@@ -18,13 +18,15 @@ import clsx from "clsx";
 import { composeAnnotatedMessage } from "@codexhost/shared-contracts/annotations";
 import { GROUP_MEMBER_MENTION_ALL_TARGET } from "@codexhost/shared-contracts/group-chat";
 import { resolveRemotePeerColor } from "@codexhost/shared-contracts/remote-peers";
-import type {
-  GroupAttachment,
-  GroupMember,
-  GroupMessage,
-  GroupRoom,
-  GroupsUpdateParams,
-  ResponseAnnotation,
+import {
+  detectUserErrorLocale,
+  formatUserActionableError,
+  type GroupAttachment,
+  type GroupMember,
+  type GroupMessage,
+  type GroupRoom,
+  type GroupsUpdateParams,
+  type ResponseAnnotation,
 } from "@codexhost/shared-contracts";
 import type { WorkspaceSnapshot } from "@deepseek-ai/dsh-api-workspace-controller/client";
 import type { TranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
@@ -741,12 +743,18 @@ export const GroupComposer = memo(function GroupComposer({
   };
 
   const failedAttachment = attachments.find((item) => item.status === "error");
-  const composerError = failedAttachment
+  const rawComposerError = failedAttachment
     ? t("composer.uploadFailed", {
         name: failedAttachment.name,
         message: failedAttachment.error ?? "",
       })
     : (draftSnapshot.sendError ?? localError);
+  const composerError =
+    rawComposerError !== null
+      ? formatUserActionableError(rawComposerError, {
+          locale: detectUserErrorLocale(t("composer.stopping")),
+        })
+      : null;
   const annotationTrayLabels = useMemo(() => groupAnnotationTrayLabels(t), [t]);
   const annotationTrayItems = useMemo<readonly ResponseAnnotationTrayItem[]>(
     () =>

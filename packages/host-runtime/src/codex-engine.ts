@@ -16,6 +16,7 @@ import {
   codexInstallationTaskParamsSchema,
   codexStatusParamsSchema,
   codexStatusResultSchema,
+  formatNativeCodexUnavailableDiagnostic,
   type CodexInstallationState,
   type CodexInstallationTask,
   type CodexStatusResult,
@@ -139,6 +140,21 @@ export class CodexEngineController {
     this.#cachedLatest = undefined;
   }
 
+  /**
+   * Build a bounded, actionable explanation for why official Native Codex is unavailable using
+   * the latest cached status/discovery and startup failure reason, without spawning a probe.
+   */
+  diagnoseUnavailable(startupReason?: string): string {
+    const cached = this.#cachedStatus;
+    const discovery = cached?.discovery ?? this.#options.runtimeControl?.lastDiscovery?.() ?? null;
+    const codexStatus = cached?.result ?? null;
+    return formatNativeCodexUnavailableDiagnostic({
+      codexStatus,
+      discovery,
+      startupReason,
+    });
+  }
+
   async status(params: unknown = {}): Promise<CodexStatusResult> {
     const parsed = codexStatusParamsSchema.safeParse(params ?? {});
     if (!parsed.success) {
@@ -211,14 +227,15 @@ export class CodexEngineController {
       });
 
       if (discovery.executablePath && !startup.fromDesktop && this.#options.runtimeControl) {
-        await this.#options.runtimeControl.applyDiscoveredExecutable(discovery.executablePath);
+        await this.#options.runtimeControl.applyDiscoveredExecutable(discovery.executablePath, {
+          discovery,
+        });
       } else if (
         !discovery.executablePath &&
         !startup.fromDesktop &&
-        startup.stockCodexPath &&
         this.#options.runtimeControl
       ) {
-        await this.#options.runtimeControl.applyDiscoveredExecutable("");
+        await this.#options.runtimeControl.applyDiscoveredExecutable("", { discovery });
       }
 
       if (!discovery.executablePath) {

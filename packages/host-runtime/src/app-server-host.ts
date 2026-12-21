@@ -1667,6 +1667,8 @@ export class AppServerHost {
               events: this.clientEvents,
               asyncQuestions: this.#asyncQuestions,
               refreshBeforeRequest: () => this.#officialRuntimeScope.refreshBeforeRequest(),
+              formatUnavailableError: (error?: unknown) =>
+                this.#nativeCodexUnavailableMessage(error),
               request: (method: string, params: JsonObject) =>
                 this.#requestClientNative(method, params),
               respond: (
@@ -1993,7 +1995,19 @@ export class AppServerHost {
       roles: this.#roles,
       readDelegationDefault: async (harnessId) =>
         (await this.#preferences.get("external")).values.delegation?.byHarness[harnessId],
-      inspectOfficial: (input) => this.#inspectOfficialDelegationTarget(input),
+      inspectOfficial: async (input) => {
+        try {
+          return await this.#inspectOfficialDelegationTarget(input);
+        } catch (error) {
+          if (isOfficialRuntimeUnavailableError(error)) {
+            throw new DelegationControlError(
+              "DELEGATION_FAILED",
+              this.#nativeCodexUnavailableMessage(error),
+            );
+          }
+          throw error;
+        }
+      },
       readOfficial: (input) => this.#readOfficialDelegationThread(input),
       exportOfficial: async (input) =>
         exportDelegationThread(
@@ -5075,7 +5089,7 @@ export class AppServerHost {
       return { result: (response.result ?? null) as JsonValue };
     } catch (error) {
       if (error instanceof OfficialAdmissionError)
-        return { error: { code: -32090, message: "Native Codex is unavailable" } };
+        return { error: { code: -32090, message: this.#nativeCodexUnavailableMessage(error) } };
       if (isRecord(error) && typeof error.code === "number")
         return { error: { code: error.code, message: errorMessage(error) } };
       return {
@@ -5085,6 +5099,16 @@ export class AppServerHost {
         },
       };
     }
+  }
+
+  #nativeCodexUnavailableMessage(error?: unknown): string {
+    const hasExplicitCause =
+      error instanceof OfficialStartupError ||
+      (error instanceof OfficialAdmissionError && error.cause !== undefined);
+    const startupReason = hasExplicitCause
+      ? officialStartupReason(error)
+      : this.#officialRuntimeScope.owner.lastStartupFailureReason;
+    return this.#codexEngine.diagnoseUnavailable(startupReason);
   }
 
   #respondClientNative(
@@ -8969,7 +8993,10 @@ export class AppServerHost {
               status: error instanceof OfficialAdmissionError ? "notInstalled" : "error",
               error: {
                 code: "unavailable",
-                message: errorMessage(error),
+                message:
+                  error instanceof OfficialAdmissionError
+                    ? this.#nativeCodexUnavailableMessage(error)
+                    : errorMessage(error),
                 retryable: false,
               },
             },
@@ -9808,7 +9835,9 @@ export class AppServerHost {
       await this.#writer.json(rpcError(request, -32602, "Invalid Thread command parameters"));
       return;
     }
-    const resolution = await this.#resolveExternalThread(params.data.threadId);
+    const resolution = await this.#resolveExternalThread(params.data.threadId, {
+      recreateEmptySessionOnNotFound: true,
+    });
     if (await this.#writeResolutionError(request, resolution)) return;
     if (resolution.kind !== "external") {
       const { commandId, threadId } = params.data;
@@ -10131,7 +10160,9 @@ export class AppServerHost {
       await this.#writer.json(rpcError(request, -32602, "Invalid Thread Model selection params"));
       return;
     }
-    const resolution = await this.#resolveExternalThread(params.data.threadId);
+    const resolution = await this.#resolveExternalThread(params.data.threadId, {
+      recreateEmptySessionOnNotFound: true,
+    });
     if (resolution.kind === "error") {
       await this.#writer.json(rpcError(request, resolution.error.code, resolution.error.message));
       return;
@@ -10265,7 +10296,9 @@ export class AppServerHost {
       );
       return;
     }
-    const resolution = await this.#resolveExternalThread(params.data.threadId);
+    const resolution = await this.#resolveExternalThread(params.data.threadId, {
+      recreateEmptySessionOnNotFound: true,
+    });
     if (resolution.kind === "error") {
       await this.#writer.json(rpcError(request, resolution.error.code, resolution.error.message));
       return;
@@ -10409,7 +10442,9 @@ export class AppServerHost {
       );
       return;
     }
-    const resolution = await this.#resolveExternalThread(params.data.threadId);
+    const resolution = await this.#resolveExternalThread(params.data.threadId, {
+      recreateEmptySessionOnNotFound: true,
+    });
     if (resolution.kind === "error") {
       await this.#writer.json(rpcError(request, resolution.error.code, resolution.error.message));
       return;

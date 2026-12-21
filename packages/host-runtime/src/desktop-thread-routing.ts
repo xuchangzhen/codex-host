@@ -99,7 +99,11 @@ export interface DesktopThreadRoutingHost {
   locateExternalThread(threadId: string): Promise<ExternalThreadLocation>;
   resolveExternalThread(
     threadId: string,
-    options?: { skipInitialSnapshot?: boolean; cwd?: string },
+    options?: {
+      skipInitialSnapshot?: boolean;
+      cwd?: string;
+      recreateEmptySessionOnNotFound?: boolean;
+    },
   ): Promise<ExternalThreadResolution>;
   replayExternalSteer(request: JsonRpcRequest, threadId: string): Promise<boolean>;
   readColdExternalThread(threadId: string): Promise<ExternalThreadColdRead>;
@@ -350,7 +354,9 @@ export class DesktopThreadRouting {
       const params = routingParams(request);
       const resolution =
         typeof params.threadId === "string"
-          ? await this.#host.resolveExternalThread(params.threadId)
+          ? await this.#host.resolveExternalThread(params.threadId, {
+              recreateEmptySessionOnNotFound: true,
+            })
           : ({ kind: "official" } as const);
       if (await this.#host.writeResolutionError(request, resolution)) return true;
       if (resolution.kind !== "external") {
@@ -388,7 +394,9 @@ export class DesktopThreadRouting {
       const params = routingParams(request);
       const resolution =
         typeof params.threadId === "string"
-          ? await this.#host.resolveExternalThread(params.threadId)
+          ? await this.#host.resolveExternalThread(params.threadId, {
+              recreateEmptySessionOnNotFound: true,
+            })
           : ({ kind: "official" } as const);
       if (await this.#host.writeResolutionError(request, resolution)) return true;
       if (resolution.kind === "external") {
@@ -633,7 +641,9 @@ export class DesktopThreadRouting {
       }
       const resolution =
         typeof params.threadId === "string"
-          ? await this.#host.resolveExternalThread(params.threadId)
+          ? await this.#host.resolveExternalThread(params.threadId, {
+              recreateEmptySessionOnNotFound: true,
+            })
           : ({ kind: "official" } as const);
       if (await this.#host.writeResolutionError(request, resolution)) return true;
       if (resolution.kind === "external") {
@@ -675,7 +685,9 @@ export class DesktopThreadRouting {
       }
       const resolution =
         typeof params.threadId === "string"
-          ? await this.#host.resolveExternalThread(params.threadId)
+          ? await this.#host.resolveExternalThread(params.threadId, {
+              recreateEmptySessionOnNotFound: true,
+            })
           : ({ kind: "official" } as const);
       if (await this.#host.writeResolutionError(request, resolution)) {
         return true;
@@ -705,7 +717,10 @@ export class DesktopThreadRouting {
       }
       const resolution =
         typeof threadId === "string"
-          ? await this.#host.resolveExternalThread(threadId, { skipInitialSnapshot: true })
+          ? await this.#host.resolveExternalThread(threadId, {
+              skipInitialSnapshot: true,
+              recreateEmptySessionOnNotFound: true,
+            })
           : ({ kind: "official" } as const);
       if (typeof threadId === "string") {
         this.#host.routeCallbacks.onRequestRoute?.(
@@ -816,10 +831,10 @@ export class DesktopThreadRouting {
           : undefined;
       const resolution =
         typeof params.threadId === "string"
-          ? await this.#host.resolveExternalThread(
-              params.threadId,
-              requestedCwd ? { cwd: requestedCwd } : undefined,
-            )
+          ? await this.#host.resolveExternalThread(params.threadId, {
+              ...(requestedCwd ? { cwd: requestedCwd } : {}),
+              recreateEmptySessionOnNotFound: true,
+            })
           : ({ kind: "official" } as const);
       if (await this.#host.writeResolutionError(request, resolution)) return true;
       if (resolution.kind === "external") {

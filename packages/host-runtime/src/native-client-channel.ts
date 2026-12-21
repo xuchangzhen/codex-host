@@ -70,6 +70,7 @@ export interface NativeClientChannelDependencies {
   readonly events: ClientChannelEvents;
   readonly asyncQuestions?: NativeAsyncQuestions;
   refreshBeforeRequest?(): Promise<void> | undefined;
+  formatUnavailableError?(error?: unknown): string;
   request(method: string, params: JsonObject): Promise<NativeClientReply>;
   respond(
     requestId: string | number,
@@ -846,8 +847,13 @@ export class NativeClientChannel {
     if (refreshing) {
       try {
         await refreshing;
-      } catch {
-        return { error: { code: -32090, message: "Native Codex is unavailable" } };
+      } catch (error) {
+        return {
+          error: {
+            code: -32090,
+            message: this.#host.formatUnavailableError?.(error) ?? "Native Codex is unavailable",
+          },
+        };
       }
     }
     const threadId = threadIdFromParams(params);
@@ -1409,8 +1415,11 @@ export class NativeClientChannel {
   ): Promise<ClientThreadSnapshot> {
     const refreshing = this.#host.refreshBeforeRequest?.();
     if (refreshing) {
-      await refreshing.catch(() => {
-        throw new ClientChannelRequestError(-32090, "Native Codex is unavailable");
+      await refreshing.catch((error: unknown) => {
+        throw new ClientChannelRequestError(
+          -32090,
+          this.#host.formatUnavailableError?.(error) ?? "Native Codex is unavailable",
+        );
       });
     }
     const run = () => this.#snapshot(threadId, options, extras);

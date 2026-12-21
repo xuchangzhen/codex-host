@@ -426,15 +426,24 @@ export class ClientChannelHost {
       return { error: { code: -32602, message: "threadId is required" } };
     }
     const normalize = (reply: ConsoleHostReply): ConsoleHostReply => {
-      return "error" in reply && [-32090, -32093].includes(reply.error.code)
-        ? {
-            error: {
-              code: reply.error.code,
-              message:
-                "CH did not confirm an outcome; the operation may have executed. Do not retry automatically.",
-            },
-          }
-        : reply;
+      if ("error" in reply && [-32090, -32093].includes(reply.error.code)) {
+        // Admission failures before any request reaches Native Codex have no ambiguous side effects;
+        // preserve their actionable diagnosis instead of replacing it with an unknown-outcome warning.
+        if (
+          reply.error.code === -32090 &&
+          reply.error.message.startsWith("Native Codex is unavailable")
+        ) {
+          return reply;
+        }
+        return {
+          error: {
+            code: reply.error.code,
+            message:
+              "CH did not confirm an outcome; the operation may have executed. Do not retry automatically.",
+          },
+        };
+      }
+      return reply;
     };
     const submit = async (): Promise<ConsoleHostReply> =>
       normalize(

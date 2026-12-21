@@ -18,7 +18,12 @@ import { OfficialStartupError } from "./official-process-lifecycle.js";
 import { officialEnvironment } from "./app-server-host.js";
 import { OfficialRuntimeScope } from "./codex-runtime/official-runtime-scope.js";
 import { createOwnedLoopbackBackend } from "./codex-runtime/owned-official-backends.js";
-import { isCodexDesktopPath, resolveOfficialCodexExecutable } from "./codex-runtime/command.js";
+import {
+  discoverOfficialCodexExecutable,
+  isCodexDesktopPath,
+  resolveOfficialCodexExecutable,
+  type OfficialCodexDiscovery,
+} from "./codex-runtime/command.js";
 import {
   needsOfficialRemoteControlDisabled,
   officialAppServerEnvironment,
@@ -47,10 +52,15 @@ export interface OfficialCodexRuntimeControl {
     readonly fromDesktop: boolean;
     readonly environment: NodeJS.ProcessEnv;
   };
+  /** Latest standalone Codex CLI discovery result (including outdated candidate details). */
+  lastDiscovery?(): OfficialCodexDiscovery | null;
   /** Update the resolved standalone CLI executable and retire an idle backend so it takes effect without restarting the Host. */
   applyDiscoveredExecutable(
     nextPath: string,
-    options?: { readonly forceRestartIdle?: boolean },
+    options?: {
+      readonly forceRestartIdle?: boolean;
+      readonly discovery?: OfficialCodexDiscovery;
+    },
   ): Promise<{ readonly applied: boolean; readonly reason?: "activeWork" }>;
   /** Retire a running idle official backend before an in-place binary upgrade. */
   stopIfIdle(): Promise<{ readonly stopped: boolean; readonly reason?: "activeWork" }>;
@@ -169,8 +179,14 @@ export async function prepareLocalCodex(input: {
       // Missing or damaged startup records use the baseline invocation.
     }
   }
-  startup.stockCodexPath =
-    (await resolveOfficialCodexExecutable(startup.stockCodexPath, input.environment)) ?? "";
+  let lastDiscovery: OfficialCodexDiscovery | null = null;
+  if (startup.stockCodexPath) {
+    startup.stockCodexPath =
+      (await resolveOfficialCodexExecutable(startup.stockCodexPath, input.environment)) ?? "";
+  } else {
+    lastDiscovery = await discoverOfficialCodexExecutable("", input.environment);
+    startup.stockCodexPath = lastDiscovery.executablePath ?? "";
+  }
   if (!startup.stockCodexPath) startupFromDesktop = false;
   const desktopStartups = new Map<AbortSignal, NativeStartup>();
   const nextStartup = () => [...desktopStartups.values()].at(-1) ?? startup;
@@ -344,8 +360,16 @@ export async function prepareLocalCodex(input: {
   }
   async function applyDiscoveredExecutable(
     nextPath: string,
-    options?: { readonly forceRestartIdle?: boolean },
+    options?: {
+      readonly forceRestartIdle?: boolean;
+      readonly discovery?: OfficialCodexDiscovery;
+    },
   ): Promise<{ readonly applied: boolean; readonly reason?: "activeWork" }> {
+    if (options?.discovery !== undefined) {
+      lastDiscovery = options.discovery;
+    } else if (nextPath) {
+      lastDiscovery = null;
+    }
     if (scope.closed) return { applied: false };
     // Never replace a live Desktop attachment's bundled Codex invocation.
     if (desktopStartups.size > 0) return { applied: false };
@@ -426,6 +450,7 @@ export async function prepareLocalCodex(input: {
         environment: current.environment,
       };
     },
+    lastDiscovery: () => lastDiscovery,
     applyDiscoveredExecutable: (nextPath, options) =>
       enqueue(() => applyDiscoveredExecutable(nextPath, options)),
     stopIfIdle: () => enqueue(() => stopIfIdle()),

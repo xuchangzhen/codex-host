@@ -304,6 +304,7 @@ export function createFixture(
     webOpener?: AppServerHostOptions["webOpener"];
     accountControl?: CodexAccountControl;
     codexAuth?: AppServerHostOptions["codexAuth"];
+    codexRuntimeControl?: AppServerHostOptions["codexRuntimeControl"];
     officialRuntimeScope?: OfficialRuntimeScope;
     watchRebindRegistry?: AppServerHostOptions["watchRebindRegistry"];
     onDelegationApi?: (api: DelegationControlRegistration) => (() => void) | undefined;
@@ -406,6 +407,7 @@ export function createFixture(
     ...(options.usageStatistics ? { usageStatistics: options.usageStatistics } : {}),
     ...(options.accountControl ? { accountControl: options.accountControl } : {}),
     ...(options.codexAuth ? { codexAuth: options.codexAuth } : {}),
+    ...(options.codexRuntimeControl ? { codexRuntimeControl: options.codexRuntimeControl } : {}),
     ...(options.officialRuntimeScope ? { officialRuntimeScope: options.officialRuntimeScope } : {}),
     ...(options.watchRebindRegistry ? { watchRebindRegistry: options.watchRebindRegistry } : {}),
     ...(options.onDelegationApi ? { onDelegationApi: options.onDelegationApi } : {}),
