@@ -37,8 +37,10 @@ export function partitionProjectGroupRooms(
   const byWorkspaceId = new Map<WorkspaceId, SidebarGroupRoomItem[]>();
   const unassigned: SidebarGroupRoomItem[] = [];
   for (const room of rooms) {
-    const normalized = normalizeWorkspacePathKey(room.defaultCwd);
-    const key = normalized === null ? null : `${room.remote?.hostId ?? "local"}\0${normalized}`;
+    const anchorHost = room.projectAnchor?.hostId ?? room.remote?.hostId ?? "local";
+    const anchorCwd = room.projectAnchor?.cwd ?? room.defaultCwd;
+    const normalized = normalizeWorkspacePathKey(anchorCwd);
+    const key = normalized === null ? null : `${anchorHost}\0${normalized}`;
     const workspaceId = key === null ? undefined : workspaceByKey.get(key);
     if (workspaceId !== undefined) {
       let bucket = byWorkspaceId.get(workspaceId);

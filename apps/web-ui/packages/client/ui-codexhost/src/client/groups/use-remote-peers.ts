@@ -28,6 +28,10 @@ export interface RemotePeerOption extends RemotePeerSummaryLike {
   readonly online: boolean;
   readonly color?: RemotePeerColor | string | undefined;
   readonly lastError?: string | undefined;
+  /** True when the remote peer's manifest `peerNodes` includes this local host's `nodeId`. */
+  readonly pairedBack?: boolean | undefined;
+  /** Other configured remote peerIds on this Hub that are present in this peer's `peerNodes`. */
+  readonly linkedPeerIds?: readonly string[] | undefined;
 }
 
 interface RemotePeersSnapshot {
@@ -39,21 +43,26 @@ const EMPTY_PEERS_SNAPSHOT: RemotePeersSnapshot = { peers: [], loaded: false };
 
 function mapServerPeer(peer: {
   readonly peerId: string;
-  readonly displayName: string;
+  readonly name?: string | undefined;
+  readonly displayName?: string | undefined;
   readonly enabled: boolean;
   readonly state: string;
   readonly color?: RemotePeerColor | undefined;
   readonly lastError?: string | undefined;
+  readonly pairedBack?: boolean | undefined;
+  readonly linkedPeerIds?: readonly string[] | undefined;
 }): RemotePeerOption {
   const effectiveState = !peer.enabled ? "disabled" : peer.state;
   return {
     hostId: `${REMOTE_PEER_HOST_ID_PREFIX}${peer.peerId}`,
     peerId: peer.peerId,
-    displayName: peer.displayName,
+    displayName: peer.displayName || peer.name || peer.peerId,
     state: effectiveState,
     online: peer.enabled && peer.state === "connected",
     ...(peer.color !== undefined ? { color: peer.color } : {}),
     ...(peer.lastError !== undefined ? { lastError: peer.lastError } : {}),
+    ...(peer.pairedBack !== undefined ? { pairedBack: peer.pairedBack } : {}),
+    ...(peer.linkedPeerIds !== undefined ? { linkedPeerIds: peer.linkedPeerIds } : {}),
   };
 }
 

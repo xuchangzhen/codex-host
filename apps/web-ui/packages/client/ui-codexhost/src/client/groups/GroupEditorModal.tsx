@@ -22,6 +22,7 @@ import {
   selectionKeyToRoleModel,
   type AgentRole,
   type GroupCreateMemberInput,
+  type GroupProjectAnchor,
   type GroupRoom,
   type GroupUnmentionedPolicy,
   type HarnessPermissionModeId,
@@ -55,6 +56,7 @@ import { SelectField } from "../SelectField.tsx";
 import { RoleHarnessIcon } from "../roles/RoleHarnessIcon.tsx";
 import type { RolesPageCatalogState, RolesPageStoreState } from "../roles/RolesPage.tsx";
 import { roleModelDisplayLabel } from "../roles/role-model-speed.ts";
+import { resolveRoleThinkingEfforts } from "../roles/role-thinking.ts";
 import { groupsApi } from "./api.ts";
 import {
   isRemoteGroupPeerOffline,
@@ -68,6 +70,7 @@ import {
   isDangerousPermissionMode,
   reconcileDefaultHighestPermissionModes,
 } from "./group-editor-permissions.ts";
+import { canPeerOwnGroupRoom, resolveRemoteRoomCrossHostScope } from "./group-editor-hosts.ts";
 import { PLAIN_HARNESS_ACCENT, resolveAccentHex, RoleBezelAvatar } from "./GroupAvatarStack.tsx";
 import { useImeGuard } from "./ime-guard.ts";
 import {
@@ -190,6 +193,7 @@ export interface GroupEditorModalProps {
         title?: string;
         defaultCwd?: string;
         hostId?: RemotePeerHostId;
+        projectAnchor?: GroupProjectAnchor;
         unmentionedPolicy: GroupUnmentionedPolicy;
         allowAgentMentions: boolean;
         maxAgentHops: number;
@@ -252,17 +256,23 @@ function roleModelDisplayName(
 }
 
 export function resolveThinkingEfforts(group: ModelProviderGroup, chosenModel: string) {
-  const target =
-    chosenModel.length > 0 ? group.models.find((m) => m.id === chosenModel) : group.models[0];
-  return target?.reasoning?.efforts ?? [];
+  return resolveRoleThinkingEfforts(group.models, chosenModel, group.defaultModelId);
 }
 
 export function resolveHarnessDefaultModelLabel(group: ModelProviderGroup): string | undefined {
   if (!isKnownHarnessDefaultModel(group.id, group.defaultModelId)) return undefined;
   const explicitLabel = group.defaultModelLabel?.trim();
   if (explicitLabel) return explicitLabel;
-  const matched = group.models.find((m) => m.id === group.defaultModelId);
-  return matched?.name.trim() || group.defaultModelId?.trim() || undefined;
+  const matched =
+    group.models.find((m) => m.id === group.defaultModelId) ??
+    group.models.find((m) => m.fastModel === group.defaultModelId) ??
+    group.models.find((m) => m.ultrafastModel === group.defaultModelId);
+  return (
+    roleModelDisplayLabel(group.models, group.defaultModelId!) ??
+    matched?.name.trim() ??
+    group.defaultModelId?.trim() ??
+    undefined
+  );
 }
 
 function nextUniqueDisplayName(
@@ -361,22 +371,43 @@ function GroupEditorModalContent({
     reconnectPeer,
   } = useRemotePeers(workspacesSnapshot, { enabled: open && true });
   // Group creation always opens the full cross-host modal (pre-selecting `initialHostId` when
-  // launched from a remote project/session/tab). Only adding members to an already-existing
-  // remote-owned room remains locked to that room's owning peer.
+  // launched from a remote project/session/tab). Adding members to a remote-owned room unlocks
+  // every host paired with that room's owner (`pairedBack` for local + `linkedPeerIds`).
   const remoteHost = mode === "add-member" ? existingRoom?.remote : undefined;
   const isRemoteRoom = remoteHost !== undefined;
   const remoteHostId = remoteHost?.hostId;
   const remoteHostDisplayName = remoteHost?.displayName ?? "";
-  const supportsCrossHost = !isRemoteRoom && remotePeers.length > 0;
+  const createAnchorHostId =
+    mode === "create" && initialHostId !== undefined && initialHostId.length > 0
+      ? initialHostId
+      : undefined;
+  const primaryHostId: string | undefined = isRemoteRoom ? remoteHostId : createAnchorHostId;
+  const remoteRoomCrossHost = useMemo(
+    () =>
+      remoteHostId !== undefined
+        ? resolveRemoteRoomCrossHostScope(remoteHostId, remotePeers)
+        : undefined,
+    [remoteHostId, remotePeers],
+  );
+  const hostSwitcherPeers: readonly RemotePeerOption[] = isRemoteRoom
+    ? (remoteRoomCrossHost?.reachableRemotePeers ?? [])
+    : remotePeers;
+  const hostSwitcherIncludesLocal = !isRemoteRoom || remoteRoomCrossHost?.supportsLocal === true;
+  const supportsCrossHost = isRemoteRoom
+    ? remoteRoomCrossHost?.supportsCrossHost === true
+    : remotePeers.length > 0;
   const localHostLabel = useLocalHostDisplayLabel(t("host.local"));
   const remotePeerOffline =
     mode === "add-member" && existingRoom?.remote !== undefined
       ? isRemoteGroupPeerOffline(existingRoom, workspacesSnapshot)
       : false;
-  const preferredInitialHostScope: HostScope =
-    !isRemoteRoom && initialHostId !== undefined && initialHostId.length > 0
-      ? initialHostId
-      : !isRemoteRoom && initialHostScope && initialHostScope.length > 0
+  const preferredInitialHostScope: HostScope = isRemoteRoom
+    ? initialHostScope && initialHostScope.length > 0
+      ? initialHostScope
+      : (remoteHostId ?? "local")
+    : createAnchorHostId !== undefined
+      ? createAnchorHostId
+      : initialHostScope && initialHostScope.length > 0
         ? initialHostScope
         : "local";
 
@@ -397,8 +428,13 @@ function GroupEditorModalContent({
     () => preferredInitialHostScope,
   );
   const [remoteCwdByHost, setRemoteCwdByHost] = useState<Readonly<Record<string, string>>>(() =>
-    !isRemoteRoom && mode === "create" && initialHostId && initialDefaultCwd?.trim()
-      ? { [initialHostId]: initialDefaultCwd.trim() }
+    createAnchorHostId !== undefined
+      ? {
+          [createAnchorHostId]:
+            initialDefaultCwd !== undefined && initialDefaultCwd.trim().length > 0
+              ? initialDefaultCwd
+              : "",
+        }
       : {},
   );
   const [cwdInspectionByKey, setCwdInspectionByKey] = useState<
@@ -425,23 +461,38 @@ function GroupEditorModalContent({
   const modalResetKey = `${mode}:${existingRoom?.roomId ?? ""}:${remoteHostId ?? ""}:${initialHostId ?? ""}:${initialDefaultCwd ?? ""}:${initialSessionId ?? ""}`;
 
   const effectiveHostScope: HostScope = isRemoteRoom
-    ? (remoteHostId ?? "local")
+    ? !supportsCrossHost
+      ? (remoteHostId ?? "local")
+      : selectedHostScope === "all"
+        ? tab === "existing"
+          ? "all"
+          : (remoteHostId ?? "local")
+        : selectedHostScope === "local"
+          ? hostSwitcherIncludesLocal
+            ? "local"
+            : (remoteHostId ?? "local")
+          : remoteRoomCrossHost?.reachableHostIds.has(selectedHostScope)
+            ? selectedHostScope
+            : (remoteHostId ?? "local")
     : tab !== "existing" && selectedHostScope === "all"
       ? "local"
       : selectedHostScope;
-  const activeRemoteHostId: string | undefined = isRemoteRoom
-    ? remoteHostId
-    : effectiveHostScope !== "local" && effectiveHostScope !== "all"
-      ? effectiveHostScope
-      : undefined;
+  const activeRemoteHostId: string | undefined =
+    effectiveHostScope !== "local" && effectiveHostScope !== "all" ? effectiveHostScope : undefined;
   const activeRemotePeer: RemotePeerOption | undefined =
     activeRemoteHostId !== undefined ? remotePeersByHostId.get(activeRemoteHostId) : undefined;
-  const activeHostOffline = isRemoteRoom
-    ? remotePeerOffline
-    : activeRemotePeer !== undefined && !activeRemotePeer.online;
-  const activeHostDisplayName = isRemoteRoom
-    ? remoteHostDisplayName
-    : (activeRemotePeer?.displayName ?? "");
+  const activeHostOffline =
+    activeRemoteHostId === undefined
+      ? false
+      : isRemoteRoom && activeRemoteHostId === remoteHostId
+        ? remotePeerOffline
+        : activeRemotePeer !== undefined && !activeRemotePeer.online;
+  const activeHostDisplayName =
+    activeRemoteHostId === undefined
+      ? localHostLabel
+      : isRemoteRoom && activeRemoteHostId === remoteHostId
+        ? remoteHostDisplayName
+        : (activeRemotePeer?.displayName ?? "");
 
   useEffect(
     () =>
@@ -461,6 +512,10 @@ function GroupEditorModalContent({
     rawEffectiveLocalCwd !== undefined && rawEffectiveLocalCwd.trim().length > 0
       ? rawEffectiveLocalCwd
       : "";
+  const existingRoomOwnerCwd =
+    mode === "add-member" && existingRoom && existingRoom.projectlessWorkspace === undefined
+      ? existingRoom.defaultCwd
+      : "";
 
   const remoteWorkspacesForHost = useCallback(
     (hostId: string) =>
@@ -474,45 +529,82 @@ function GroupEditorModalContent({
     () => (activeRemoteHostId ? remoteWorkspacesForHost(activeRemoteHostId) : []),
     [activeRemoteHostId, remoteWorkspacesForHost],
   );
+  const createAnchorWorkspaces = useMemo(
+    () => (createAnchorHostId ? remoteWorkspacesForHost(createAnchorHostId) : []),
+    [createAnchorHostId, remoteWorkspacesForHost],
+  );
+  const createAnchorPeer =
+    createAnchorHostId !== undefined ? remotePeersByHostId.get(createAnchorHostId) : undefined;
+  const createAnchorDisplayName =
+    createAnchorPeer?.displayName ??
+    workspacesSnapshot.items.find((item) => item.remote?.hostId === createAnchorHostId)?.remote
+      ?.displayName ??
+    remotePeerIdFromHostId(createAnchorHostId) ??
+    createAnchorHostId ??
+    "";
+  const effectiveCreateAnchorCwd = useMemo(() => {
+    if (!createAnchorHostId) return "";
+    if (isSharedWorkspaceMode) {
+      return sharedPathsByHost[createAnchorHostId] ?? "";
+    }
+    if (Object.prototype.hasOwnProperty.call(remoteCwdByHost, createAnchorHostId)) {
+      return remoteCwdByHost[createAnchorHostId] ?? "";
+    }
+    return "";
+  }, [createAnchorHostId, isSharedWorkspaceMode, sharedPathsByHost, remoteCwdByHost]);
 
   const activeRemoteCwd = useMemo(() => {
-    if (isRemoteRoom) return effectiveLocalCwd;
     if (!activeRemoteHostId) return "";
     if (isSharedWorkspaceMode) {
-      return (sharedPathsByHost[activeRemoteHostId] ?? "").trim();
+      return sharedPathsByHost[activeRemoteHostId] ?? "";
     }
     if (Object.prototype.hasOwnProperty.call(remoteCwdByHost, activeRemoteHostId)) {
       return remoteCwdByHost[activeRemoteHostId] ?? "";
     }
+    if (isRemoteRoom && activeRemoteHostId === remoteHostId) {
+      return existingRoomOwnerCwd;
+    }
     return activeHostWorkspaces[0]?.path ?? "";
   }, [
-    isRemoteRoom,
-    effectiveLocalCwd,
     activeRemoteHostId,
     isSharedWorkspaceMode,
     sharedPathsByHost,
     remoteCwdByHost,
+    isRemoteRoom,
+    remoteHostId,
+    existingRoomOwnerCwd,
     activeHostWorkspaces,
   ]);
 
   const effectiveCwd = activeRemoteHostId !== undefined ? activeRemoteCwd : effectiveLocalCwd;
 
   const draftHostIdFor = useCallback(
-    (item: Pick<DraftMember, "hostId">): string | undefined =>
-      isRemoteRoom ? remoteHostId : item.hostId,
-    [isRemoteRoom, remoteHostId],
+    (item: Pick<DraftMember, "hostId">): string | undefined => item.hostId,
+    [],
   );
   const draftCwdFor = useCallback(
     (item: Pick<DraftMember, "hostId" | "cwd">): string => {
-      if (isRemoteRoom) return effectiveLocalCwd;
       if (isSharedWorkspaceMode) {
         const key = item.hostId ?? LOCAL_WORKSPACE_HOST_KEY;
-        return (sharedPathsByHost[key] ?? "").trim();
+        return sharedPathsByHost[key] ?? "";
       }
-      if (item.hostId !== undefined) return (item.cwd ?? "").trim();
-      return effectiveLocalCwd;
+      if (item.cwd !== undefined) return item.cwd;
+      if (item.hostId === undefined) return effectiveLocalCwd;
+      if (isRemoteRoom && item.hostId === remoteHostId) return existingRoomOwnerCwd;
+      if (Object.prototype.hasOwnProperty.call(remoteCwdByHost, item.hostId)) {
+        return remoteCwdByHost[item.hostId] ?? "";
+      }
+      return "";
     },
-    [isRemoteRoom, isSharedWorkspaceMode, sharedPathsByHost, effectiveLocalCwd],
+    [
+      isSharedWorkspaceMode,
+      sharedPathsByHost,
+      effectiveLocalCwd,
+      isRemoteRoom,
+      remoteHostId,
+      existingRoomOwnerCwd,
+      remoteCwdByHost,
+    ],
   );
 
   const permissionTargets = useMemo<readonly GroupMemberPermissionTarget[]>(() => {
@@ -574,16 +666,38 @@ function GroupEditorModalContent({
     fetchedRolesKeysRef.current.clear();
     fetchedCwdKeysRef.current.clear();
     setSelectedHostScope(preferredInitialHostScope);
+    const localAnchor =
+      mode === "add-member" &&
+      !isRemoteRoom &&
+      existingRoom?.projectAnchor !== undefined &&
+      existingRoom.projectAnchor.hostId !== "local"
+        ? existingRoom.projectAnchor
+        : undefined;
     const seededRemoteCwds: Record<string, string> =
-      !isRemoteRoom && mode === "create" && initialHostId && initialDefaultCwd?.trim()
-        ? { [initialHostId]: initialDefaultCwd.trim() }
-        : {};
+      createAnchorHostId !== undefined
+        ? {
+            [createAnchorHostId]:
+              initialDefaultCwd !== undefined && initialDefaultCwd.trim().length > 0
+                ? initialDefaultCwd
+                : "",
+          }
+        : localAnchor !== undefined
+          ? { [localAnchor.hostId]: localAnchor.cwd }
+          : {};
+    const seededSharedPaths: Record<string, string> = {};
+    for (const [hostKey, cwd] of Object.entries(seededRemoteCwds)) {
+      if (cwd.trim().length > 0) seededSharedPaths[hostKey] = cwd;
+    }
     setRemoteCwdByHost(seededRemoteCwds);
     setWorkspaceMode("per-host");
     setSharedPrimaryHost(
-      initialHostId && seededRemoteCwds[initialHostId] ? initialHostId : LOCAL_WORKSPACE_HOST_KEY,
+      createAnchorHostId !== undefined && seededSharedPaths[createAnchorHostId]
+        ? createAnchorHostId
+        : localAnchor !== undefined
+          ? localAnchor.hostId
+          : LOCAL_WORKSPACE_HOST_KEY,
     );
-    setSharedPathsByHost(seededRemoteCwds);
+    setSharedPathsByHost(seededSharedPaths);
     setCwdInspectionByKey({});
     setRemoteCatalogByHost({});
     setRemoteRolesByHost({});
@@ -594,10 +708,12 @@ function GroupEditorModalContent({
     setTitle("");
     setDefaultCwd(
       mode === "add-member" && existingRoom
-        ? existingRoom.projectlessWorkspace
-          ? ""
-          : existingRoom.defaultCwd
-        : initialHostId === undefined
+        ? isRemoteRoom
+          ? defaultLocalCwd(workspacesSnapshot, sessionsSnapshot)
+          : existingRoom.projectlessWorkspace
+            ? ""
+            : existingRoom.defaultCwd
+        : createAnchorHostId === undefined
           ? (initialDefaultCwd ?? defaultLocalCwd(workspacesSnapshot, sessionsSnapshot))
           : defaultLocalCwd(workspacesSnapshot, sessionsSnapshot),
     );
@@ -613,7 +729,8 @@ function GroupEditorModalContent({
       initialRole?.name || initial?.displayTitle || initial?.title || initialHarness?.name;
     const initialRemoteHostId =
       initial !== undefined
-        ? (remoteSessionHostIdOf(initial) ??
+        ? (initial.projectionValues?.remoteHost?.hostId ??
+          remoteSessionHostIdOf(String(initialSessionId)) ??
           (initialHostId !== undefined && initialHostId.length > 0 ? initialHostId : undefined))
         : undefined;
     const initialRemoteMeta = initial?.projectionValues?.remoteHost;
@@ -670,6 +787,12 @@ function GroupEditorModalContent({
     userTouchedWorkspaceRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally reset only on open/target transition
   }, [open, modalResetKey]);
+
+  // Load local Roles lazily when the user switches a cross-host remote room picker to local.
+  useEffect(() => {
+    if (!open || !isRemoteRoom || effectiveHostScope !== "local") return;
+    void loadRoles().catch(() => undefined);
+  }, [open, isRemoteRoom, effectiveHostScope, loadRoles]);
 
   const activeRemoteReloadSeq =
     activeRemoteHostId !== undefined ? (remoteCatalogReloadByHost[activeRemoteHostId] ?? 0) : 0;
@@ -799,6 +922,15 @@ function GroupEditorModalContent({
     if (effectiveLocalCwd !== "" && !isRemoteRoom) {
       targets.set(cwdInspectionKey(undefined, effectiveLocalCwd), { cwd: effectiveLocalCwd });
     }
+    if (createAnchorHostId !== undefined && effectiveCreateAnchorCwd.trim().length > 0) {
+      const anchorOnline = createAnchorPeer?.online !== false;
+      if (anchorOnline) {
+        targets.set(cwdInspectionKey(createAnchorHostId, effectiveCreateAnchorCwd), {
+          hostId: createAnchorHostId,
+          cwd: effectiveCreateAnchorCwd,
+        });
+      }
+    }
     for (const item of selected) {
       if (item.kind === "existing") continue;
       const itemHostId = draftHostIdFor(item);
@@ -838,10 +970,12 @@ function GroupEditorModalContent({
       void groupsApi
         .inspectCwd({
           cwd: target.cwd,
-          ...(isRemoteRoom && existingRoom
-            ? { roomId: existingRoom.roomId }
-            : target.hostId !== undefined
-              ? { hostId: target.hostId }
+          ...(target.hostId !== undefined
+            ? isRemoteRoom && existingRoom && target.hostId === remoteHostId
+              ? { roomId: existingRoom.roomId }
+              : { hostId: target.hostId }
+            : isRemoteRoom
+              ? { hostId: "local" }
               : mode === "add-member" && existingRoom
                 ? { roomId: existingRoom.roomId }
                 : {}),
@@ -890,6 +1024,10 @@ function GroupEditorModalContent({
     activeRemoteHostId,
     activeHostOffline,
     isRemoteRoom,
+    remoteHostId,
+    createAnchorHostId,
+    createAnchorPeer?.online,
+    effectiveCreateAnchorCwd,
     mode,
     existingRoom?.roomId,
     selected,
@@ -1067,7 +1205,23 @@ function GroupEditorModalContent({
       if (sid.startsWith("web-remote:draft-")) return false;
       const resolvedHostId = summaryHostId ?? remoteSessionHostIdOf(sid);
       if (isRemoteRoom) {
-        return resolvedHostId === remoteHostId;
+        if (!supportsCrossHost) {
+          return resolvedHostId === remoteHostId;
+        }
+        if (effectiveHostScope === "all") {
+          if (resolvedHostId === undefined) {
+            return hostSwitcherIncludesLocal && !sid.startsWith("web-remote:");
+          }
+          return remoteRoomCrossHost?.reachableHostIds.has(resolvedHostId) === true;
+        }
+        if (effectiveHostScope === "local") {
+          return (
+            hostSwitcherIncludesLocal &&
+            resolvedHostId === undefined &&
+            !sid.startsWith("web-remote:")
+          );
+        }
+        return resolvedHostId === effectiveHostScope;
       }
       if (effectiveHostScope === "all") {
         return true;
@@ -1077,7 +1231,14 @@ function GroupEditorModalContent({
       }
       return resolvedHostId === effectiveHostScope;
     },
-    [isRemoteRoom, remoteHostId, effectiveHostScope],
+    [
+      isRemoteRoom,
+      supportsCrossHost,
+      remoteHostId,
+      hostSwitcherIncludesLocal,
+      remoteRoomCrossHost,
+      effectiveHostScope,
+    ],
   );
 
   useEffect(() => {
@@ -1089,11 +1250,12 @@ function GroupEditorModalContent({
     const normalized = trimmed.toLowerCase();
     const controller = new AbortController();
     setRemoteHits({ query: normalized, loading: true, items: [] });
-    const searchHostScope = isRemoteRoom
-      ? remoteHostId
-      : effectiveHostScope === "all"
-        ? undefined
-        : effectiveHostScope;
+    const searchHostScope =
+      isRemoteRoom && !supportsCrossHost
+        ? remoteHostId
+        : effectiveHostScope === "all"
+          ? undefined
+          : effectiveHostScope;
     const timer = window.setTimeout(() => {
       searchSessions(trimmed, controller.signal, searchHostScope)
         .then((items) => {
@@ -1132,10 +1294,16 @@ function GroupEditorModalContent({
   ]);
 
   const { existingThreads, hasMoreExisting, totalLocalExisting } = useMemo(() => {
-    const targetWorkspaces = isRemoteRoom
-      ? workspacesSnapshot.items.filter((item) => item.remote?.hostId === remoteHostId)
-      : effectiveHostScope === "all"
-        ? workspacesSnapshot.items
+    const targetWorkspaces =
+      effectiveHostScope === "all"
+        ? isRemoteRoom
+          ? workspacesSnapshot.items.filter((item) => {
+              const itemHost = item.remote?.hostId;
+              return itemHost === undefined
+                ? hostSwitcherIncludesLocal
+                : remoteRoomCrossHost?.reachableHostIds.has(itemHost) === true;
+            })
+          : workspacesSnapshot.items
         : effectiveHostScope === "local"
           ? localWorkspaces
           : workspacesSnapshot.items.filter((item) => item.remote?.hostId === effectiveHostScope);
@@ -1275,6 +1443,8 @@ function GroupEditorModalContent({
   }, [
     isRemoteRoom,
     remoteHostId,
+    hostSwitcherIncludesLocal,
+    remoteRoomCrossHost,
     effectiveHostScope,
     localWorkspaces,
     workspacesSnapshot.items,
@@ -1336,17 +1506,34 @@ function GroupEditorModalContent({
   );
 
   const remoteDraftFieldsForActiveHost = () => {
-    if (isRemoteRoom || activeRemoteHostId === undefined) return {};
+    if (activeRemoteHostId === undefined) {
+      if (primaryHostId === undefined) return {};
+      const cwd = effectiveLocalCwd;
+      const hasCwd = cwd.trim().length > 0;
+      const matchedWs = localWorkspaces.find((ws) => (ws.path ?? "") === cwd);
+      const cwdLabel = hasCwd ? matchedWs?.title || workspaceTitleOf(cwd) || cwd : undefined;
+      return hasCwd ? { cwd, cwdLabel } : {};
+    }
     const peer = remotePeersByHostId.get(activeRemoteHostId);
-    const cwd = activeRemoteCwd.trim();
+    const isPrimary = activeRemoteHostId === primaryHostId;
+    const cwd = activeRemoteCwd;
+    const hasCwd = cwd.trim().length > 0;
     const matchedWs = activeHostWorkspaces.find((ws) => (ws.path ?? "") === cwd);
-    const cwdLabel = cwd.length > 0 ? matchedWs?.title || workspaceTitleOf(cwd) || cwd : undefined;
+    const cwdLabel = hasCwd ? matchedWs?.title || workspaceTitleOf(cwd) || cwd : undefined;
+    const pinDraftCwd = !isPrimary && hasCwd;
     return {
       hostId: activeRemoteHostId,
       hostDisplayName:
-        peer?.displayName ?? remotePeerIdFromHostId(activeRemoteHostId) ?? activeRemoteHostId,
-      ...(peer?.color !== undefined ? { hostColor: peer.color } : {}),
-      ...(cwd.length > 0 ? { cwd, cwdLabel } : {}),
+        (isRemoteRoom && activeRemoteHostId === remoteHostId ? remoteHostDisplayName : undefined) ??
+        peer?.displayName ??
+        remotePeerIdFromHostId(activeRemoteHostId) ??
+        activeRemoteHostId,
+      ...(peer?.color !== undefined
+        ? { hostColor: peer.color }
+        : isRemoteRoom && activeRemoteHostId === remoteHostId && remoteHost?.color !== undefined
+          ? { hostColor: remoteHost.color }
+          : {}),
+      ...(pinDraftCwd ? { cwd, cwdLabel } : {}),
     };
   };
 
@@ -1354,7 +1541,7 @@ function GroupEditorModalContent({
     if (activeHostOffline) return;
     setError(null);
     const targetHostId = activeRemoteHostId;
-    const targetCwd = targetHostId !== undefined ? activeRemoteCwd.trim() : effectiveLocalCwd;
+    const targetCwd = targetHostId !== undefined ? activeRemoteCwd : effectiveLocalCwd;
     const permKey = groupMemberPermissionKey(role.harnessId, targetCwd, targetHostId);
     const highestPermissionModeId = findHighestPermissionModeId(permissionModes.get(permKey));
     const remoteFields = remoteDraftFieldsForActiveHost();
@@ -1385,7 +1572,7 @@ function GroupEditorModalContent({
     if (activeHostOffline) return;
     setError(null);
     const targetHostId = activeRemoteHostId;
-    const targetCwd = targetHostId !== undefined ? activeRemoteCwd.trim() : effectiveLocalCwd;
+    const targetCwd = targetHostId !== undefined ? activeRemoteCwd : effectiveLocalCwd;
     const permKey = groupMemberPermissionKey(group.id, targetCwd, targetHostId);
     const highestPermissionModeId = findHighestPermissionModeId(permissionModes.get(permKey));
     const remoteFields = remoteDraftFieldsForActiveHost();
@@ -1415,7 +1602,7 @@ function GroupEditorModalContent({
       setSelected((prev) => prev.filter((item) => item.threadId !== thread.id));
       return;
     }
-    if (!isRemoteRoom && thread.hostId !== undefined && !thread.hostOnline) {
+    if (thread.hostId !== undefined && !thread.hostOnline) {
       setError(
         t("editor.remoteOfflineBanner", {
           host: thread.hostDisplayName ?? thread.hostId,
@@ -1431,7 +1618,7 @@ function GroupEditorModalContent({
         {
           key: `draft-${String(++draftSeq)}`,
           kind: "existing",
-          ...(!isRemoteRoom && thread.hostId !== undefined
+          ...(thread.hostId !== undefined
             ? {
                 hostId: thread.hostId,
                 hostDisplayName: thread.hostDisplayName,
@@ -1478,27 +1665,33 @@ function GroupEditorModalContent({
   };
 
   // Omit `handle` so the backend auto-generates a unique internal handle automatically.
-  const buildInputs = (): GroupCreateMemberInput[] =>
+  const buildInputs = (
+    targetRoomHostId: RemotePeerHostId | undefined,
+    targetRoomDefaultCwd: string,
+  ): GroupCreateMemberInput[] =>
     selected.map((item): GroupCreateMemberInput => {
       const displayName = item.displayName.trim() || item.defaultName;
       const itemHostId = draftHostIdFor(item);
       const itemCwd = draftCwdFor(item);
+      const hasItemCwd = itemCwd.trim().length > 0;
       const itemWorktreeAllowed = canUseWorktreeFor(itemHostId, itemCwd);
-      const mixedRemoteFields =
-        !isRemoteRoom && item.hostId !== undefined
-          ? {
-              hostId: item.hostId,
-              ...(item.kind !== "existing" && itemCwd.length > 0 ? { cwd: itemCwd } : {}),
-            }
-          : !isRemoteRoom &&
-              mode === "add-member" &&
-              item.kind !== "existing" &&
-              itemCwd.length > 0 &&
-              itemCwd !== (existingRoom?.defaultCwd ?? "").trim()
+      const isOnRoomOwner =
+        targetRoomHostId === undefined ? itemHostId === undefined : itemHostId === targetRoomHostId;
+      const targetHostFields: { hostId?: "local" | RemotePeerHostId } = isOnRoomOwner
+        ? {}
+        : itemHostId === undefined
+          ? { hostId: "local" }
+          : { hostId: remotePeerHostIdSchema.parse(itemHostId) };
+      const targetCwdFields: { cwd?: string } =
+        item.kind === "existing" || !hasItemCwd
+          ? {}
+          : !isOnRoomOwner
             ? { cwd: itemCwd }
-            : {};
+            : mode === "add-member" && itemCwd !== targetRoomDefaultCwd
+              ? { cwd: itemCwd }
+              : {};
       const inheritNewThreadField =
-        mode === "add-member" && !isRemoteRoom && inheritContext
+        mode === "add-member" && targetRoomHostId === undefined && inheritContext
           ? { includeRecentHistory: true }
           : {};
       const inheritExistingField =
@@ -1509,7 +1702,8 @@ function GroupEditorModalContent({
           kind: "role",
           roleSlug: item.roleSlug,
           displayName,
-          ...mixedRemoteFields,
+          ...targetHostFields,
+          ...targetCwdFields,
           ...inheritNewThreadField,
           ...(item.permissionModeId ? { permissionModeId: item.permissionModeId } : {}),
           ...(itemWorktreeAllowed && item.worktree ? { worktree: true } : {}),
@@ -1520,7 +1714,7 @@ function GroupEditorModalContent({
           kind: "existing",
           threadId: item.threadId,
           displayName,
-          ...(!isRemoteRoom && item.hostId !== undefined ? { hostId: item.hostId } : {}),
+          ...targetHostFields,
           ...inheritExistingField,
         };
       }
@@ -1536,7 +1730,8 @@ function GroupEditorModalContent({
         kind: "harness",
         harnessId: item.harnessId ?? "codex",
         displayName,
-        ...mixedRemoteFields,
+        ...targetHostFields,
+        ...targetCwdFields,
         ...inheritNewThreadField,
         ...(item.permissionModeId ? { permissionModeId: item.permissionModeId } : {}),
         ...(trimmedModel.length > 0 ? { model: selectionKeyToRoleModel(trimmedModel) } : {}),
@@ -1564,14 +1759,21 @@ function GroupEditorModalContent({
   );
 
   const offlineDraft = useMemo(() => {
-    if (isRemoteRoom) return undefined;
     return selected.find((item) => {
       if (item.hostId === undefined) return false;
+      if (isRemoteRoom && item.hostId === remoteHostId) return remotePeerOffline;
       const peer = remotePeersByHostId.get(item.hostId);
       if (peer === undefined) return remotePeersLoaded;
       return !peer.online;
     });
-  }, [isRemoteRoom, selected, remotePeersByHostId, remotePeersLoaded]);
+  }, [
+    isRemoteRoom,
+    remoteHostId,
+    remotePeerOffline,
+    selected,
+    remotePeersByHostId,
+    remotePeersLoaded,
+  ]);
 
   const localWorkspaceChanged =
     mode === "add-member" &&
@@ -1600,7 +1802,7 @@ function GroupEditorModalContent({
     if (isSharedWorkspaceMode) {
       const missingHostDraft = selected.find((item) => {
         if (item.kind === "existing") return false;
-        return draftCwdFor(item).length === 0;
+        return draftCwdFor(item).trim().length === 0;
       });
       if (missingHostDraft !== undefined) {
         const missingHostName =
@@ -1635,28 +1837,75 @@ function GroupEditorModalContent({
     setSubmitting(true);
     setError(null);
     try {
-      const memberInputs = buildInputs();
       if (mode === "create" && onCreateRoom) {
         const trimmedTitle = title.trim();
-        // Keep the path verbatim: leading/trailing spaces can be part of a POSIX path.
-        const hasDefaultCwd = effectiveLocalCwd.trim().length > 0;
         const leaderIndex =
           effectiveLeaderKey !== null
             ? selected.findIndex((item) => item.key === effectiveLeaderKey)
             : -1;
-        await onCreateRoom({
-          ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
-          ...(hasDefaultCwd ? { defaultCwd: effectiveLocalCwd } : {}),
-          ...(isRemoteRoom && remoteHostId !== undefined
-            ? { hostId: remotePeerHostIdSchema.parse(remoteHostId) }
-            : {}),
-          unmentionedPolicy: "none",
-          allowAgentMentions: true,
-          maxAgentHops: DEFAULT_GROUP_MAX_AGENT_HOPS,
-          ...(leaderIndex >= 0 ? { leaderMemberIndex: leaderIndex } : {}),
-          members: memberInputs,
-        });
+        if (createAnchorHostId !== undefined) {
+          const hasAnchorCwd = effectiveCreateAnchorCwd.trim().length > 0;
+          const createOnRemoteOwner = canPeerOwnGroupRoom(
+            createAnchorHostId,
+            createAnchorPeer,
+            selected,
+          );
+          if (createOnRemoteOwner) {
+            const targetHostId = remotePeerHostIdSchema.parse(createAnchorHostId);
+            const memberInputs = buildInputs(targetHostId, effectiveCreateAnchorCwd);
+            await onCreateRoom({
+              ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
+              ...(hasAnchorCwd ? { defaultCwd: effectiveCreateAnchorCwd } : {}),
+              hostId: targetHostId,
+              unmentionedPolicy: "none",
+              allowAgentMentions: true,
+              maxAgentHops: DEFAULT_GROUP_MAX_AGENT_HOPS,
+              ...(leaderIndex >= 0 ? { leaderMemberIndex: leaderIndex } : {}),
+              members: memberInputs,
+            });
+          } else {
+            // Keep the path verbatim: leading/trailing spaces can be part of a POSIX path.
+            const hasLocalCwd = effectiveLocalCwd.trim().length > 0;
+            const memberInputs = buildInputs(undefined, effectiveLocalCwd);
+            await onCreateRoom({
+              ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
+              ...(hasLocalCwd ? { defaultCwd: effectiveLocalCwd } : {}),
+              ...(hasAnchorCwd
+                ? {
+                    projectAnchor: {
+                      hostId: remotePeerHostIdSchema.parse(createAnchorHostId),
+                      cwd: effectiveCreateAnchorCwd,
+                    },
+                  }
+                : {}),
+              unmentionedPolicy: "none",
+              allowAgentMentions: true,
+              maxAgentHops: DEFAULT_GROUP_MAX_AGENT_HOPS,
+              ...(leaderIndex >= 0 ? { leaderMemberIndex: leaderIndex } : {}),
+              members: memberInputs,
+            });
+          }
+        } else {
+          // Keep the path verbatim: leading/trailing spaces can be part of a POSIX path.
+          const hasDefaultCwd = effectiveLocalCwd.trim().length > 0;
+          const memberInputs = buildInputs(undefined, effectiveLocalCwd);
+          await onCreateRoom({
+            ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
+            ...(hasDefaultCwd ? { defaultCwd: effectiveLocalCwd } : {}),
+            unmentionedPolicy: "none",
+            allowAgentMentions: true,
+            maxAgentHops: DEFAULT_GROUP_MAX_AGENT_HOPS,
+            ...(leaderIndex >= 0 ? { leaderMemberIndex: leaderIndex } : {}),
+            members: memberInputs,
+          });
+        }
       } else if (mode === "add-member" && onAddMembers) {
+        const targetRoomHostId =
+          isRemoteRoom && remoteHostId !== undefined
+            ? remotePeerHostIdSchema.parse(remoteHostId)
+            : undefined;
+        const targetRoomDefaultCwd = isRemoteRoom ? existingRoomOwnerCwd : effectiveLocalCwd;
+        const memberInputs = buildInputs(targetRoomHostId, targetRoomDefaultCwd);
         const entries = selected.map((item, idx) => ({
           key: item.key,
           input: memberInputs[idx]!,
@@ -1876,63 +2125,130 @@ function GroupEditorModalContent({
                 </div>
               )}
             </div>
-            {!isSharedWorkspaceMode && (
-              <div className={sharedCss.browseActionRow}>
-                <SelectField
-                  className={css.workspaceSelect}
-                  value={defaultCwd}
-                  ariaLabel={t("editor.workspace")}
-                  disabled={submitting}
-                  options={[
-                    {
-                      value: "",
-                      label: t("editor.workspaceNone"),
-                      description: t("editor.workspaceNoneDesc"),
-                    },
-                    ...(defaultCwd.trim() &&
-                    !localWorkspaces.some((ws) => (ws.path ?? "") === defaultCwd.trim())
-                      ? [
-                          {
-                            value: defaultCwd.trim(),
-                            label: workspaceTitleOf(defaultCwd.trim()) || defaultCwd.trim(),
-                            description: defaultCwd.trim(),
-                          },
-                        ]
-                      : []),
-                    ...localWorkspaces.map((ws) => {
-                      const cwd = ws.path ?? "";
-                      const label = ws.title || workspaceTitleOf(cwd) || cwd;
-                      return {
-                        value: cwd,
-                        label,
-                        ...(cwd && cwd !== label ? { description: cwd } : {}),
-                      };
-                    }),
-                  ]}
-                  onChange={(nextCwd) => {
-                    userTouchedWorkspaceRef.current = true;
-                    setDefaultCwd(nextCwd);
-                  }}
-                />
-                {listLocalDirectory !== undefined && (
-                  <Button
-                    variant="outline"
-                    size="sm"
+            {!isSharedWorkspaceMode &&
+              (createAnchorHostId !== undefined ? (
+                <div className={sharedCss.browseActionRow} data-group-editor-anchor-workspace="">
+                  <SelectField
+                    className={css.workspaceSelect}
+                    value={effectiveCreateAnchorCwd}
+                    ariaLabel={t("editor.remoteWorkspace", { host: createAnchorDisplayName })}
                     disabled={submitting}
-                    data-group-editor-browse-local=""
-                    onClick={() =>
-                      setFolderBrowserTarget({
-                        purpose: "local-default",
-                        hostKey: LOCAL_WORKSPACE_HOST_KEY,
-                        initialPath: defaultCwd.trim(),
-                      })
-                    }
-                  >
-                    {t("folderBrowser.browse")}
-                  </Button>
-                )}
-              </div>
-            )}
+                    options={[
+                      {
+                        value: "",
+                        label: t("editor.remoteWorkspaceAuto", {
+                          host: createAnchorDisplayName,
+                        }),
+                        description: t("editor.remoteWorkspaceAutoDesc", {
+                          host: createAnchorDisplayName,
+                        }),
+                      },
+                      ...(effectiveCreateAnchorCwd.trim() &&
+                      !createAnchorWorkspaces.some(
+                        (ws) => (ws.path ?? "") === effectiveCreateAnchorCwd,
+                      )
+                        ? [
+                            {
+                              value: effectiveCreateAnchorCwd,
+                              label:
+                                workspaceTitleOf(effectiveCreateAnchorCwd) ||
+                                effectiveCreateAnchorCwd,
+                              description: effectiveCreateAnchorCwd,
+                            },
+                          ]
+                        : []),
+                      ...createAnchorWorkspaces.map((ws) => {
+                        const cwd = ws.path ?? "";
+                        const label = ws.title || workspaceTitleOf(cwd) || cwd;
+                        return {
+                          value: cwd,
+                          label,
+                          ...(cwd && cwd !== label ? { description: cwd } : {}),
+                        };
+                      }),
+                    ]}
+                    onChange={(nextCwd) => {
+                      setRemoteCwdByHost((prev) => ({
+                        ...prev,
+                        [createAnchorHostId]: nextCwd,
+                      }));
+                    }}
+                  />
+                  {createAnchorPeer?.peerId !== undefined && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={submitting}
+                      data-group-editor-browse-remote={createAnchorHostId}
+                      onClick={() =>
+                        setFolderBrowserTarget({
+                          purpose: "remote-per-host",
+                          hostKey: createAnchorHostId,
+                          initialPath: effectiveCreateAnchorCwd,
+                        })
+                      }
+                    >
+                      {t("folderBrowser.browse")}
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className={sharedCss.browseActionRow}>
+                  <SelectField
+                    className={css.workspaceSelect}
+                    value={defaultCwd}
+                    ariaLabel={t("editor.workspace")}
+                    disabled={submitting}
+                    options={[
+                      {
+                        value: "",
+                        label: t("editor.workspaceNone"),
+                        description: t("editor.workspaceNoneDesc"),
+                      },
+                      ...(defaultCwd.trim() &&
+                      !localWorkspaces.some((ws) => (ws.path ?? "") === defaultCwd.trim())
+                        ? [
+                            {
+                              value: defaultCwd.trim(),
+                              label: workspaceTitleOf(defaultCwd.trim()) || defaultCwd.trim(),
+                              description: defaultCwd.trim(),
+                            },
+                          ]
+                        : []),
+                      ...localWorkspaces.map((ws) => {
+                        const cwd = ws.path ?? "";
+                        const label = ws.title || workspaceTitleOf(cwd) || cwd;
+                        return {
+                          value: cwd,
+                          label,
+                          ...(cwd && cwd !== label ? { description: cwd } : {}),
+                        };
+                      }),
+                    ]}
+                    onChange={(nextCwd) => {
+                      userTouchedWorkspaceRef.current = true;
+                      setDefaultCwd(nextCwd);
+                    }}
+                  />
+                  {listLocalDirectory !== undefined && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={submitting}
+                      data-group-editor-browse-local=""
+                      onClick={() =>
+                        setFolderBrowserTarget({
+                          purpose: "local-default",
+                          hostKey: LOCAL_WORKSPACE_HOST_KEY,
+                          initialPath: defaultCwd.trim(),
+                        })
+                      }
+                    >
+                      {t("folderBrowser.browse")}
+                    </Button>
+                  )}
+                </div>
+              ))}
           </div>
 
           {isSharedWorkspaceMode && (
@@ -1946,6 +2262,8 @@ function GroupEditorModalContent({
                   if (hostKey === LOCAL_WORKSPACE_HOST_KEY) {
                     userTouchedWorkspaceRef.current = true;
                     setDefaultCwd(nextPath);
+                  } else {
+                    setRemoteCwdByHost((prev) => ({ ...prev, [hostKey]: nextPath }));
                   }
                 }}
                 onApplyMappedPaths={(nextPaths) => {
@@ -1954,6 +2272,15 @@ function GroupEditorModalContent({
                   if (nextLocal !== undefined) {
                     userTouchedWorkspaceRef.current = true;
                     setDefaultCwd(nextLocal);
+                  }
+                  const remoteEntries = Object.entries(nextPaths).filter(
+                    ([key]) => key !== LOCAL_WORKSPACE_HOST_KEY,
+                  );
+                  if (remoteEntries.length > 0) {
+                    setRemoteCwdByHost((prev) => ({
+                      ...prev,
+                      ...Object.fromEntries(remoteEntries),
+                    }));
                   }
                 }}
                 localWorkspaces={localWorkspaces}
@@ -2065,20 +2392,22 @@ function GroupEditorModalContent({
               aria-label={t("editor.hostLabel")}
               data-group-editor-host-bar=""
             >
-              <button
-                type="button"
-                className={clsx(
-                  css.hostChip,
-                  css.hostChipLocal,
-                  effectiveHostScope === "local" && css.hostChipActive,
-                )}
-                aria-pressed={effectiveHostScope === "local"}
-                data-group-editor-host="local"
-                onClick={() => setSelectedHostScope("local")}
-              >
-                <span className={css.hostChipName}>{localHostLabel}</span>
-              </button>
-              {remotePeers.map((peer) => {
+              {hostSwitcherIncludesLocal && (
+                <button
+                  type="button"
+                  className={clsx(
+                    css.hostChip,
+                    css.hostChipLocal,
+                    effectiveHostScope === "local" && css.hostChipActive,
+                  )}
+                  aria-pressed={effectiveHostScope === "local"}
+                  data-group-editor-host="local"
+                  onClick={() => setSelectedHostScope("local")}
+                >
+                  <span className={css.hostChipName}>{localHostLabel}</span>
+                </button>
+              )}
+              {hostSwitcherPeers.map((peer) => {
                 const active = effectiveHostScope === peer.hostId;
                 return (
                   <button
@@ -2125,47 +2454,114 @@ function GroupEditorModalContent({
             </div>
           )}
 
-          {!isRemoteRoom &&
-            activeRemoteHostId !== undefined &&
-            activeRemotePeer !== undefined &&
-            (activeHostOffline ? (
-              <div
-                className={css.hostOfflineBanner}
-                role="alert"
-                data-group-editor-host-offline={activeRemoteHostId}
-              >
-                <span className={css.hostOfflineBannerCopy}>
-                  <IconWarningOutlineRegular size={14} className={css.errorIcon} />
-                  <span>
-                    {t("editor.remoteOfflineBanner", { host: activeRemotePeer.displayName })}
-                  </span>
+          {primaryHostId !== undefined &&
+            effectiveHostScope === "local" &&
+            tab !== "existing" &&
+            !isSharedWorkspaceMode && (
+              <div className={css.remoteWorkspaceBar} data-group-editor-local-workspace="">
+                <span className={css.remoteWorkspaceLabel}>
+                  {t("editor.remoteWorkspace", { host: localHostLabel })}
                 </span>
-                {activeRemotePeer.peerId !== undefined && activeRemotePeer.state !== "disabled" && (
+                <SelectField
+                  size="sm"
+                  className={css.remoteWorkspaceSelect}
+                  value={defaultCwd}
+                  ariaLabel={t("editor.remoteWorkspace", { host: localHostLabel })}
+                  disabled={submitting}
+                  options={[
+                    {
+                      value: "",
+                      label: t("editor.remoteWorkspaceAuto", { host: localHostLabel }),
+                      description: t("editor.remoteWorkspaceAutoDesc", { host: localHostLabel }),
+                    },
+                    ...(defaultCwd.trim() &&
+                    !localWorkspaces.some((ws) => (ws.path ?? "") === defaultCwd.trim())
+                      ? [
+                          {
+                            value: defaultCwd.trim(),
+                            label: workspaceTitleOf(defaultCwd.trim()) || defaultCwd.trim(),
+                            description: defaultCwd.trim(),
+                          },
+                        ]
+                      : []),
+                    ...localWorkspaces.map((ws) => {
+                      const cwd = ws.path ?? "";
+                      const label = ws.title || workspaceTitleOf(cwd) || cwd;
+                      return {
+                        value: cwd,
+                        label,
+                        ...(cwd && cwd !== label ? { description: cwd } : {}),
+                      };
+                    }),
+                  ]}
+                  onChange={(nextCwd) => {
+                    userTouchedWorkspaceRef.current = true;
+                    setDefaultCwd(nextCwd);
+                  }}
+                />
+                {listLocalDirectory !== undefined && (
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={reconnectingPeerIds.has(activeRemotePeer.peerId)}
-                    onClick={() => {
-                      const peerId = activeRemotePeer.peerId;
-                      if (!peerId) return;
-                      void reconnectPeer(peerId).catch((err: unknown) => {
-                        const msg = err instanceof Error ? err.message : String(err);
-                        setError(
-                          t("host.reconnectFailed", {
-                            host: activeRemotePeer.displayName,
-                            message: msg,
-                          }),
-                        );
-                      });
-                    }}
+                    disabled={submitting}
+                    data-group-editor-browse-local=""
+                    onClick={() =>
+                      setFolderBrowserTarget({
+                        purpose: "local-default",
+                        hostKey: LOCAL_WORKSPACE_HOST_KEY,
+                        initialPath: defaultCwd.trim(),
+                      })
+                    }
                   >
-                    {reconnectingPeerIds.has(activeRemotePeer.peerId)
-                      ? t("host.reconnecting")
-                      : t("host.reconnect")}
+                    {t("folderBrowser.browse")}
                   </Button>
                 )}
               </div>
-            ) : tab !== "existing" ? (
+            )}
+
+          {activeRemoteHostId !== undefined &&
+            activeRemotePeer !== undefined &&
+            (activeHostOffline ? (
+              !(isRemoteRoom && activeRemoteHostId === remoteHostId) && (
+                <div
+                  className={css.hostOfflineBanner}
+                  role="alert"
+                  data-group-editor-host-offline={activeRemoteHostId}
+                >
+                  <span className={css.hostOfflineBannerCopy}>
+                    <IconWarningOutlineRegular size={14} className={css.errorIcon} />
+                    <span>
+                      {t("editor.remoteOfflineBanner", { host: activeRemotePeer.displayName })}
+                    </span>
+                  </span>
+                  {activeRemotePeer.peerId !== undefined &&
+                    activeRemotePeer.state !== "disabled" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={reconnectingPeerIds.has(activeRemotePeer.peerId)}
+                        onClick={() => {
+                          const peerId = activeRemotePeer.peerId;
+                          if (!peerId) return;
+                          void reconnectPeer(peerId).catch((err: unknown) => {
+                            const msg = err instanceof Error ? err.message : String(err);
+                            setError(
+                              t("host.reconnectFailed", {
+                                host: activeRemotePeer.displayName,
+                                message: msg,
+                              }),
+                            );
+                          });
+                        }}
+                      >
+                        {reconnectingPeerIds.has(activeRemotePeer.peerId)
+                          ? t("host.reconnecting")
+                          : t("host.reconnect")}
+                      </Button>
+                    )}
+                </div>
+              )
+            ) : tab !== "existing" && activeRemoteHostId !== primaryHostId ? (
               isSharedWorkspaceMode ? (
                 <div
                   className={sharedCss.sharedMemberBanner}
@@ -2461,11 +2857,18 @@ function GroupEditorModalContent({
                     const alreadyInRoom = existingThreadIds.has(thread.id);
                     const picked = selectedThreadIds.has(thread.id);
                     const accent = resolveAccentHex(thread.roleSnapshot?.accentColor);
-                    const rowHostId = isRemoteRoom ? remoteHostId : thread.hostId;
-                    const showThreadHostBadge =
-                      !isRemoteRoom &&
+                    const rowHostId = thread.hostId;
+                    const showThreadRemoteHostBadge =
                       thread.hostId !== undefined &&
-                      thread.hostDisplayName !== undefined;
+                      thread.hostDisplayName !== undefined &&
+                      (!isRemoteRoom ||
+                        (supportsCrossHost &&
+                          (effectiveHostScope === "all" || thread.hostId !== remoteHostId)));
+                    const showThreadLocalHostBadge =
+                      isRemoteRoom &&
+                      supportsCrossHost &&
+                      thread.hostId === undefined &&
+                      effectiveHostScope === "all";
                     return (
                       <div
                         key={thread.id}
@@ -2497,7 +2900,7 @@ function GroupEditorModalContent({
                         <div className={css.pickerCopy}>
                           <div className={css.pickerNameLine}>
                             <span className={css.pickerName}>{thread.title}</span>
-                            {showThreadHostBadge && thread.hostId !== undefined && (
+                            {showThreadRemoteHostBadge && thread.hostId !== undefined && (
                               <span
                                 className={clsx(
                                   css.remoteHostPill,
@@ -2511,6 +2914,11 @@ function GroupEditorModalContent({
                                 <span className={css.remoteHostPillName}>
                                   {thread.hostDisplayName}
                                 </span>
+                              </span>
+                            )}
+                            {showThreadLocalHostBadge && (
+                              <span className={css.draftLocalHostPill} title={localHostLabel}>
+                                {localHostLabel}
                               </span>
                             )}
                           </div>
@@ -2639,7 +3047,12 @@ function GroupEditorModalContent({
                   item.hostDisplayName ??
                   remotePeerIdFromHostId(itemHostId);
                 const itemHostColor = itemPeer?.color ?? item.hostColor;
-                const showDraftHostPill = !isRemoteRoom && item.hostId !== undefined;
+                const showDraftRemoteHostPill =
+                  item.hostId !== undefined &&
+                  (!isRemoteRoom || (supportsCrossHost && item.hostId !== remoteHostId));
+                const showDraftLocalHostPill =
+                  isRemoteRoom && supportsCrossHost && item.hostId === undefined;
+                const showDraftHostPill = showDraftRemoteHostPill || showDraftLocalHostPill;
                 const harnessGroup =
                   item.kind === "harness" ? harnessGroupFor(itemHostId, item.harnessId) : undefined;
                 const chosenModel = item.model ?? "";
@@ -2940,7 +3353,7 @@ function GroupEditorModalContent({
 
                     {showDraftMetaRow && (
                       <div className={css.selectedMetaRow}>
-                        {showDraftHostPill && item.hostId !== undefined && (
+                        {showDraftRemoteHostPill && item.hostId !== undefined && (
                           <span
                             className={clsx(
                               css.remoteHostPill,
@@ -2953,6 +3366,15 @@ function GroupEditorModalContent({
                           >
                             <span className={css.remoteHostPillDot} aria-hidden="true" />
                             <span className={css.remoteHostPillName}>{itemHostName}</span>
+                          </span>
+                        )}
+                        {showDraftLocalHostPill && (
+                          <span
+                            className={css.draftLocalHostPill}
+                            data-group-draft-host="local"
+                            title={localHostLabel}
+                          >
+                            {localHostLabel}
                           </span>
                         )}
                         {item.kind !== "harness" && (

@@ -136,7 +136,7 @@ export async function planGroupMember(
   if (input.handle && takenHandles.has(input.handle.toLowerCase()))
     throw invalid(`Group handle @${input.handle} is already taken or reserved`);
 
-  const targetHostId = input.hostId;
+  const targetHostId = input.hostId === "local" ? undefined : input.hostId;
   let role: AgentRole | undefined;
   let thread: MemberThread;
   let start: MemberPlan["start"];

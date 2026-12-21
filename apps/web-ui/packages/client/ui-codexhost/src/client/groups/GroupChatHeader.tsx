@@ -41,6 +41,7 @@ import {
   Modal,
   Toast,
   Tooltip,
+  useLocalHostDisplayLabel,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import {
   canAccessGroupSharedMemory,
@@ -490,7 +491,9 @@ export const GroupChatHeader = memo(function GroupChatHeader({
     room,
     supportsMemberSidebarVisibility,
   );
-  const workspaceName = workspaceTitleOf(room.defaultCwd) || room.defaultCwd;
+  const localHostLabel = useLocalHostDisplayLabel(t("host.local"));
+  const displayWorkspaceCwd = room.projectAnchor?.cwd ?? room.defaultCwd;
+  const workspaceName = workspaceTitleOf(displayWorkspaceCwd) || displayWorkspaceCwd;
   const filterMenuItems = useMemo<readonly MenuEntry[]>(() => {
     const entries: MenuEntry[] = [
       {
@@ -772,7 +775,7 @@ export const GroupChatHeader = memo(function GroupChatHeader({
                 </span>
               ))}
             {canOpenWorkspaceSidebar && onOpenWorkspaceFiles !== undefined ? (
-              <Tooltip label={t("header.workspace", { name: room.defaultCwd })} side="bottom">
+              <Tooltip label={t("header.workspace", { name: displayWorkspaceCwd })} side="bottom">
                 <button
                   type="button"
                   className={clsx(css.workspacePill, css.workspacePillBtn)}
@@ -784,7 +787,7 @@ export const GroupChatHeader = memo(function GroupChatHeader({
             ) : (
               <span
                 className={css.workspacePill}
-                title={t("header.workspace", { name: room.defaultCwd })}
+                title={t("header.workspace", { name: displayWorkspaceCwd })}
               >
                 {workspaceName}
               </span>
@@ -898,7 +901,7 @@ export const GroupChatHeader = memo(function GroupChatHeader({
             </span>
           </Tooltip>
 
-          {room.remote === undefined && onOpenCrossHostDispatch !== undefined && (
+          {!addMemberDisabled && onOpenCrossHostDispatch !== undefined && (
             <Tooltip label={t("header.dispatchCrossHostTooltip")} side="bottom">
               <button
                 type="button"
@@ -1087,7 +1090,13 @@ export const GroupChatHeader = memo(function GroupChatHeader({
             const runtime = deriveMemberRuntimeStatus(member, sessionList, sessionStatuses);
             const accent = resolveMemberAccent(member);
             const memberHost = resolveMemberHost(member, room, workspacesSnapshot, peersByHostId);
-            const showMemberHostBadge = room.remote === undefined && memberHost.isRemote;
+            const showMemberHostBadge =
+              room.remote === undefined
+                ? memberHost.isRemote
+                : memberHost.hostId !== room.remote.hostId;
+            const memberHostBadgeLabel = memberHost.isRemote
+              ? memberHost.displayName
+              : localHostLabel;
             const memberOffline = memberHost.isRemote && !memberHost.online;
             const memberResetDisabled =
               (room.remote !== undefined && addMemberDisabled) || memberOffline;
@@ -1118,7 +1127,7 @@ export const GroupChatHeader = memo(function GroupChatHeader({
                   name: member.displayName,
                 })}`
               : showMemberHostBadge
-                ? ` · ${memberHost.displayName}`
+                ? ` · ${memberHostBadgeLabel}`
                 : "";
             const pendingRemote = isUnindexedRemoteThread(member);
             const isLeader = effectiveLeaderMemberId === member.memberId;
@@ -1236,6 +1245,11 @@ export const GroupChatHeader = memo(function GroupChatHeader({
                       >
                         <span className={css.remoteHostPillDot} aria-hidden="true" />
                         <span className={css.remoteHostPillName}>{memberHost.displayName}</span>
+                      </span>
+                    )}
+                    {showMemberHostBadge && memberHost.hostId === undefined && (
+                      <span className={css.memberLocalHostTag} title={localHostLabel}>
+                        <span className={css.remoteHostPillName}>{localHostLabel}</span>
                       </span>
                     )}
                     {isLeader && (

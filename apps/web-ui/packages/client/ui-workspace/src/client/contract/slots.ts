@@ -164,6 +164,12 @@ export interface SidebarGroupRoomItem {
   readonly pinned: boolean;
   readonly updatedAt: number;
   readonly defaultCwd?: string | undefined;
+  readonly projectAnchor?:
+    | {
+        readonly hostId: string;
+        readonly cwd: string;
+      }
+    | undefined;
   readonly memberThreadIds?: readonly SessionId[] | undefined;
   readonly hiddenMemberThreadIds?: readonly SessionId[] | undefined;
   readonly members?: readonly SidebarGroupMemberItem[] | undefined;

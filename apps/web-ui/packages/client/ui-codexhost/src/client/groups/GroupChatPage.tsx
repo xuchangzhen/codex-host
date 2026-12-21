@@ -76,6 +76,7 @@ import {
   type GroupComposerSendPayload,
 } from "./GroupComposer.tsx";
 import { GroupEditorModal } from "./GroupEditorModal.tsx";
+import { resolveRemoteRoomCrossHostScope } from "./group-editor-hosts.ts";
 import { MemberAvatar } from "./GroupAvatarStack.tsx";
 import { GroupQueueDock, type GroupQueueSteerSource } from "./GroupQueueDock.tsx";
 import {
@@ -1007,19 +1008,38 @@ export function GroupChatPage({
     reconnectingPeerIds,
     reconnectPeer,
   } = useRemotePeers(workspacesSnapshot, { enabled: isPanelActive && room !== undefined });
-  const firstOnlineRemotePeerHostId = useMemo(
-    () => remotePeersList.find((peer) => peer.online)?.hostId ?? remotePeersList[0]?.hostId,
-    [remotePeersList],
+  const remoteRoomCrossHost = useMemo(
+    () =>
+      room?.remote !== undefined
+        ? resolveRemoteRoomCrossHostScope(room.remote.hostId, remotePeersList)
+        : undefined,
+    [room?.remote, remotePeersList],
   );
+  const firstOnlineCrossHostTarget = useMemo(() => {
+    if (room?.remote !== undefined) {
+      if (remoteRoomCrossHost?.supportsLocal) return "local";
+      const otherPeers =
+        remoteRoomCrossHost?.reachableRemotePeers.filter(
+          (peer) => peer.hostId !== room.remote!.hostId,
+        ) ?? [];
+      return otherPeers.find((peer) => peer.online)?.hostId ?? otherPeers[0]?.hostId;
+    }
+    return remotePeersList.find((peer) => peer.online)?.hostId ?? remotePeersList[0]?.hostId;
+  }, [room?.remote, remoteRoomCrossHost, remotePeersList]);
+  const crossHostDispatchAvailable =
+    room !== undefined &&
+    (room.remote === undefined
+      ? remotePeersList.length > 0
+      : remoteRoomCrossHost?.supportsCrossHost === true);
   // Cross-host dispatch opens Add member focused on a remote Harness, carrying the typed task.
   const handleOpenCrossHostDispatch = useCallback(() => {
     setAddMemberPreset({
-      hostScope: firstOnlineRemotePeerHostId,
+      hostScope: firstOnlineCrossHostTarget,
       tab: "harnesses",
       focusDispatch: true,
     });
     setAddMemberOpen(true);
-  }, [firstOnlineRemotePeerHostId]);
+  }, [firstOnlineCrossHostTarget]);
 
   const pendingDeliveries = useMemo(
     () =>
@@ -1726,9 +1746,7 @@ export function GroupChatPage({
             }
             onOpenAddMember={handleOpenAddMember}
             onOpenCrossHostDispatch={
-              room.remote === undefined && remotePeersList.length > 0
-                ? handleOpenCrossHostDispatch
-                : undefined
+              crossHostDispatchAvailable ? handleOpenCrossHostDispatch : undefined
             }
             loadModelCatalog={loadModelCatalog}
             onHandoffMember={handoffMember}

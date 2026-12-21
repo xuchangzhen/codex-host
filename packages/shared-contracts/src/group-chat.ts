@@ -179,6 +179,13 @@ export const groupPendingWakeSchema = z.object({
   hop: nonnegativeInteger,
 });
 
+export const groupMemberTargetHostIdSchema = z.union([z.literal("local"), remotePeerHostIdSchema]);
+
+export const groupProjectAnchorSchema = z.object({
+  hostId: groupMemberTargetHostIdSchema,
+  cwd: nonblankString,
+});
+
 export const groupRoomRemoteHostSchema = z.object({
   hostId: nonblankString,
   displayName: nonblankString,
@@ -197,6 +204,7 @@ const groupRoomObjectSchema = z
     roomId: groupRoomIdSchema,
     title: nonblankString,
     defaultCwd: nonblankString,
+    projectAnchor: groupProjectAnchorSchema.optional(),
     projectlessWorkspace: groupProjectlessWorkspaceSchema.optional(),
     unmentionedPolicy: groupUnmentionedPolicySchema.default("none"),
     unmentionedMemberId: groupMemberIdSchema.optional(),
@@ -300,7 +308,7 @@ export const groupMessageSchema = z.object({
 
 const newThreadOptions = {
   ...optionalMemberEdits,
-  hostId: remotePeerHostIdSchema.optional(),
+  hostId: groupMemberTargetHostIdSchema.optional(),
   cwd: nonblankString.optional(),
   model: roleModelSchema.optional(),
   thinkingOptionId: harnessThinkingOptionIdSchema.optional(),
@@ -315,7 +323,7 @@ export const groupCreateMemberInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("existing"),
     threadId: hostThreadIdSchema,
-    hostId: remotePeerHostIdSchema.optional(),
+    hostId: groupMemberTargetHostIdSchema.optional(),
     ...optionalMemberEdits,
     includeRecentHistory: z.boolean().default(true).optional(),
   }),
@@ -351,6 +359,7 @@ export const groupsCreateParamsSchema = z
     ...roomEdits,
     hostId: remotePeerHostIdSchema.optional(),
     defaultCwd: nonblankString.optional(),
+    projectAnchor: groupProjectAnchorSchema.optional(),
     leaderMemberIndex: nonnegativeInteger.optional(),
     members: z.array(groupCreateMemberInputSchema),
   })
@@ -435,7 +444,7 @@ export const groupsRemoveMemberResultSchema = groupsCreateResultSchema;
 export const groupsRebindMemberParamsSchema = z.strictObject({
   ...memberIdentity,
   threadId: hostThreadIdSchema,
-  hostId: remotePeerHostIdSchema.optional(),
+  hostId: groupMemberTargetHostIdSchema.optional(),
   redeliverFrom: positiveInteger.optional(),
   note: z.string().optional(),
 });
@@ -747,6 +756,8 @@ export type GroupMemberId = z.infer<typeof groupMemberIdSchema>;
 export type GroupMemberHandle = z.infer<typeof groupMemberHandleSchema>;
 export type GroupUnmentionedPolicy = z.infer<typeof groupUnmentionedPolicySchema>;
 export type GroupMemberStatus = z.infer<typeof groupMemberStatusSchema>;
+export type GroupMemberTargetHostId = z.infer<typeof groupMemberTargetHostIdSchema>;
+export type GroupProjectAnchor = z.infer<typeof groupProjectAnchorSchema>;
 export type GroupMemberRemoteHost = z.infer<typeof groupMemberRemoteHostSchema>;
 export type GroupMember = z.infer<typeof groupMemberSchema>;
 export type GroupPendingWake = z.infer<typeof groupPendingWakeSchema>;

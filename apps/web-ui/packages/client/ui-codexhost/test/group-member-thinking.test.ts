@@ -6,7 +6,10 @@ import {
   type HarnessModelCatalog,
 } from "@codexhost/shared-contracts";
 import type { ModelProviderGroup } from "@deepseek-ai/dsh-api-remotes/client";
-import { resolveThinkingEfforts } from "../src/client/groups/GroupEditorModal.tsx";
+import {
+  resolveHarnessDefaultModelLabel,
+  resolveThinkingEfforts,
+} from "../src/client/groups/GroupEditorModal.tsx";
 import { resolveThinkingOptionsForSnapshot } from "../src/client/groups/GroupMemberManagement.tsx";
 import { en as rolesEn, zh as rolesZh, type RolesLocaleKey } from "../src/client/roles/locales.ts";
 import { resolveRoleThinkingEfforts } from "../src/client/roles/RoleEditorDrawer.tsx";
@@ -220,5 +223,98 @@ describe("group & role thinking option scoping", () => {
     expect(formatRoleThinkingEffortLabel("xhigh", "xhigh", tEn)).toBe("Extra High");
     expect(formatRoleThinkingEffortLabel("ultracode", "Ultracode", tZh)).toBe("Ultracode");
     expect(formatRoleThinkingEffortLabel("custom-tier", undefined, tZh)).toBe("custom-tier");
+  });
+
+  it("resolves GroupEditorModal default-model thinking efforts from defaultModelId instead of models[0]", () => {
+    const doubaoGroup: ModelProviderGroup = {
+      id: "doubao",
+      name: "Doubao",
+      defaultModelId: "deepseek-v4.1-flash",
+      defaultModelLabel: "DeepSeek V4.1 Flash",
+      models: [
+        {
+          id: "doubao-seed-code",
+          name: "Doubao Seed Code",
+          reasoning: {
+            efforts: [
+              { id: "low", name: "Low" },
+              { id: "medium", name: "Medium" },
+              { id: "high", name: "High" },
+            ],
+            defaultEffort: "medium",
+          },
+        },
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: {
+            efforts: [
+              { id: "low", name: "Low" },
+              { id: "medium", name: "Medium" },
+              { id: "high", name: "High" },
+              { id: "xhigh", name: "Extra high" },
+              { id: "max", name: "Max" },
+            ],
+            defaultEffort: "high",
+          },
+        },
+      ],
+    };
+
+    expect(resolveThinkingEfforts(doubaoGroup, "").map((e) => e.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(resolveThinkingEfforts(doubaoGroup, "deepseek-v4.1-flash").map((e) => e.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(resolveThinkingEfforts(doubaoGroup, "doubao-seed-code").map((e) => e.id)).toEqual([
+      "low",
+      "medium",
+      "high",
+    ]);
+
+    // When defaultModelId has no reasoning efforts while models[0] does, default returns [].
+    const defaultNoEfforts: ModelProviderGroup = {
+      id: "doubao",
+      name: "Doubao",
+      defaultModelId: "plain-model",
+      models: [doubaoGroup.models[0]!, { id: "plain-model", name: "Plain Model" }],
+    };
+    expect(resolveThinkingEfforts(defaultNoEfforts, "")).toEqual([]);
+
+    // Fast / ultrafast defaultModelId resolves both efforts and display label from its base model.
+    const tieredGroup: ModelProviderGroup = {
+      id: "codex",
+      name: "Codex",
+      defaultModelId: "gpt-5.4\u001fultrafast",
+      models: [
+        { id: "legacy-first", name: "Legacy First" },
+        {
+          id: "gpt-5.4",
+          name: "GPT-5.4",
+          ultrafastModel: "gpt-5.4\u001fultrafast",
+          reasoning: {
+            efforts: [
+              { id: "low", name: "Low" },
+              { id: "xhigh", name: "Extra High" },
+            ],
+          },
+        },
+      ],
+    };
+    expect(resolveThinkingEfforts(tieredGroup, "").map((e) => e.id)).toEqual(["low", "xhigh"]);
+    expect(resolveThinkingEfforts(tieredGroup, "gpt-5.4\u001fultrafast").map((e) => e.id)).toEqual([
+      "low",
+      "xhigh",
+    ]);
+    expect(resolveHarnessDefaultModelLabel(tieredGroup)).toBe("GPT-5.4 · Ultrafast");
   });
 });

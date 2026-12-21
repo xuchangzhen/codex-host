@@ -1558,6 +1558,7 @@ export class GroupRoomHost {
       roomId: randomUUID(),
       title: input.title ?? "Group Chat",
       defaultCwd: input.defaultCwd ?? "projectless",
+      ...(input.projectAnchor !== undefined ? { projectAnchor: input.projectAnchor } : {}),
       unmentionedPolicy: input.unmentionedPolicy ?? "none",
       allowAgentMentions: input.allowAgentMentions ?? true,
       ...encodeGroupMaxAgentHops(input.maxAgentHops ?? DEFAULT_GROUP_MAX_AGENT_HOPS),
@@ -1607,7 +1608,7 @@ export class GroupRoomHost {
         const inputMember = input.members[index];
         if (
           inputMember?.kind !== "existing" &&
-          inputMember?.hostId === undefined &&
+          (inputMember?.hostId === undefined || inputMember?.hostId === "local") &&
           inputMember?.cwd === undefined
         ) {
           plan.member.projectless = true;
@@ -2130,7 +2131,10 @@ export class GroupRoomHost {
   }
 
   rebindMember(input: GroupsRebindMemberParams): Promise<GroupsRebindMemberResult> {
-    return this.#rebind(input);
+    return this.#rebind({
+      ...input,
+      hostId: input.hostId === "local" ? undefined : input.hostId,
+    });
   }
 
   rebindMemberFromCli(input: GroupCliRebindMemberParams): Promise<GroupsRebindMemberResult> {

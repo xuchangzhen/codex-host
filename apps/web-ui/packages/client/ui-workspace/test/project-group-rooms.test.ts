@@ -67,12 +67,17 @@ describe("project-group-rooms", () => {
       defaultCwd: "/Users/alice/repo",
       remote: { hostId: "remote-peer:linux-1", displayName: "Linux" },
     });
+    const anchoredLocal = makeRoom({
+      roomId: "r-anchored-local",
+      defaultCwd: "/Users/alice/other",
+      projectAnchor: { hostId: "remote-peer:linux-1", cwd: "/Users/alice/repo" },
+    });
     const projectless = makeRoom({ roomId: "r-projectless", defaultCwd: undefined });
     const otherCwd = makeRoom({ roomId: "r-other", defaultCwd: "/Users/alice/other" });
 
     const result = partitionProjectGroupRooms(
       [localRepo, remoteRepo, recentBucket],
-      [matchedLocal, matchedRemote, projectless, otherCwd],
+      [matchedLocal, matchedRemote, anchoredLocal, projectless, otherCwd],
     );
 
     expect(result.byWorkspaceId.get("ws-local" as WorkspaceId)?.map((r) => r.roomId)).toEqual([
@@ -80,6 +85,7 @@ describe("project-group-rooms", () => {
     ]);
     expect(result.byWorkspaceId.get("ws-remote" as WorkspaceId)?.map((r) => r.roomId)).toEqual([
       "r-remote",
+      "r-anchored-local",
     ]);
     expect(result.unassigned.map((r) => r.roomId)).toEqual(["r-projectless", "r-other"]);
   });

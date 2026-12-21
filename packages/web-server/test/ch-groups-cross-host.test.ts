@@ -2848,3 +2848,244 @@ it("RemoteSessions rejects unresolved nested remote member IDs without forwardin
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("WebGroups translates cross-host member targets (local and paired Peer C) on remote create, addMember, and rebind via peerNodes", async () => {
+  const rpc = new RpcRegistry();
+  const events = new EventHub(mkdtempSync(join(tmpdir(), "codexhost-remote-cross-write-")));
+  const peerB = "remote-peer:peer-b" as RemotePeerHostId;
+  const peerAOnB = "remote-peer:mac-on-b" as RemotePeerHostId;
+  const peerCOnB = "remote-peer:tb-on-b" as RemotePeerHostId;
+  const peerCOnA = "remote-peer:tb-on-a" as RemotePeerHostId;
+  const peerDOnA = "remote-peer:unlinked-d" as RemotePeerHostId;
+  const nodeA = "node-viewer-a";
+  const nodeC = "node-peer-c";
+  const nodeD = "node-unlinked-d";
+  const rawRoomId = randomUUID();
+  const memberBId = randomUUID();
+  const memberAId = randomUUID();
+  const memberCId = randomUUID();
+  const forwarded: Array<{ method: string; params: Record<string, unknown> }> = [];
+
+  const makeRemoteRoom = (
+    members: GroupRoom["members"],
+    projectAnchor?: GroupRoom["projectAnchor"],
+  ): GroupRoom => ({
+    roomId: rawRoomId,
+    title: "Peer B Cross-Host Room",
+    defaultCwd: "/srv/b/app",
+    ...(projectAnchor ? { projectAnchor } : {}),
+    unmentionedPolicy: "none",
+    allowAgentMentions: true,
+    maxAgentHops: 10,
+    lastSeq: 1,
+    rosterVersion: 1,
+    memoryVersion: 0,
+    humanEpoch: 0,
+    relayPaused: false,
+    pinned: false,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:05:00.000Z",
+    members,
+  });
+
+  const baseMember = (id: string, threadId: string, handle: string, hostId?: RemotePeerHostId) => ({
+    memberId: id,
+    threadId: hostThreadIdSchema.parse(threadId),
+    ...(hostId ? { hostId } : {}),
+    handle,
+    displayName: handle,
+    harnessId: harnessIdSchema.parse("codex"),
+    status: "active" as const,
+    joinedAtSeq: 0,
+    lastDeliveredSeq: 1,
+    lastRosterVersion: 1,
+    lastMemoryVersion: 0,
+    createdAt: "2026-12-01T00:00:00.000Z",
+  });
+
+  const peerRecord = {
+    hostId: peerB,
+    displayName: "M73",
+    state: "connected",
+    online: true,
+    leaderMode: true,
+    peerNodes: {
+      [peerAOnB]: nodeA,
+      [peerCOnB]: nodeC,
+    },
+    host: {
+      request: async (method: string, params: Record<string, unknown>) => {
+        forwarded.push({ method, params });
+        if (method === GROUPS_CREATE_METHOD) {
+          const members = [
+            baseMember(memberBId, "thr-b", "on-b"),
+            baseMember(memberAId, "thr-a", "on-a", peerAOnB),
+            baseMember(memberCId, "thr-c", "on-c", peerCOnB),
+          ];
+          return { room: makeRemoteRoom(members) };
+        }
+        if (method === GROUPS_ADD_MEMBER_METHOD) {
+          const input = params.member as { hostId?: RemotePeerHostId; threadId?: string };
+          const added = baseMember(memberAId, input.threadId ?? "thr-added", "added", input.hostId);
+          return {
+            room: makeRemoteRoom([baseMember(memberBId, "thr-b", "on-b"), added]),
+            member: added,
+          };
+        }
+        if (method === GROUPS_REBIND_MEMBER_METHOD) {
+          const input = params as { hostId?: RemotePeerHostId; threadId: string };
+          const updated = baseMember(memberAId, input.threadId, "rebound", input.hostId);
+          return {
+            room: makeRemoteRoom([updated]),
+            member: updated,
+            previousThreadId: "thr-old",
+            previousHostId: peerAOnB,
+            awakened: false,
+          };
+        }
+        if (method === GROUPS_LIST_METHOD) {
+          return {
+            rooms: [
+              makeRemoteRoom([baseMember(memberBId, "thr-b", "on-b")], {
+                hostId: peerAOnB,
+                cwd: "/local/anchored",
+              }),
+            ],
+          };
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    },
+  };
+
+  const groups = new WebGroups(
+    {
+      request: async (method: string) => {
+        if (method === GROUPS_LIST_METHOD) return { rooms: [] };
+        throw new Error(`unexpected local ${method}`);
+      },
+    },
+    events,
+    {
+      peers: () => [peerRecord],
+      peer: (id: string) => (id === peerB ? peerRecord : undefined),
+      memberHost: (id: string) =>
+        id === peerCOnA
+          ? {
+              hostId: peerCOnA,
+              displayName: "ThinkBook",
+              state: "connected",
+              online: true,
+            }
+          : undefined,
+      hostIdForNodeId: (nodeId: string) =>
+        nodeId === nodeA ? "local" : nodeId === nodeC ? peerCOnA : undefined,
+      nodeIdForHostId: (hostId: string) =>
+        hostId === "local"
+          ? nodeA
+          : hostId === peerCOnA
+            ? nodeC
+            : hostId === peerDOnA
+              ? nodeD
+              : undefined,
+    },
+  );
+  groups.register(rpc);
+  try {
+    // 1. Remote groups/create translates viewer local + Peer C into Peer B's peerNodes hostIds.
+    const created = await rpc.dispatch(GROUPS_CREATE_METHOD, {
+      args: {
+        hostId: peerB,
+        defaultCwd: "/srv/b/app",
+        members: [
+          { kind: "harness", harnessId: "codex", displayName: "On B" },
+          {
+            kind: "harness",
+            harnessId: "codex",
+            hostId: "local",
+            cwd: "/mac/repo",
+            displayName: "On A",
+          },
+          {
+            kind: "existing",
+            threadId: remoteSessionId(peerCOnA, "thr-c"),
+            hostId: peerCOnA,
+            displayName: "On C",
+          },
+        ],
+      },
+    });
+    assert.equal(created.ok, true);
+    assert.deepEqual(forwarded[0]?.params.members, [
+      { kind: "harness", harnessId: "codex", displayName: "On B" },
+      {
+        kind: "harness",
+        harnessId: "codex",
+        hostId: peerAOnB,
+        cwd: "/mac/repo",
+        displayName: "On A",
+      },
+      {
+        kind: "existing",
+        threadId: "thr-c",
+        hostId: peerCOnB,
+        displayName: "On C",
+        includeRecentHistory: true,
+      },
+    ]);
+    const createdRoom = (created.value as { room: GroupRoom }).room;
+    assert.equal(createdRoom.members[1]?.localHost, true);
+    assert.equal(createdRoom.members[1]?.threadId, "thr-a");
+    assert.equal(createdRoom.members[2]?.hostId, peerCOnA);
+    assert.equal(createdRoom.members[2]?.threadId, remoteSessionId(peerCOnA, "thr-c"));
+
+    // 2. Remote groups/member/add translates local & Peer C targets and rejects unpaired Peer D.
+    const projectedRoomId = remoteGroupRoomId(peerB, rawRoomId);
+    const addLocal = await rpc.dispatch(GROUPS_ADD_MEMBER_METHOD, {
+      args: {
+        roomId: projectedRoomId,
+        member: { kind: "harness", harnessId: "codex", hostId: "local", cwd: "/mac/repo" },
+      },
+    });
+    assert.equal(addLocal.ok, true);
+    assert.deepEqual(forwarded[1]?.params.member, {
+      kind: "harness",
+      harnessId: "codex",
+      hostId: peerAOnB,
+      cwd: "/mac/repo",
+    });
+
+    const addUnpaired = await rpc.dispatch(GROUPS_ADD_MEMBER_METHOD, {
+      args: {
+        roomId: projectedRoomId,
+        member: { kind: "harness", harnessId: "codex", hostId: peerDOnA, cwd: "/d/repo" },
+      },
+    });
+    assert.equal(addUnpaired.ok, false);
+    if (!addUnpaired.ok) assert.equal(addUnpaired.error.code, "groups/invalid");
+
+    // 3. Remote groups/member/rebind translates local thread target via peerNodes.
+    const rebindLocal = await rpc.dispatch(GROUPS_REBIND_MEMBER_METHOD, {
+      args: {
+        roomId: projectedRoomId,
+        memberId: memberAId,
+        threadId: "thr-local-replacement",
+        hostId: "local",
+      },
+    });
+    assert.equal(rebindLocal.ok, true);
+    assert.equal(forwarded[2]?.params.hostId, peerAOnB);
+    assert.equal(forwarded[2]?.params.threadId, "thr-local-replacement");
+
+    // 4. projectRemoteRoom projects remote projectAnchor targeting viewer's local nodeId to hostId: "local".
+    const listed = await rpc.dispatch(GROUPS_LIST_METHOD, { args: {} });
+    assert.equal(listed.ok, true);
+    const listedRooms = (listed.value as { rooms: GroupRoom[] }).rooms;
+    assert.deepEqual(listedRooms[0]?.projectAnchor, {
+      hostId: "local",
+      cwd: "/local/anchored",
+    });
+  } finally {
+    groups.close();
+  }
+});

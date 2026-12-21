@@ -864,6 +864,7 @@ const groups = new WebGroups(chHost, events, {
   peer: (hostId) => peerManager.groupPeer(hostId),
   memberHost: (hostId) => peerManager.memberHostMeta(hostId),
   hostIdForNodeId: (nodeId) => peerManager.hostIdForNodeId(nodeId),
+  nodeIdForHostId: (hostId) => peerManager.nodeIdForHostId(hostId),
   subscribe: (listener) => peerManager.onGroupChange(listener),
 });
 sessions.setHiddenGroupVisibilityProvider(

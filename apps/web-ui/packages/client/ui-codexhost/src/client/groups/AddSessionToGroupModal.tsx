@@ -12,7 +12,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { hostThreadIdSchema, type GroupRoom } from "@codexhost/shared-contracts";
+import {
+  hostThreadIdSchema,
+  remotePeerHostIdSchema,
+  type GroupRoom,
+} from "@codexhost/shared-contracts";
 import type { SessionListState } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { WorkspaceSnapshot } from "@deepseek-ai/dsh-api-workspace-controller/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
@@ -26,10 +30,15 @@ import {
   Switch,
 } from "@deepseek-ai/dsh-client-ui-primitives";
 import { normalizeWorkspacePathKey, workspaceTitleOf } from "@deepseek-ai/dsh-util-workspace-path";
-import { isRemoteGroupPeerOffline, remoteSessionHostIdOf } from "./derive.ts";
+import {
+  isRemoteGroupPeerOffline,
+  remotePeerIdFromHostId,
+  remoteSessionHostIdOf,
+} from "./derive.ts";
 import { useImeGuard } from "./ime-guard.ts";
 import { getRoomMemberConfigCache } from "./member-config-cache.ts";
 import type { GroupStore } from "./store.ts";
+import { useRemotePeers, type RemotePeerOption } from "./use-remote-peers.ts";
 import css from "./AddSessionToGroupModal.module.css";
 
 function isRemoteHostOnlineInWorkspaces(
@@ -48,6 +57,8 @@ export function eligibleRoomsForSession(
   sessionCwd: string | undefined,
   sessionHostId?: string | undefined,
   workspaces?: Pick<WorkspaceSnapshot, "items"> | undefined,
+  peersByHostId?:
+    ReadonlyMap<string, Pick<RemotePeerOption, "pairedBack" | "linkedPeerIds">> | undefined,
 ): GroupRoom[] {
   const normalizedSessionCwd = normalizeWorkspacePathKey(sessionCwd);
   const remoteHostOnline =
@@ -61,29 +72,39 @@ export function eligibleRoomsForSession(
       return false;
     }
     if (sessionHostId === undefined) {
-      return room.remote === undefined;
+      if (room.remote === undefined) return true;
+      if (isRemoteGroupPeerOffline(room, workspaces)) return false;
+      return peersByHostId?.get(room.remote.hostId)?.pairedBack === true;
     }
     if (!remoteHostOnline) return false;
     if (room.remote !== undefined) {
-      return room.remote.hostId === sessionHostId && !isRemoteGroupPeerOffline(room, workspaces);
+      if (isRemoteGroupPeerOffline(room, workspaces)) return false;
+      if (room.remote.hostId === sessionHostId) return true;
+      const sessionPeerId = remotePeerIdFromHostId(sessionHostId);
+      const ownerPeer = peersByHostId?.get(room.remote.hostId);
+      return (
+        sessionPeerId !== undefined && ownerPeer?.linkedPeerIds?.includes(sessionPeerId) === true
+      );
     }
     // Local rooms accept remote peer sessions as cross-host mixed members.
     return true;
   });
   return candidates.sort((left, right) => {
     if (sessionHostId !== undefined) {
-      const leftSameHost = left.remote?.hostId === sessionHostId;
-      const rightSameHost = right.remote?.hostId === sessionHostId;
+      const leftSameHost = (left.projectAnchor?.hostId ?? left.remote?.hostId) === sessionHostId;
+      const rightSameHost = (right.projectAnchor?.hostId ?? right.remote?.hostId) === sessionHostId;
       if (leftSameHost !== rightSameHost) return leftSameHost ? -1 : 1;
     }
+    const leftCwd = left.projectAnchor?.cwd ?? left.defaultCwd;
+    const rightCwd = right.projectAnchor?.cwd ?? right.defaultCwd;
     const leftSameCwd =
       normalizedSessionCwd !== null &&
-      left.projectlessWorkspace === undefined &&
-      normalizeWorkspacePathKey(left.defaultCwd) === normalizedSessionCwd;
+      (left.projectAnchor !== undefined || left.projectlessWorkspace === undefined) &&
+      normalizeWorkspacePathKey(leftCwd) === normalizedSessionCwd;
     const rightSameCwd =
       normalizedSessionCwd !== null &&
-      right.projectlessWorkspace === undefined &&
-      normalizeWorkspacePathKey(right.defaultCwd) === normalizedSessionCwd;
+      (right.projectAnchor !== undefined || right.projectlessWorkspace === undefined) &&
+      normalizeWorkspacePathKey(rightCwd) === normalizedSessionCwd;
     if (leftSameCwd !== rightSameCwd) return leftSameCwd ? -1 : 1;
     return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
   });
@@ -95,7 +116,7 @@ export interface AddSessionToGroupMenuFace {
   readonly workspacesList: HostObservable<WorkspaceSnapshot>;
 }
 
-/** Session "..." menu item to join an existing Session into a local Group Chat without moving its Project. */
+/** Session "..." menu item to join an existing Session into an eligible Group Chat without moving its Project. */
 export function AddSessionToGroupMenuItem({
   sessionId,
   useMenuOpenState,
@@ -106,7 +127,7 @@ export function AddSessionToGroupMenuItem({
 }: PropsRuntime<"sidebar.workspaces.session.menu.item"> &
   AddSessionToGroupMenuFace &
   PropsLocale<"codexhostGroups">): ReactNode {
-  const [, setMenuOpen] = useMenuOpenState();
+  const [menuOpen, setMenuOpen] = useMenuOpenState();
   const subscribeMeta = useCallback(
     (fn: () => void) => groupStore.sidebarMeta.subscribe(fn),
     [groupStore],
@@ -126,6 +147,10 @@ export function AddSessionToGroupMenuItem({
   const meta = useSyncExternalStore(subscribeMeta, getMeta, getMeta);
   const sessions = useSyncExternalStore(subscribeSessions, getSessions, getSessions);
   const workspaces = useSyncExternalStore(subscribeWorkspaces, getWorkspaces, getWorkspaces);
+  const hasRemoteRooms = meta.rooms.some((room) => room.remote !== undefined);
+  const { byHostId: remotePeersByHostId } = useRemotePeers(workspaces, {
+    enabled: menuOpen && meta.showInSidebar && hasRemoteRooms,
+  });
 
   if (!meta.showInSidebar) return null;
   const sid = String(sessionId);
@@ -140,6 +165,7 @@ export function AddSessionToGroupMenuItem({
     summary.cwd,
     sessionHostId,
     workspaces,
+    remotePeersByHostId,
   );
   if (eligible.length === 0) return null;
 
@@ -279,6 +305,10 @@ function AddSessionToGroupModalBody({
   const meta = useSyncExternalStore(subscribeMeta, getMeta, getMeta);
   const sessions = useSyncExternalStore(subscribeSessions, getSessions, getSessions);
   const workspaces = useSyncExternalStore(subscribeWorkspaces, getWorkspaces, getWorkspaces);
+  const { byHostId: remotePeersByHostId } = useRemotePeers(
+    workspacesList ? workspaces : undefined,
+    { enabled: true },
+  );
   const summary = sessions.byId[sessionId];
   const sessionHostId =
     summary?.projectionValues?.remoteHost?.hostId ?? remoteSessionHostIdOf(String(sessionId));
@@ -290,8 +320,17 @@ function AddSessionToGroupModalBody({
         summary?.cwd,
         sessionHostId,
         workspacesList ? workspaces : undefined,
+        remotePeersByHostId,
       ),
-    [meta.rooms, sessionId, summary?.cwd, sessionHostId, workspacesList, workspaces],
+    [
+      meta.rooms,
+      sessionId,
+      summary?.cwd,
+      sessionHostId,
+      workspacesList,
+      workspaces,
+      remotePeersByHostId,
+    ],
   );
 
   const defaultDisplayName = useMemo(() => {
@@ -324,9 +363,11 @@ function AddSessionToGroupModalBody({
   const roomOptions = useMemo(
     () =>
       eligibleRooms.map((room) => {
+        const displayCwd = room.projectAnchor?.cwd ?? room.defaultCwd;
         const wsLabel =
-          room.projectlessWorkspace === undefined && room.defaultCwd
-            ? workspaceTitleOf(room.defaultCwd) || room.defaultCwd
+          (room.projectAnchor !== undefined || room.projectlessWorkspace === undefined) &&
+          displayCwd
+            ? workspaceTitleOf(displayCwd) || displayCwd
             : undefined;
         let description: string | undefined;
         if (room.remote !== undefined) {
@@ -362,11 +403,20 @@ function AddSessionToGroupModalBody({
     try {
       const sid = String(sessionId);
       const trimmedName = displayName.trim();
+      const crossHostField: { hostId?: "local" | ReturnType<typeof remotePeerHostIdSchema.parse> } =
+        targetRoom.remote !== undefined
+          ? sessionHostId === undefined
+            ? { hostId: "local" }
+            : sessionHostId !== targetRoom.remote.hostId
+              ? { hostId: remotePeerHostIdSchema.parse(sessionHostId) }
+              : {}
+          : {};
       await groupStore.addMember({
         roomId: targetRoom.roomId,
         member: {
           kind: "existing",
           threadId: hostThreadIdSchema.parse(sid),
+          ...crossHostField,
           ...(trimmedName.length > 0 ? { displayName: trimmedName } : {}),
           includeRecentHistory,
         },

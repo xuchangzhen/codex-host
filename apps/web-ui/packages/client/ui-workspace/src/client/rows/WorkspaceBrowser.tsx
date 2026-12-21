@@ -3967,7 +3967,7 @@ function WorkspaceBrowserContent({
     if (!hasRemote || !hostScopeFiltered) return groupRooms;
     const selectedHost = effectiveHostScopeFilter.selectedHost;
     return groupRooms.filter((room) => {
-      const hostKey = room.remote?.hostId ?? "local";
+      const hostKey = room.projectAnchor?.hostId ?? room.remote?.hostId ?? "local";
       const hasMemberOnHost = (targetHost: string): boolean =>
         room.members?.some((member) => (member.remote?.hostId ?? "local") === targetHost) ?? false;
       if (selectedHost !== "all") {

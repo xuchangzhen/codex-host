@@ -25,15 +25,24 @@ function isStandardEffortId(value: string): value is StandardEffortId {
   return Object.hasOwn(STANDARD_EFFORT_KEYS, value);
 }
 
+function findCatalogModelByKey(
+  availableModels: readonly CatalogModel[],
+  modelKey: string,
+): CatalogModel | undefined {
+  return (
+    availableModels.find((candidate) => candidate.id === modelKey) ??
+    availableModels.find((candidate) => candidate.fastModel === modelKey) ??
+    availableModels.find((candidate) => candidate.ultrafastModel === modelKey)
+  );
+}
+
 /** Resolve the effective default Model for a Harness: `defaultModelId` -> `isDefault` -> first model. */
 export function resolveDefaultRoleModel(
   availableModels: readonly CatalogModel[],
   defaultModelId?: string,
 ): CatalogModel | undefined {
   if (defaultModelId !== undefined && defaultModelId.length > 0) {
-    const matched =
-      availableModels.find((candidate) => candidate.id === defaultModelId) ??
-      availableModels.find((candidate) => candidate.fastModel === defaultModelId);
+    const matched = findCatalogModelByKey(availableModels, defaultModelId);
     if (matched !== undefined) return matched;
   }
   const markedDefault = availableModels.find(
@@ -50,8 +59,7 @@ export function resolveRoleThinkingEfforts(
 ) {
   const target =
     model.length > 0
-      ? (availableModels.find((candidate) => candidate.id === model) ??
-        availableModels.find((candidate) => candidate.fastModel === model))
+      ? findCatalogModelByKey(availableModels, model)
       : resolveDefaultRoleModel(availableModels, defaultModelId);
   return target?.reasoning?.efforts ?? [];
 }
@@ -80,9 +88,7 @@ export function nextThinkingOptionIdForModelChange(
     }
     return currentThinkingOptionId;
   }
-  const nextModel =
-    availableModels.find((candidate) => candidate.id === nextModelId) ??
-    availableModels.find((candidate) => candidate.fastModel === nextModelId);
+  const nextModel = findCatalogModelByKey(availableModels, nextModelId);
   if (
     nextModel !== undefined &&
     !(nextModel.reasoning?.efforts.some((effort) => effort.id === currentThinkingOptionId) ?? false)
