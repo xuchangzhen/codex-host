@@ -552,7 +552,7 @@ describe("UsageStatistics", () => {
     expect(missing).not.toHaveBeenCalled();
   });
 
-  it("counts cache reads with unknown writes only for the cache hit rate", async () => {
+  it("counts known cache reads when cache writes are unknown and prices with fallback cache rules", async () => {
     const entries = [
       entry("read-only", {
         inputTokens: 1_000,
@@ -582,23 +582,47 @@ describe("UsageStatistics", () => {
 
     expect(result.totals).toMatchObject({
       inputTokens: 1_750,
-      cachedInputTokens: 0,
+      cachedInputTokens: 900,
       cacheWriteInputTokens: 0,
-      cacheKnownInputTokens: 0,
+      cacheKnownInputTokens: 1_500,
       cacheHitCachedInputTokens: 900,
       cacheHitInputTokens: 1_500,
+      unpricedRequests: 0,
     });
     expect(result.byHarness[0]).toMatchObject({
+      cachedInputTokens: 900,
       cacheHitCachedInputTokens: 900,
       cacheHitInputTokens: 1_500,
+      unpricedRequests: 0,
     });
   });
 
-  it("does not treat unknown cache counts or cache prices as zero", () => {
+  it("treats unknown cache counts as zero and falls back missing cache prices to the input price", () => {
     const price = { input: 1, output: 2 };
-    expect(usageEntryCostUsd(price, entry("x", { cachedInputTokens: undefined }))).toBeNull();
-    expect(usageEntryCostUsd(price, entry("x", { cachedInputTokens: 10 }))).toBeNull();
-    expect(usageEntryCostUsd(price, entry("x"))).toBe(3);
+    // Unknown cache buckets bill full input at input price and output at output price.
+    expect(usageEntryCostUsd(price, entry("x", { cachedInputTokens: undefined }))).toBe(3);
+    // Missing cacheRead price falls back to input price.
+    expect(usageEntryCostUsd(price, entry("x", { cachedInputTokens: 10 }))).toBe(3);
+    // Missing cacheWrite price falls back to input price.
+    expect(
+      usageEntryCostUsd(
+        { input: 1, output: 2, cacheRead: 0.1 },
+        entry("x", { cachedInputTokens: 500_000, cacheWriteInputTokens: 200_000 }),
+      ),
+    ).toBeCloseTo(0.3 + 0.05 + 0.2 + 2, 10);
+    // Unknown cacheWrite with known cacheRead bills cacheRead at cacheRead price and rest at input.
+    expect(
+      usageEntryCostUsd(
+        { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        entry("x", {
+          inputTokens: 1_000_000,
+          cachedInputTokens: 500_000,
+          cacheWriteInputTokens: undefined,
+          outputTokens: 100_000,
+        }),
+      ),
+    ).toBeCloseTo(1 + 0.05 + 1, 10);
+    expect(usageEntryCostUsd(null, entry("x"))).toBeNull();
     expect(
       usageEntryCostUsd(
         { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25 },

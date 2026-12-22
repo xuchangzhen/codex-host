@@ -73,6 +73,7 @@ export async function fixtureCli() {
     command,
     environment: (scenario = "ready"): NodeJS.ProcessEnv => ({
       ...process.env,
+      CODEXHOST_DATA_DIR: path.join(root, ".codexhost"),
       CODEXHOST_DOUBAO_COMMAND: command,
       DOUBAO_FIXTURE_HOME: root,
       DOUBAO_FIXTURE_LOG: log,

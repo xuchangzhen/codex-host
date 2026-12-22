@@ -105,10 +105,10 @@ describe("ModelPriceLookup", () => {
     expect(lookup.find("claude-sonnet-4-5", "my-alias")).toEqual(lookup.find("claude-sonnet-4-5"));
   });
 
-  it("uses the official provider's listing of an alias whose canonical model is unlisted", () => {
+  it("uses the official provider's listing or non-zero reference price when a canonical model is unlisted", () => {
     expect(lookup.find("deepseek-flash")).toEqual({ input: 0.15, output: 0.6, cacheRead: 0.003 });
-    // No listing by the official provider: still no guess.
-    expect(lookup.find("orphan-alias")).toBeNull();
+    // Non-zero canonical listings fall back to a reference price instead of staying unpriced.
+    expect(lookup.find("orphan-alias")).toEqual({ input: 8, output: 8 });
   });
 
   it("prefers the vendor's own listing when resellers disagree on its version", () => {
@@ -606,5 +606,156 @@ describe("ModelPriceLookup vendors and spellings", () => {
       "claude-opus-4-6",
     ]);
     expect(priceNames("plain")).toEqual(["plain"]);
+  });
+
+  it("resolves first-party platform aliases, provider/harness prefixes, and non-zero canonical consensus", () => {
+    const rich: ModelPriceTableData = {
+      fetchedAtMs: 0,
+      providers: {
+        volcengine: {
+          "doubao-seed-2-1-pro-260628": [
+            0.8906,
+            4.45301,
+            0.17812,
+            null,
+            "bytedance-seed/seed-2.1-pro",
+          ],
+          "doubao-seed-2-1-pro-260915": [
+            0.8983,
+            4.49149,
+            0.17966,
+            null,
+            "bytedance-seed/seed-2.1-pro",
+          ],
+        },
+        byteplus: {
+          "seed-2-0-code-preview-260328": [0.5, 3, 0.1, null, "bytedance-seed/seed-2.0-code"],
+        },
+        "volcengine-coding-plan": {
+          "doubao-seed-2.1-pro": [0, 0, 0, null, "bytedance-seed/seed-2.1-pro"],
+        },
+        zenmux: {
+          "volcengine/doubao-seed-code": [0.17, 1.12, 0.03],
+          "bytedance/doubao-seed-code": [0.17, 1.12, 0.034],
+        },
+        deepseek: {
+          "deepseek-flash": [0.15, 0.6, 0.003, null, "deepseek/deepseek-v4.1-flash-1214"],
+          "deepseek-v4-pro": [0.66, 1.98, 0.022, null, "deepseek/deepseek-v4-pro-0813"],
+        },
+        google: {
+          "gemini-4-hydrogen": [1.5, 7.5, 0.075, null, true],
+        },
+        zhipuai: {
+          "glm-5.3": [1.2, 4.2, 0.3, 0, true],
+        },
+        openrouter: {
+          "anthropic/claude-sonnet-4.5": [3, 15, 0.3, 3.75, "anthropic/claude-sonnet-4-5"],
+          "moonshotai/kimi-k2.5": [0.6, 3, 0.1, null, "moonshotai/kimi-k2.5"],
+        },
+        opencode: {
+          "claude-sonnet-4-5": [3, 15, 0.3, 3.75, "anthropic/claude-sonnet-4-5"],
+          "kimi-k2.5": [0.6, 3, 0.1, null, "moonshotai/kimi-k2.5"],
+          "kimi-k2.5-free": [0, 0, 0, null, "moonshotai/kimi-k2.5"],
+        },
+        saygm: {
+          "deepseek-v4.1-flash": [0.3, 1.2, 0.007, null, "deepseek/deepseek-v4.1-flash"],
+        },
+        morph: { auto: [0.85, 1.55] },
+        llmgateway: { auto: [0, 0] },
+      },
+    };
+    const resolved = new ModelPriceLookup(rich);
+
+    // ByteDance Seed resolves via first-party Volcengine / BytePlus instead of $0 coding plan.
+    expect(resolved.find("doubao-seed-2.1-pro")).toEqual({
+      input: 0.8983,
+      output: 4.49149,
+      cacheRead: 0.17966,
+    });
+    expect(resolved.find("volcengine-coding-plan/doubao-seed-2.1-pro")).toEqual({
+      input: 0.8983,
+      output: 4.49149,
+      cacheRead: 0.17966,
+    });
+    expect(resolved.find("doubao-seed-2-1-pro-260628")).toEqual({
+      input: 0.8906,
+      output: 4.45301,
+      cacheRead: 0.17812,
+    });
+    expect(resolved.find("doubao-seed-2.0-code")).toEqual({
+      input: 0.5,
+      output: 3,
+      cacheRead: 0.1,
+    });
+    expect(resolved.find("trae/Doubao-Seed-Code")).toEqual({
+      input: 0.17,
+      output: 1.12,
+      cacheRead: 0.03,
+    });
+    // Doubao CLI `person-` prefix + 6-digit YYMMDD dates + `-ga` suffix.
+    expect(resolved.find("person-deepseek-v4-1-flash-261017")).toEqual({
+      input: 0.15,
+      output: 0.6,
+      cacheRead: 0.003,
+    });
+    expect(resolved.find("deepseek-v4.1-flash")).toEqual({
+      input: 0.15,
+      output: 0.6,
+      cacheRead: 0.003,
+    });
+    expect(resolved.find("person-deepseek-v4-pro-ga-260813")).toEqual({
+      input: 0.66,
+      output: 1.98,
+      cacheRead: 0.022,
+    });
+    expect(resolved.find("person-glm-5-3-261111")).toEqual({
+      input: 1.2,
+      output: 4.2,
+      cacheRead: 0.3,
+      cacheWrite: 0,
+    });
+    // Provider prefix + variant suffixes.
+    expect(resolved.find("trae/deepseek-v4.1-flash-1214")).toEqual({
+      input: 0.15,
+      output: 0.6,
+      cacheRead: 0.003,
+    });
+    expect(resolved.find("gemini-4-hydrogen-tiered")).toEqual({
+      input: 1.5,
+      output: 7.5,
+      cacheRead: 0.075,
+    });
+    // Unlisted canonical models fall back to non-zero reference consensus, never $0 free tier.
+    expect(resolved.find("claude-sonnet-4-5")).toEqual({
+      input: 3,
+      output: 15,
+      cacheRead: 0.3,
+      cacheWrite: 3.75,
+    });
+    expect(resolved.find("kimi-k2.5-free")).toEqual({
+      input: 0.6,
+      output: 3,
+      cacheRead: 0.1,
+    });
+    // Generic routing placeholders remain unpriced unless explicitly overridden.
+    expect(resolved.find("auto")).toBeNull();
+    expect(resolved.find("default-model")).toBeNull();
+
+    // User manual overrides (including $0) always take precedence over catalog prices.
+    const manual = new ModelPriceLookup(
+      rich,
+      parseModelPriceOverrides({
+        models: {
+          "trae/Doubao-Seed-Code": { input: 0, output: 0 },
+          "gemini-4-hydrogen-tiered": { input: 2, output: 8, cacheRead: 0.1 },
+        },
+      }),
+    );
+    expect(manual.find("trae/Doubao-Seed-Code")).toEqual({ input: 0, output: 0 });
+    expect(manual.find("gemini-4-hydrogen-tiered")).toEqual({
+      input: 2,
+      output: 8,
+      cacheRead: 0.1,
+    });
   });
 });

@@ -32,6 +32,40 @@ export function cacheWrite1hPrice(price: ModelPrice): number {
 
 const TOKENS_PER_PRICE_UNIT = 1_000_000;
 
+export interface PricedTokenBuckets {
+  readonly inputTokens: number;
+  readonly cachedInputTokens?: number | undefined;
+  readonly cacheWriteInputTokens?: number | undefined;
+  readonly cacheWrite1hInputTokens?: number | undefined;
+  readonly outputTokens: number;
+}
+
+/**
+ * Computes one request's API-equivalent USD cost. Unknown cache counts default to 0, and missing
+ * cache unit prices fall back to the model's regular input price so priced models are metered.
+ */
+export function computeUsageCostUsd(
+  price: ModelPrice | null,
+  usage: PricedTokenBuckets,
+): number | null {
+  if (!price) return null;
+  const cacheRead = usage.cachedInputTokens ?? 0;
+  const cacheWrite = usage.cacheWriteInputTokens ?? 0;
+  const cacheWrite1h = usage.cacheWrite1hInputTokens ?? 0;
+  const cacheWrite5m = Math.max(0, cacheWrite - cacheWrite1h);
+  const uncachedInput = Math.max(0, usage.inputTokens - cacheRead - cacheWrite);
+  const cacheReadRate = price.cacheRead ?? price.input;
+  const cacheWriteRate = price.cacheWrite ?? price.input;
+  return (
+    (uncachedInput * price.input +
+      cacheRead * cacheReadRate +
+      cacheWrite5m * cacheWriteRate +
+      cacheWrite1h * cacheWrite1hPrice(price) +
+      usage.outputTokens * price.output) /
+    TOKENS_PER_PRICE_UNIT
+  );
+}
+
 /**
  * In-memory usage metering for one Thread's current HarnessSession. It derives cost,
  * session cache hit rate, time to first output and Turn output speed from the Adapter's
@@ -481,38 +515,25 @@ export class UsageMeter {
 
   /**
    * Sums every priced request. A request whose Model has no price is left out and its Model
-   * named, so the total is a lower bound; a request without Model or cache data voids the total,
-   * as does a Session with no priced request at all.
+   * named, so the total is a lower bound; a request without a Model voids the total, as does a
+   * Session with no priced request at all. Unknown cache counts default to 0 and missing cache
+   * rates fall back to the input rate.
    */
   #cost(prices: UsagePriceLookup): { total: number; unpricedModels: string[] } | null {
     let total = 0;
     let priced = 0;
     const unpriced = new Set<string>();
     for (const request of this.#requests.values()) {
-      const cacheRead = request.cachedInputTokens;
-      const cacheWrite = request.cacheWriteInputTokens;
-      if (request.model === undefined || cacheRead === undefined || cacheWrite === undefined) {
+      if (request.model === undefined) {
         return null;
       }
-      const price = prices.find(request.model, request.provider);
-      const cacheWrite1h = request.cacheWrite1hInputTokens ?? 0;
-      const cacheWrite5m = cacheWrite - cacheWrite1h;
-      if (
-        !price ||
-        (cacheRead > 0 && price.cacheRead === undefined) ||
-        (cacheWrite5m > 0 && price.cacheWrite === undefined)
-      ) {
+      const cost = computeUsageCostUsd(prices.find(request.model, request.provider), request);
+      if (cost === null) {
         unpriced.add(request.model);
         continue;
       }
       priced += 1;
-      total +=
-        ((request.inputTokens - cacheRead - cacheWrite) * price.input +
-          cacheRead * (price.cacheRead ?? 0) +
-          cacheWrite5m * (price.cacheWrite ?? 0) +
-          cacheWrite1h * cacheWrite1hPrice(price) +
-          request.outputTokens * price.output) /
-        TOKENS_PER_PRICE_UNIT;
+      total += cost;
     }
     if (priced === 0 && unpriced.size > 0) return null;
     return { total, unpricedModels: [...unpriced].sort() };

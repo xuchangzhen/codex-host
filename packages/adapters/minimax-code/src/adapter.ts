@@ -6,6 +6,7 @@ import type {
   HarnessResult,
   HarnessSession,
   HarnessSubagentCapability,
+  HarnessUsageStatisticsCapability,
   HostThreadSnapshot,
   InspectHarnessAccountInput,
   InspectHarnessInput,
@@ -42,6 +43,7 @@ import {
 } from "./native.js";
 import { MiniMaxSession } from "./session.js";
 import { readSubagentHistory } from "./subagent-history.js";
+import { createMiniMaxUsageStatistics } from "./usage-statistics.js";
 
 const INSTALLATION = "https://github.com/MiniMax-AI/MiniMax-Code#installation";
 const AVAILABILITY_TTL_MS = 30_000;
@@ -79,6 +81,7 @@ export class MiniMaxCodeAdapter implements HarnessAdapter {
   readonly harnessId = HARNESS_ID;
   readonly liveCommandCatalog = true;
   readonly auth: HarnessAuthCapability;
+  readonly usageStatistics: HarnessUsageStatisticsCapability;
   readonly #auth: MiniMaxAuthController;
   readonly #accountUsage: MiniMaxAccountUsageCache;
   readonly #sessions = new Set<MiniMaxSession>();
@@ -115,6 +118,7 @@ export class MiniMaxCodeAdapter implements HarnessAdapter {
       },
     });
     this.auth = this.#auth;
+    this.usageStatistics = createMiniMaxUsageStatistics(this.environment);
   }
 
   credits(): AccountCreditsSnapshot | null {

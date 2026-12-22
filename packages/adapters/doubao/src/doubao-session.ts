@@ -33,6 +33,7 @@ import {
   type TurnSteerAccepted,
   type TurnSteerCommand,
 } from "@codexhost/harness-adapter";
+import { usageSessionTitle, withUsageSession } from "@codexhost/harness-adapter/usage-statistics";
 import {
   harnessIdSchema,
   nativeSessionRefSchema,
@@ -47,6 +48,12 @@ import {
   doubaoState,
 } from "./models.js";
 import { DoubaoTurnProjection } from "./projection.js";
+import {
+  estimateDoubaoTurnTokens,
+  extractInputText,
+  normalizeDoubaoUsageModel,
+} from "./usage-estimate.js";
+import type { DoubaoUsageLedger } from "./usage-statistics.js";
 
 export const DOUBAO_HARNESS_ID = harnessIdSchema.parse("doubao");
 
@@ -80,6 +87,8 @@ export class DoubaoSession implements HarnessSession {
   });
   readonly #history: HostTurnSnapshot[];
   readonly #submitted = new Set<string>();
+  readonly #cwd: string | undefined;
+  readonly #usageLedger: DoubaoUsageLedger | undefined;
   #active: ActiveTurn | undefined;
   #configuring = false;
   #opening = true;
@@ -107,8 +116,11 @@ export class DoubaoSession implements HarnessSession {
     readonly connection: DoubaoConnection,
     history: HostTurnSnapshot[],
     readonly onClose: () => void,
+    usageContext?: { cwd?: string; ledger?: DoubaoUsageLedger },
   ) {
     this.#history = history;
+    this.#cwd = usageContext?.cwd;
+    this.#usageLedger = usageContext?.ledger;
     this.initialState = {
       nativeRef: nativeSessionRefSchema.parse({
         harnessId: DOUBAO_HARNESS_ID,
@@ -117,6 +129,8 @@ export class DoubaoSession implements HarnessSession {
       }),
       ...doubaoState(connection.info),
     };
+    this.#recordConfigLabels();
+    this.#backfillHistoryUsage();
     this.#updateCommands();
     connection.client = {
       stateChanged: () => this.#publishState(),
@@ -174,6 +188,69 @@ export class DoubaoSession implements HarnessSession {
       kind: "event",
       event: { type: "session.state.changed", state: structuredClone(this.initialState) },
     });
+    this.#recordConfigLabels();
+  }
+
+  #usageModel(): { model?: string; label?: string } {
+    const choice = doubaoModelChoice(this.connection.info);
+    const rawId = choice?.current ?? this.initialState.effectiveModel?.id;
+    const displayName = choice?.values.find((entry) => entry.value === rawId)?.name;
+    const model = normalizeDoubaoUsageModel(rawId, displayName);
+    return {
+      ...(model ? { model } : {}),
+      ...(model && displayName ? { label: displayName } : {}),
+    };
+  }
+
+  #sessionTitle(fallbackInput?: TurnStartCommand["input"]): string | undefined {
+    const firstInput = this.#history[0]?.input ?? fallbackInput;
+    return firstInput ? usageSessionTitle(extractInputText(firstInput)) : undefined;
+  }
+
+  #recordConfigLabels(): void {
+    if (!this.#usageLedger) return;
+    const choice = doubaoModelChoice(this.connection.info);
+    if (!choice?.values.length) return;
+    const labels: Record<string, string> = {};
+    for (const option of choice.values) {
+      const normalized = normalizeDoubaoUsageModel(option.value, option.name);
+      if (normalized && option.name.trim()) labels[normalized] = option.name.trim();
+    }
+    if (Object.keys(labels).length > 0) void this.#usageLedger.recordModelLabels(labels);
+  }
+
+  #backfillHistoryUsage(): void {
+    if (!this.#usageLedger || this.#history.length === 0) return;
+    const { model } = this.#usageModel();
+    const title = this.#sessionTitle();
+    const now = Date.now();
+    const entries = [];
+    for (let index = 0; index < this.#history.length; index += 1) {
+      const turn = this.#history[index]!;
+      const estimated = estimateDoubaoTurnTokens(
+        turn.input,
+        turn.items,
+        this.#history.slice(0, index),
+      );
+      if (!estimated) continue;
+      entries.push(
+        withUsageSession(
+          {
+            id: `${this.connection.sessionId}:${turn.nativeTurnRef.nativeTurnKey}`,
+            occurredAtMs: now,
+            ...(model ? { model } : {}),
+            inputTokens: estimated.inputTokens,
+            outputTokens: estimated.outputTokens,
+            ...(estimated.reasoningOutputTokens !== undefined
+              ? { reasoningOutputTokens: estimated.reasoningOutputTokens }
+              : {}),
+          },
+          { sessionId: this.connection.sessionId, cwd: this.#cwd, title },
+        ),
+      );
+    }
+    if (entries.length > 0)
+      void this.#usageLedger.recordEntries(this.connection.sessionId, entries);
   }
 
   async readSnapshot(): Promise<HarnessResult<HostThreadSnapshot>> {
@@ -285,6 +362,7 @@ export class DoubaoSession implements HarnessSession {
     this.#interactions.cancelAll();
     projection.finish(outcome);
     const key = projection.key.value;
+    const priorHistory = [...this.#history];
     const nativeTurnRef = key
       ? nativeTurnRefSchema.parse({
           harnessId: DOUBAO_HARNESS_ID,
@@ -295,6 +373,31 @@ export class DoubaoSession implements HarnessSession {
       : undefined;
     if (nativeTurnRef)
       this.#history.push({ nativeTurnRef, input, items: projection.items, outcome });
+    if (this.#usageLedger && (projection.items.length > 0 || outcome.status === "succeeded")) {
+      const estimated = estimateDoubaoTurnTokens(input, projection.items, priorHistory);
+      if (estimated) {
+        const { model, label } = this.#usageModel();
+        const usageEntry = withUsageSession(
+          {
+            id: `${this.connection.sessionId}:${key ?? `turn:${turnId}`}`,
+            occurredAtMs: Date.now(),
+            ...(model ? { model } : {}),
+            inputTokens: estimated.inputTokens,
+            outputTokens: estimated.outputTokens,
+            ...(estimated.reasoningOutputTokens !== undefined
+              ? { reasoningOutputTokens: estimated.reasoningOutputTokens }
+              : {}),
+          },
+          {
+            sessionId: this.connection.sessionId,
+            cwd: this.#cwd,
+            title: this.#sessionTitle(input),
+          },
+        );
+        void this.#usageLedger.recordEntries(this.connection.sessionId, [usageEntry]);
+        if (model && label) void this.#usageLedger.recordModelLabels({ [model]: label });
+      }
+    }
     this.#active = undefined;
     emit({
       type: "turn.completed",
@@ -401,6 +504,7 @@ export class DoubaoSession implements HarnessSession {
       } catch {
         // Closing still ends outputs and releases the Session.
       } finally {
+        await this.#usageLedger?.flush().catch(() => undefined);
         this.#channel.end();
         this.onClose();
       }

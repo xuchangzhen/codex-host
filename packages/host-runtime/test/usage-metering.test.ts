@@ -108,25 +108,41 @@ describe("UsageMeter cost", () => {
     expect(meter.derive(null, prices)?.totalCostUsd).toBeCloseTo(4.5, 10);
   });
 
-  it.each([
-    ["missing model", request("x", { model: undefined })],
-    ["unknown cache", request("x", { cachedInputTokens: undefined })],
-  ])("omits the whole cost for %s", (_label, value) => {
-    const usage = completeMeter(request("a"), value).derive({ outputTokens: 1 }, prices);
+  it("omits the whole cost when a request has no model", () => {
+    const usage = completeMeter(request("a"), request("x", { model: undefined })).derive(
+      { outputTokens: 1 },
+      prices,
+    );
     expect(usage?.totalCostUsd).toBeUndefined();
     expect(usage?.costSource).toBeUndefined();
+  });
+
+  it("prices requests with unknown cache counts or missing cache rates using the input rate", () => {
+    const usage = completeMeter(
+      request("a"),
+      request("x", { cachedInputTokens: undefined, cacheWriteInputTokens: undefined }),
+      request("y", {
+        model: "gpt-mini",
+        inputTokens: 1_000_000,
+        cacheWriteInputTokens: 100_000,
+        outputTokens: 0,
+      }),
+    ).derive({ outputTokens: 1 }, prices);
+    // a = 4.5, x = 4.5 (1M input * 3 + 100k output * 15), y = 1M * 1 = 1
+    expect(usage?.totalCostUsd).toBeCloseTo(10, 10);
+    expect(usage?.costSource).toBe("publicPrice");
+    expect(usage?.unpricedModels).toBeUndefined();
   });
 
   it("leaves unpriced Models out of a lower-bound cost and names them", () => {
     const usage = completeMeter(
       request("a"),
       request("x", { model: "auto" }),
-      request("y", { model: "gpt-mini", cacheWriteInputTokens: 10 }),
       request("z", { model: "auto" }),
     ).derive({ outputTokens: 1 }, prices);
     expect(usage?.totalCostUsd).toBeCloseTo(4.5, 10);
     expect(usage?.costSource).toBe("publicPrice");
-    expect(usage?.unpricedModels).toEqual(["auto", "gpt-mini"]);
+    expect(usage?.unpricedModels).toEqual(["auto"]);
   });
 
   it("publishes no cost when no request has a price", () => {

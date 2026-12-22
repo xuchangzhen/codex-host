@@ -48,7 +48,7 @@
 | C4 | 首次安装 | 可选 | P2 | 不适用 | | | |
 | C5 | 自定义启动路径 | 条件必做 | P1 | 支持 | `src/installation.ts` | Loader 使用配置的官方 Windows `mcode.cmd` 路径并直接启动 Node | |
 | C6 | 会话导入 | 可选 | P2 | 不适用 | | | |
-| C7 | 全局用量统计 | 可选 | P2 | 不适用 | | | |
+| C7 | 全局用量统计 | 可选 | P2 | 支持 | `src/usage-statistics.ts`、`src/adapter.ts` | `test/usage-statistics.test.ts` | 只读 `v2/sqlite/runtime-state.sqlite` 的 `local_runtime_token_usage` 与 `local_runtime_sessions`（冷库 immutable 打开，不生成 WAL sidecar） |
 | C8 | 账号额度 | 可选 | P2 | 不适用 | | | |
 | D1 | Workspace / 构建 | 预装时必做 | P1 | 支持 | `scripts/build-user-plugin.mjs` | 构建独立 `manifest.json`、`plugin.mjs` 并通过真实 Loader 加载 | |
 | D2 | 预装清单 | 预装时必做 | P1 | 支持 | `scripts/release/harness-plugins.json` | TypeScript 构建打包预装插件 | |

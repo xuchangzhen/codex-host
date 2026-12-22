@@ -50,11 +50,11 @@ Pi、OMP、OpenCode v2、Claude Code、DeepSeek Harness（dsh）、CodeBuddy、W
 
 宁可不显示，也不显示错的数字。以下任一情况会省略整个会话的费用：
 
-- 某次请求的模型或缓存数据未知；
+- 某次请求的模型未知；
 - 原生历史读取失败或不完整，或运行中某次请求的用量缺失；
 - 会话中没有任何一次请求能计价。
 
-某些请求的模型在价格表中查不到（如 `auto`、`gpt-5.3-codex-spark`），或缺少需要的缓存单价时，这些请求不计入，费用显示为下限，例如 `≥$12.23`，浮窗中注明“未计价：模型 ID”。在 `pricing.json` 中补上价格后即恢复完整费用。
+某些请求的模型在价格表中查不到（如 `auto`、`gpt-5.3-codex-spark`）时，这些请求不计入，费用显示为下限，例如 `≥$12.23`，浮窗中注明“未计价：模型 ID”。在 `pricing.json` 中补上价格后即恢复完整费用。已有模型价格但缺少缓存分项或对应缓存单价时，未知缓存分项按 0 计，缺缓存读取/写入单价回退按输入单价计价。
 
 缓存数据未知或历史不完整时，平均缓存命中也不显示。首 token 与输出速度只依赖本次观测，不受影响。
 
@@ -94,7 +94,7 @@ Web 的 Codex CLI 插件通过原生 `account/read` 确认当前 ChatGPT 身份�
 
 - 默认价格来自 [models.dev](https://models.dev)（MIT），随版本打包快照。
 - Host 启动时和运行期间每小时检查一次本地价格表，超过 24 小时即在后台请求 `https://models.dev/api.json`；查询中出现无价格的模型时，若价格表和上次尝试都已超过 6 小时，则提前重新请求（新模型可能刚被收录）。同一时间只有一个请求，失败时静默沿用现有价格。结果缓存到 `<数据目录>/pricing/models-dev.json`。用户价格保存在单独的 `<数据目录>/pricing.json`，优先于 models.dev；自动更新只改写缓存文件，不会覆盖或删除用户修改或新增的价格。
-- 查找不做模糊或前缀匹配：先按“服务商/模型”，再按模型 ID。未命中明确的服务商价格时，带 `canonical_model_id` 的条目即使只有一个，也沿该链确定官方厂商，不能直接采用另一服务商的套餐零价；厂商自己列出该 ID 时用厂商价格，无法确定则视为未匹配。明确指定服务商的价格（包括零价）和用户自定义价格仍优先。仅大小写不同的 ID（如 `Deepseek-v4-flash`）也能匹配，前提是各写法的价格一致。所有报价都没有 `canonical_model_id` 标记时，只采用厂商自己的报价（厂商指在价格表中被标为官方条目、或被其他条目的官方 ID 指向的服务商，如 `openai`），多个厂商价格一致才采用；只有转售平台或厂商价格不一致时视为未匹配。原名未命中时，依次尝试去掉日期后缀（`-20250929`）、去掉推理强度后缀（`-high` 等）、版本号点号与短横线互换（`4.6` / `4-6`）的写法；用户为原名设置的价格始终优先。
+- 查找顺序：先匹配用户自定义价格（`pricing.json` 中的 `服务商/模型` 或原始模型 ID），再匹配显式传入的服务商报价，否则统一解析模型原价。自动识别时依次剥离路由/服务商前缀（如 `trae/`、`volcengine-coding-plan/`、`minimax/`、`openrouter/...`）、Harness 前缀（如 Doubao `person-`、`doubao-seed-` / `seed-` 互映）、日期后缀（8 位 / ISO / 6 位 YYMMDD / 4 位 MMDD）、推理强度后缀（`-low`/`-high`/`-xhigh` 等）与非规格变体后缀（`-tiered`、`-free`/`:free`、`-thinking`/`:thinking`、`-ga`、`-preview`、`-latest`、`-tee`），以及版本号点号与短横线互换（`4.6` / `4-6`）。匹配目录时优先官方厂商及第一方平台别名（如 `bytedance-seed` → `volcengine`/`byteplus`、`amazon` → `amazon-bedrock`、`tencent` → `tencent-tokenhub`、`microsoft` → `azure`、`google` → `google-vertex`、`anthropic` → `google-vertex-anthropic`/`amazon-bedrock`、`meituan` → `longcat`、`fireworks` → `fireworks-ai`），其次沿官方同系日期兄弟条目与目录非零共识参考价回退；套餐零价（`*-coding-plan` / `*-token-plan` / `*-code-plan-*`）不替代模型原价，`auto`、`default-model` 等路由占位名默认不自动计价，用户可随时手动调整。
 - 更新打包快照：`npm run build:typescript && node packages/host-runtime/scripts/update-model-prices.mjs`。
 
 数据目录默认是 `~/.codexhost`，可用 `CODEXHOST_DATA_DIR` 修改。

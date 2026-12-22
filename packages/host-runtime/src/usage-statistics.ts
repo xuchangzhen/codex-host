@@ -37,19 +37,15 @@ import {
   type UtcRangeBounds,
 } from "./usage-statistics-store.js";
 
-import {
-  cacheWrite1hPrice,
-  type ModelPrice,
-  type ModelPriceCatalog,
-  type ModelPriceLookup,
-} from "./model-prices.js";
+import { computeUsageCostUsd } from "@codexhost/session-runtime/usage-metering";
+
+import { type ModelPrice, type ModelPriceCatalog, type ModelPriceLookup } from "./model-prices.js";
 
 const STALE_AFTER_MS = 10_000;
 /** Without a request for this long, the parsed fingerprints leave memory until the next request. */
 const IDLE_RELEASE_MS = 10 * 60_000;
 /** At most one checkpoint flush of a Harness's cache per interval while its sessions keep growing. */
 const PERSIST_INTERVAL_MS = 60_000;
-const TOKENS_PER_PRICE_UNIT = 1_000_000;
 const HOUR_MS = 3_600_000;
 
 export interface UsageStatisticsSource {
@@ -176,9 +172,9 @@ function addEntry(totals: UsageStatisticsTotals, entry: UsageEntryView, cost: nu
     totals.cacheHitCachedInputTokens += entry.cachedInputTokens;
     totals.cacheHitInputTokens += entry.inputTokens;
   }
-  if (entry.cachedInputTokens !== undefined && entry.cacheWriteInputTokens !== undefined) {
-    totals.cachedInputTokens += entry.cachedInputTokens;
-    totals.cacheWriteInputTokens += entry.cacheWriteInputTokens;
+  if (entry.cachedInputTokens !== undefined || entry.cacheWriteInputTokens !== undefined) {
+    totals.cachedInputTokens += entry.cachedInputTokens ?? 0;
+    totals.cacheWriteInputTokens += entry.cacheWriteInputTokens ?? 0;
     totals.cacheKnownInputTokens += entry.inputTokens;
   }
   if (cost === null) totals.unpricedRequests += 1;
@@ -225,32 +221,14 @@ const RANGE_DAYS: Record<UsageStatisticsRange, number | null> = {
 };
 
 /**
- * One request's API-equivalent cost at `price`, with the same formula and the same "unknown is
- * not zero" rule as the per-Thread meter; null when it cannot be priced.
+ * One request's API-equivalent cost at `price`, sharing the per-Thread meter's formula and
+ * fallback cache rules; null only when no model price is available.
  */
 export function usageEntryCostUsd(
   price: ModelPrice | null,
   entry: HarnessUsageEntry | UsageEntryView,
 ): number | null {
-  const cacheRead = entry.cachedInputTokens;
-  const cacheWrite = entry.cacheWriteInputTokens;
-  if (!price || cacheRead === undefined || cacheWrite === undefined) return null;
-  const cacheWrite1h = entry.cacheWrite1hInputTokens ?? 0;
-  const cacheWrite5m = cacheWrite - cacheWrite1h;
-  if (
-    (cacheRead > 0 && price.cacheRead === undefined) ||
-    (cacheWrite5m > 0 && price.cacheWrite === undefined)
-  ) {
-    return null;
-  }
-  return (
-    ((entry.inputTokens - cacheRead - cacheWrite) * price.input +
-      cacheRead * (price.cacheRead ?? 0) +
-      cacheWrite5m * (price.cacheWrite ?? 0) +
-      cacheWrite1h * cacheWrite1hPrice(price) +
-      entry.outputTokens * price.output) /
-    TOKENS_PER_PRICE_UNIT
-  );
+  return computeUsageCostUsd(price, entry);
 }
 
 /**

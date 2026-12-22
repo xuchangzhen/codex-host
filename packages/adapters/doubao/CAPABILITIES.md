@@ -47,7 +47,7 @@
 | C4 | 首次安装 | 可选 | P2 | 支持 | `src/plugin.ts`（`createHarnessInstaller` npm） | 公共安装器既有测试；未在本机执行安装 | |
 | C5 | 自定义启动路径 | 条件必做 | P1 | 不适用 | — | 原生经 npm 安装在 PATH / npm 全局目录，不随桌面应用分发 | `CODEXHOST_DOUBAO_COMMAND` 覆盖仍可用 |
 | C6 | 会话导入 | 可选 | P2 | 受限 | `src/session-import.ts`、`src/doubao-adapter.ts`（`sessionImport`） | `doubao-cli.test.ts`「lists and resolves importable Sessions…」 | 仅本设备，见缺口 4 |
-| C7 | 全局用量统计 | 可选 | P2 | 不支持 | 不提供 `usageStatistics` | 原生无本地用量存储或统计命令 | |
+| C7 | 全局用量统计 | 可选 | P2 | 受限 | `src/usage-statistics.ts`、`src/usage-estimate.ts`、`src/doubao-session.ts` | `test/usage-statistics.test.ts` | 原生 CLI 不提供 Token 字段；在 CodexHost 侧持久化按可见文本估算的每轮 Token 与模型名称，供全局统计汇总并按模型原价估算费用 |
 | C8 | 账号额度 | 可选 | P2 | 不支持 | 不提供 `inspectAccount` / `credits` | 原生 CLI 与 ACP 无额度查询 | |
 | D1 | Workspace / 构建 | 预装时必做 | P1 | 支持 | 根 `tsconfig.json` references、`package-lock.json` | `npm run build:typescript`；`tests/release/host-bundle.test.mjs` | 无新增第三方依赖 |
 | D2 | 预装清单 | 预装时必做 | P1 | 支持 | `scripts/release/harness-plugins.json` | `host-bundle.test.mjs` | 无新增运行依赖 |

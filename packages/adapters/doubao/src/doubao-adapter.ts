@@ -7,6 +7,7 @@ import type {
   HarnessInspection,
   HarnessResult,
   HarnessSession,
+  HarnessUsageStatisticsCapability,
   HostTurnSnapshot,
   InspectHarnessInput,
   ModelSelectCommand,
@@ -36,6 +37,12 @@ import {
 } from "./models.js";
 import { doubaoReplayTurns } from "./projection.js";
 import { listDoubaoCandidates, resolveDoubaoCandidate } from "./session-import.js";
+import { normalizeDoubaoUsageModel } from "./usage-estimate.js";
+import {
+  DoubaoUsageLedger,
+  createDoubaoUsageStatistics,
+  doubaoUsageDirectory,
+} from "./usage-statistics.js";
 
 export interface DoubaoAdapterOptions {
   environment?: NodeJS.ProcessEnv;
@@ -46,6 +53,8 @@ export interface DoubaoAdapterOptions {
   allowedQrRoots?: readonly string[];
   /** Replaces the ACP process launcher, for tests over in-memory streams. */
   spawn?: DoubaoProcessFactory;
+  /** Override directory for locally estimated Doubao usage logs, for tests. */
+  usageDir?: string;
 }
 
 function configurationCommands(
@@ -66,6 +75,7 @@ export class DoubaoAdapter implements HarnessAdapter {
   readonly harnessId = DOUBAO_HARNESS_ID;
   readonly liveCommandCatalog = true;
   readonly auth: HarnessAuthCapability;
+  readonly usageStatistics: HarnessUsageStatisticsCapability;
   readonly sessionImport = {
     listCandidates: () =>
       this.#imports.read(() => this.#withListing((connection) => listDoubaoCandidates(connection))),
@@ -80,6 +90,7 @@ export class DoubaoAdapter implements HarnessAdapter {
     notFoundMessage: "Doubao Session no longer exists",
   });
   readonly #spawn: DoubaoProcessFactory;
+  readonly #usageLedger: DoubaoUsageLedger | undefined;
   readonly #sessions = new Set<DoubaoSession>();
   readonly #connections = new Set<DoubaoConnection>();
   readonly #inspections = new Map<string, Promise<HarnessInspection>>();
@@ -88,6 +99,13 @@ export class DoubaoAdapter implements HarnessAdapter {
 
   constructor(readonly options: DoubaoAdapterOptions = {}) {
     this.#spawn = options.spawn ?? spawnDoubaoProcess(this.#baseEnvironment, options.command);
+    const isolatedTestSpawn =
+      options.spawn !== undefined &&
+      options.usageDir === undefined &&
+      !this.#baseEnvironment.CODEXHOST_DATA_DIR;
+    const usageDir = doubaoUsageDirectory(this.#baseEnvironment, options.usageDir);
+    this.usageStatistics = createDoubaoUsageStatistics(this.#baseEnvironment, options.usageDir);
+    this.#usageLedger = isolatedTestSpawn ? undefined : new DoubaoUsageLedger(usageDir);
     this.auth = new DoubaoAuthCapability({
       environment: () => this.#baseEnvironment,
       ...(options.command ? { command: options.command } : {}),
@@ -183,7 +201,16 @@ export class DoubaoAdapter implements HarnessAdapter {
         timeoutMs: 60_000,
       });
       if (listing.exitCode !== 0) throw doubaoCliFailure(listing, label);
-      const catalog = doubaoCatalog(parseDoubaoModelList(listing.stdout));
+      const listedModels = parseDoubaoModelList(listing.stdout);
+      if (this.#usageLedger) {
+        const labels: Record<string, string> = {};
+        for (const model of listedModels) {
+          const normalized = normalizeDoubaoUsageModel(model.id, model.name);
+          if (normalized && model.name) labels[normalized] = model.name;
+        }
+        if (Object.keys(labels).length > 0) void this.#usageLedger.recordModelLabels(labels);
+      }
+      const catalog = doubaoCatalog(listedModels);
       return harnessInspectionSchema.parse({
         status: "ready",
         catalog,
@@ -259,8 +286,11 @@ export class DoubaoAdapter implements HarnessAdapter {
         const replay = await connection.loadSession(input.nativeRef.nativeSessionId, cwd);
         history = doubaoReplayTurns(connection.sessionId, replay);
       } else await connection.newSession(cwd);
-      const opened: DoubaoSession = new DoubaoSession(connection, history, () =>
-        this.#sessions.delete(opened),
+      const opened: DoubaoSession = new DoubaoSession(
+        connection,
+        history,
+        () => this.#sessions.delete(opened),
+        { cwd, ...(this.#usageLedger ? { ledger: this.#usageLedger } : {}) },
       );
       session = opened;
       // Resume keeps the configuration Doubao restores for the Session; create applies requests.
@@ -327,6 +357,7 @@ export class DoubaoAdapter implements HarnessAdapter {
         this.#imports.close(),
         ...[...this.#sessions].map((session) => session.close()),
         ...[...this.#connections].map((connection) => connection.close()),
+        ...(this.#usageLedger ? [this.#usageLedger.flush()] : []),
       ]);
       await Promise.allSettled(this.#tasks);
       this.#inspections.clear();
