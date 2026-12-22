@@ -874,6 +874,14 @@ export class KiroAcpTransport {
           metadata: { isReplay },
         };
       }
+    } else if (update.sessionUpdate === "agent_thought_chunk") {
+      const text = update.content?.type === "text" ? update.content.text : "";
+      if (text) {
+        event = {
+          type: "agent.thought",
+          text,
+        };
+      }
     } else if (update.sessionUpdate === "user_message_chunk") {
       const text = update.content?.type === "text" ? update.content.text : "";
       event = {

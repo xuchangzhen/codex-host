@@ -1193,3 +1193,90 @@ it("ends every follower and refuses the cached empty page when a background re-r
   assert.ok(failures.every((code) => code === "host/initial-history-unavailable"));
   await assert.rejects(follow(args, quietSink()), { code: "host/initial-history-unavailable" });
 });
+
+it("streams live output for dynamicToolCall and mcpToolCall and applies remote live deltas when projectText is identity", () => {
+  const host = new FakeChChannel(),
+    row = host.add("live-tools", "/synthetic");
+  row.turns = [
+    {
+      id: "turn-live",
+      status: "inProgress",
+      items: [
+        { id: "u", type: "userMessage", content: [{ type: "text", text: "check" }] },
+        { id: "msg", type: "agentMessage", text: "Hello " },
+        {
+          id: "dyn",
+          type: "dynamicToolCall",
+          tool: "custom_search",
+          status: "inProgress",
+          arguments: { q: "foo" },
+          contentItems: [{ type: "inputText", text: "partial hit 1" }],
+        },
+        {
+          id: "mcp",
+          type: "mcpToolCall",
+          server: "docs",
+          tool: "fetch",
+          status: "inProgress",
+          arguments: { id: 1 },
+          result: null,
+          codexhostLiveOutput: "downloading 50%",
+        },
+      ],
+    },
+  ];
+  const view = new ChThreadView(
+    structuredClone(row),
+    "antigravity",
+    () => {},
+    0,
+    0,
+    () => false,
+    undefined,
+    undefined,
+    {
+      projectText: (text) =>
+        text.replace("thread://remote?hostId=peer", "thread://local?hostId=local"),
+    },
+  );
+  view.update(structuredClone(row));
+  assert.deepEqual(view.log.projectionBaseline().values.codexhostToolOutput, {
+    dyn: "partial hit 1",
+    mcp: "downloading 50%",
+  });
+
+  // Plain remote text delta applies directly without snapshot fallback; thread-link syntax falls back.
+  assert.equal(
+    view.applyItemDelta({
+      turnId: "turn-live",
+      itemId: "msg",
+      kind: "text",
+      offset: 6,
+      delta: "world",
+    }),
+    true,
+  );
+  assert.equal(
+    view.applyItemDelta({
+      turnId: "turn-live",
+      itemId: "msg",
+      kind: "text",
+      offset: 11,
+      delta: " see thread://remote?hostId=peer",
+    }),
+    false,
+  );
+
+  // Subsequent live output updates propagate to codexhostToolOutput before item completion.
+  const msg = defined(row.turns[0]?.items[1]);
+  msg.text = "Hello world";
+  const dyn = defined(row.turns[0]?.items[2]);
+  dyn.contentItems = [{ type: "inputText", text: "partial hit 1\npartial hit 2" }];
+  const mcp = defined(row.turns[0]?.items[3]);
+  mcp.codexhostLiveOutput = "downloading 100%";
+  view.update(structuredClone(row));
+  assert.deepEqual(view.log.projectionBaseline().values.codexhostToolOutput, {
+    dyn: "partial hit 1\npartial hit 2",
+    mcp: "downloading 100%",
+  });
+});

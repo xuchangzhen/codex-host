@@ -169,3 +169,44 @@ it("records original imageLocations, deduplicates repeated message images, and i
   );
   assert.match(JSON.stringify(images[0]?.[0]?.attachment), /"width":0,"height":0/u);
 });
+
+it("includes live in-flight narration from activeAttempt in projected related-thread turns", async () => {
+  const turn = await projectReadOnlyTurn({
+    id: "turn-in-progress",
+    status: "inProgress",
+    items: [
+      { id: "u1", type: "userMessage", content: [{ type: "text", text: "inspect" }] },
+      { id: "r1-summary", type: "reasoning", summary: ["Checking files"], content: [] },
+      {
+        id: "r1",
+        type: "commandExecution",
+        command: "thinking",
+        status: "inProgress",
+        aggregatedOutput: "Checking files",
+      },
+      { id: "m1", type: "agentMessage", text: "Streaming reply in progress" },
+    ],
+  });
+  assert.ok(turn.projected);
+  const assistantEvents = turn.projected.events.filter(
+    (
+      ev,
+    ): ev is {
+      type: string;
+      data: { message: { content: Array<{ type: string; text?: string }> } };
+    } =>
+      typeof ev === "object" &&
+      ev !== null &&
+      (ev as { type?: unknown }).type === "assistant/message",
+  );
+  assert.equal(assistantEvents.length, 1);
+  assert.deepEqual(assistantEvents[0]?.data.message.content, [
+    { type: "reasoning", text: "Checking files" },
+    { type: "text", text: "Streaming reply in progress" },
+  ]);
+  // Reasoning transcript twin is filtered out of fallback items too.
+  assert.equal(
+    turn.items.some((item) => item.type === "commandExecution"),
+    false,
+  );
+});

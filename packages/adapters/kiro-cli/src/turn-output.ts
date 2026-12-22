@@ -17,6 +17,8 @@ type ToolState = { event: ToolEvent; item: HostItem; done: boolean; file?: HostF
 /** Owns one Prompt's Items; published objects are never mutated afterwards. */
 export class KiroTurnOutput {
   readonly #tools = new Map<string, ToolState>();
+  #reasoning: Extract<HostItem, { type: "reasoning" }> | undefined;
+  #reasoningIndex = 0;
   #message: Extract<HostItem, { type: "agentMessage" }> | undefined;
   #messageId: string | undefined;
   #messageIndex = 0;
@@ -76,6 +78,33 @@ export class KiroTurnOutput {
             },
           });
         }
+  }
+
+  #completeReasoning(outcome: HostItemOutcome): void {
+    if (this.#reasoning) this.#complete(this.#reasoning, outcome);
+    this.#reasoning = undefined;
+  }
+
+  #appendReasoning(text: string): void {
+    if (!text) return;
+    if (!this.#reasoning) {
+      this.#reasoning = {
+        type: "reasoning",
+        itemId: hostItemIdSchema.parse(`reasoning-${this.turnId}-${this.#reasoningIndex++}`),
+        text: "",
+      };
+      this.#start(this.#reasoning);
+    }
+    this.#reasoning = { ...this.#reasoning, text: this.#reasoning.text + text };
+    this.emit({
+      kind: "event",
+      event: {
+        type: "item.updated",
+        turnId: this.turnId,
+        itemId: this.#reasoning.itemId,
+        update: { type: "text.append", text },
+      },
+    });
   }
 
   #completeMessage(outcome: HostItemOutcome, phase: "commentary" | "final_answer"): void {
@@ -150,7 +179,11 @@ export class KiroTurnOutput {
 
   accept(event: KiroTransportEvent): void {
     if (this.#finished) return;
-    if (event.type === "agent.text") {
+    if (event.type === "agent.thought") {
+      if (this.#message) this.#completeMessage({ status: "succeeded" }, "commentary");
+      this.#appendReasoning(event.text);
+    } else if (event.type === "agent.text") {
+      this.#completeReasoning({ status: "succeeded" });
       if (
         event.messageId !== undefined &&
         this.#messageId !== undefined &&
@@ -164,7 +197,10 @@ export class KiroTurnOutput {
       const previous = this.#tools.get(event.callId);
       // A completion without a start belongs to Session initialization, not this Prompt.
       if (previous?.done || (!previous && event.type === "tool.update")) return;
-      if (!previous) this.#completeMessage({ status: "succeeded" }, "commentary");
+      if (!previous) {
+        this.#completeReasoning({ status: "succeeded" });
+        this.#completeMessage({ status: "succeeded" }, "commentary");
+      }
       const merged = {
         ...previous?.event,
         ...Object.fromEntries(
@@ -182,6 +218,38 @@ export class KiroTurnOutput {
       this.#tools.set(event.callId, tool);
       if (!done) {
         if (
+          previous?.item.type === "commandExecution" &&
+          item.type === "commandExecution" &&
+          item.output
+        ) {
+          const prevOutput = previous.item.output ?? "";
+          if (item.output.startsWith(prevOutput) && item.output.length > prevOutput.length) {
+            this.emit({
+              kind: "event",
+              event: {
+                type: "item.updated",
+                turnId: this.turnId,
+                itemId: item.itemId,
+                update: { type: "output.append", text: item.output.slice(prevOutput.length) },
+              },
+            });
+          }
+        } else if (
+          previous?.item.type === "toolExecution" &&
+          item.type === "toolExecution" &&
+          item.output &&
+          JSON.stringify(previous.item.output) !== JSON.stringify(item.output)
+        ) {
+          this.emit({
+            kind: "event",
+            event: {
+              type: "item.updated",
+              turnId: this.turnId,
+              itemId: item.itemId,
+              update: { type: "output.replace", output: item.output },
+            },
+          });
+        } else if (
           previous?.item.type === "subagentDelegation" &&
           item.type === "subagentDelegation" &&
           JSON.stringify(previous.item.subagents) !== JSON.stringify(item.subagents)
@@ -214,6 +282,7 @@ export class KiroTurnOutput {
   finish(outcome: TurnOutcome): void {
     if (this.#finished) return;
     this.#finished = true;
+    this.#completeReasoning(outcome);
     this.#completeMessage(outcome, outcome.status === "succeeded" ? "final_answer" : "commentary");
     for (const tool of this.#tools.values()) {
       if (!tool.done) {

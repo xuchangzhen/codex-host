@@ -29,9 +29,58 @@ declare module "@deepseek-ai/dsh-api-session-controller/client" {
   }
 }
 
-export const MAX_GROUP_LIVE_RETAINS = 6;
+export const MAX_GROUP_LIVE_RETAINS = 12;
 export const GROUP_LIVE_GRACE_MS = 2_500;
 const STREAM_NOTIFY_THROTTLE_MS = 48;
+const MAX_TOOL_OUTPUT_PREVIEW_CHARS = 200;
+
+interface ToolOutputProjectionFace {
+  getSnapshot(): unknown;
+  subscribe(listener: () => void): () => void;
+}
+
+function readToolOutputFace(ref: SessionReference | null): ToolOutputProjectionFace | null {
+  if (ref === null) return null;
+  try {
+    const projections = (
+      ref.binding as {
+        session?: { projections?: { faceOf?: (key: string) => ToolOutputProjectionFace } };
+      }
+    )?.session?.projections;
+    if (typeof projections?.faceOf !== "function") return null;
+    return projections.faceOf("codexhostToolOutput") ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function formatToolOutputTail(raw: string): string | undefined {
+  const lines = raw
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return undefined;
+  const tail = lines.slice(-2).join(" · ");
+  if (tail.length <= MAX_TOOL_OUTPUT_PREVIEW_CHARS) return tail;
+  return `…${tail.slice(-(MAX_TOOL_OUTPUT_PREVIEW_CHARS - 1)).trimStart()}`;
+}
+
+function readLiveToolOutputPreview(
+  ref: SessionReference | null,
+  callId: string | undefined,
+): string | undefined {
+  if (!callId) return undefined;
+  const face = readToolOutputFace(ref);
+  if (face === null) return undefined;
+  try {
+    const snap = face.getSnapshot();
+    if (snap === null || typeof snap !== "object" || Array.isArray(snap)) return undefined;
+    const raw = (snap as Record<string, unknown>)[callId];
+    return typeof raw === "string" && raw.trim().length > 0 ? formatToolOutputTail(raw) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface GroupLiveObserverTarget {
   readonly member: GroupMember;
@@ -117,6 +166,7 @@ interface TrackedMemberSlot {
   lastEventRevision: number | null;
   dirtyDelta: boolean;
   unsubscribeEvents: (() => void) | null;
+  unsubscribeToolOutput: (() => void) | null;
   graceTimer: ReturnType<typeof setTimeout> | null;
   inGracePeriod: boolean;
   suppressGrace: boolean;
@@ -522,6 +572,7 @@ export class GroupLiveObserver {
         lastEventRevision: null,
         dirtyDelta: false,
         unsubscribeEvents: null,
+        unsubscribeToolOutput: null,
         graceTimer: null,
         inGracePeriod: false,
         suppressGrace: false,
@@ -711,8 +762,35 @@ export class GroupLiveObserver {
       slot.unsubscribeEvents = ref.binding.eventSource.subscribe(() => {
         this.handleEventSourceChange(slot.memberId);
       });
+      const toolOutputFace = readToolOutputFace(ref);
+      if (toolOutputFace !== null) {
+        slot.unsubscribeToolOutput = toolOutputFace.subscribe(() => {
+          this.handleToolOutputChange(slot.memberId);
+        });
+      }
     } catch {
       this.releaseSlotRef(slot);
+    }
+  }
+
+  private handleToolOutputChange(memberId: string): void {
+    if (this.disposed) return;
+    const slot = this.slots.get(memberId);
+    if (slot === undefined || (!slot.activeTarget && slot.inGracePeriod)) return;
+    if (slot.activity.phase !== "tool" || !slot.activity.toolCallId) return;
+    const nextPreview = readLiveToolOutputPreview(slot.ref, slot.activity.toolCallId);
+    if (nextPreview === slot.activity.toolOutputPreview) return;
+    slot.activity = {
+      ...slot.activity,
+      ...(nextPreview !== undefined
+        ? { toolOutputPreview: nextPreview }
+        : { toolOutputPreview: undefined }),
+    };
+    slot.lastOpenActivity = slot.activity;
+    if (this.throttleMs() > 0) {
+      this.scheduleThrottledPublish();
+    } else {
+      this.publishImmediate();
     }
   }
 
@@ -875,7 +953,15 @@ export class GroupLiveObserver {
       slot.settledHidden = false;
     }
 
-    const derived = slot.tracker.derive(slot.pendingKind, slot.firstObservedAtMs);
+    const baseDerived = slot.tracker.derive(slot.pendingKind, slot.firstObservedAtMs);
+    const liveToolPreview =
+      baseDerived?.phase === "tool"
+        ? readLiveToolOutputPreview(slot.ref, baseDerived.toolCallId)
+        : undefined;
+    const derived =
+      baseDerived !== null && liveToolPreview !== undefined
+        ? { ...baseDerived, toolOutputPreview: liveToolPreview }
+        : baseDerived;
 
     if (derived !== null) {
       const isNewTurn =
@@ -1043,6 +1129,14 @@ export class GroupLiveObserver {
   }
 
   private releaseSlotRef(slot: TrackedMemberSlot): void {
+    if (slot.unsubscribeToolOutput !== null) {
+      try {
+        slot.unsubscribeToolOutput();
+      } catch {
+        // Ignore teardown errors.
+      }
+      slot.unsubscribeToolOutput = null;
+    }
     if (slot.unsubscribeEvents !== null) {
       try {
         slot.unsubscribeEvents();

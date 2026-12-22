@@ -21,9 +21,11 @@ export interface GroupLiveProgressUpdate {
 export interface GroupMemberLiveActivity {
   readonly phase: GroupMemberLivePhase;
   readonly startedAtMs: number;
+  readonly toolCallId?: string | undefined;
   readonly toolCategory?: GroupLiveToolCategory | undefined;
   readonly toolName?: string | undefined;
   readonly toolTarget?: string | undefined;
+  readonly toolOutputPreview?: string | undefined;
   readonly reasoningHeadline?: string | undefined;
   readonly streamingText?: string | undefined;
   readonly progressUpdates?: readonly GroupLiveProgressUpdate[] | undefined;
@@ -1037,6 +1039,7 @@ export class LiveActivityTracker {
         return {
           phase: "tool",
           startedAtMs,
+          toolCallId: latestTool.callId,
           toolCategory,
           ...(toolName ? { toolName } : {}),
           ...(toolTarget !== undefined ? { toolTarget } : {}),
@@ -1139,9 +1142,11 @@ export function isSameLiveActivity(
   return (
     a.phase === b.phase &&
     a.startedAtMs === b.startedAtMs &&
+    a.toolCallId === b.toolCallId &&
     a.toolCategory === b.toolCategory &&
     a.toolName === b.toolName &&
     a.toolTarget === b.toolTarget &&
+    a.toolOutputPreview === b.toolOutputPreview &&
     a.reasoningHeadline === b.reasoningHeadline &&
     a.streamingText === b.streamingText &&
     isSameProgressUpdates(a.progressUpdates, b.progressUpdates) &&

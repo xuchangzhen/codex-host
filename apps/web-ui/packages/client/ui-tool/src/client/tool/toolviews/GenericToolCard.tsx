@@ -31,10 +31,12 @@ const VARIANT_ICONS: Record<ToolRowVariant, ReactNode> = {
 /** Card props: the owner payload plus the render site's locale seat (plain prop). */
 export type GenericToolCardProps = ToolCallOwnerProps & {
   t: ToolTreeProps["t"];
+  useProjection?: ToolTreeProps["useProjection"] | undefined;
 };
 
 /** @param props - current tool stage and locale. @returns its preparation or dispatched card. */
 export function GenericToolCard({
+  callId,
   toolName,
   block,
   cwd,
@@ -42,6 +44,7 @@ export function GenericToolCard({
   openFile,
   inspect,
   useDisclosure,
+  useProjection,
   copyOutput,
   t,
 }: GenericToolCardProps) {
@@ -57,6 +60,14 @@ export function GenericToolCard({
   // itself settles isError:false), surfaced through the row's error summary.
   const state =
     model.state === "ok" && terminal !== null && terminalFailed(terminal) ? "error" : model.state;
+  const running = state === "running" || state === "preparing";
+  const liveOutputs = useProjection
+    ? ((useProjection as unknown as (key: string) => unknown)("codexhostToolOutput") as
+        Readonly<Record<string, string>> | undefined)
+    : undefined;
+  const liveOutput = running ? liveOutputs?.[callId] : undefined;
+  const effectiveOutput =
+    autoReview?.output ?? model.output ?? (liveOutput && liveOutput !== "" ? liveOutput : null);
   const singleFile = model.filePath !== undefined;
   return (
     <ToolRow
@@ -72,7 +83,7 @@ export function GenericToolCard({
       // args interaction. A card is not an args body: a read/write/edit row is
       // single-file AND carries a card, so the card expands under the path link.
       bodyRaw={singleFile || autoReview !== null ? null : model.bodyRaw}
-      output={autoReview?.output ?? model.output}
+      output={effectiveOutput}
       errorSummary={autoReview?.summary ?? model.errorSummary}
       terminal={terminal}
       diff={diff}

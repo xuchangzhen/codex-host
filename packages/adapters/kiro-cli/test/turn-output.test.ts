@@ -241,3 +241,54 @@ it("settles a Kiro child interrupted by parent cancellation without leaving a ru
     event: { type: "subagent.transcript.changed", nativeSubagentId: "child" },
   });
 });
+
+it("streams live agent.thought reasoning and intermediate tool output before completion", () => {
+  const outputs: HarnessOutput[] = [];
+  const turn = new KiroTurnOutput(turnId, "/workspace", (output) => outputs.push(output));
+  turn.accept({ type: "agent.thought", text: "Checking " });
+  turn.accept({ type: "agent.thought", text: "status" });
+  turn.accept({
+    type: "tool.call",
+    callId: "cmd",
+    kind: "execute",
+    title: "Run tests",
+    status: "in_progress",
+    rawInput: { command: "npm test" },
+  });
+  turn.accept({
+    type: "tool.update",
+    callId: "cmd",
+    status: "in_progress",
+    rawOutput: { stdout: "step 1\n" },
+  });
+  turn.accept({
+    type: "tool.update",
+    callId: "cmd",
+    status: "in_progress",
+    rawOutput: { stdout: "step 1\nstep 2\n" },
+  });
+  turn.accept({
+    type: "tool.update",
+    callId: "cmd",
+    status: "completed",
+    rawOutput: { stdout: "step 1\nstep 2\n" },
+  });
+  turn.accept({ type: "agent.text", text: "All good." });
+  turn.finish({ status: "succeeded" });
+
+  const events = outputs.flatMap((output) => (output.kind === "event" ? [output.event] : []));
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: "item.completed",
+      snapshot: expect.objectContaining({
+        item: expect.objectContaining({ type: "reasoning", text: "Checking status" }),
+      }),
+    }),
+  );
+  const cmdAppends = events.flatMap((event) =>
+    event.type === "item.updated" && event.update.type === "output.append"
+      ? [event.update.text]
+      : [],
+  );
+  expect(cmdAppends).toEqual(["step 1\n", "step 2\n"]);
+});

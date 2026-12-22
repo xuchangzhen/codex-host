@@ -158,10 +158,12 @@ export class CursorTurnOutput {
         this.emit({ type: "item.started", turnId: this.turnId, item: { ...item } });
       }
       const { item } = tool;
-      if (update.content != null) {
+      if (update.content != null || update.rawOutput != null) {
         // ACP content replaces the collection; status-only updates retain it.
-        tool.changes = cursorFileChanges(update.content);
-        const text = update.content
+        if (update.content != null) {
+          tool.changes = cursorFileChanges(update.content);
+        }
+        const fromContent = (update.content ?? [])
           .flatMap((content) =>
             content.type === "content" && content.content.type === "text"
               ? [content.content.text]
@@ -170,16 +172,38 @@ export class CursorTurnOutput {
                 : [],
           )
           .join("\n");
-        item.output = {
-          content: [{ type: "text", text: text.slice(0, TOOL_OUTPUT_LIMIT) }],
-          truncated: text.length > TOOL_OUTPUT_LIMIT,
-        };
-        this.emit({
-          type: "item.updated",
-          turnId: this.turnId,
-          itemId: item.itemId,
-          update: { type: "output.replace", output: item.output },
-        });
+        let text = fromContent;
+        if (!text && update.rawOutput != null) {
+          if (typeof update.rawOutput === "string") {
+            text = update.rawOutput;
+          } else if (typeof update.rawOutput === "object" && !Array.isArray(update.rawOutput)) {
+            const obj = update.rawOutput as Record<string, unknown>;
+            const stdout = typeof obj.stdout === "string" ? obj.stdout : "";
+            const stderr = typeof obj.stderr === "string" ? obj.stderr : "";
+            text =
+              stdout || stderr
+                ? [stdout, stderr].filter(Boolean).join("\n")
+                : typeof obj.output === "string"
+                  ? obj.output
+                  : typeof obj.text === "string"
+                    ? obj.text
+                    : JSON.stringify(update.rawOutput);
+          } else {
+            text = JSON.stringify(update.rawOutput);
+          }
+        }
+        if (update.content != null || text.length > 0) {
+          item.output = {
+            content: [{ type: "text", text: text.slice(0, TOOL_OUTPUT_LIMIT) }],
+            truncated: text.length > TOOL_OUTPUT_LIMIT,
+          };
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: item.itemId,
+            update: { type: "output.replace", output: item.output },
+          });
+        }
       }
       if (update.status === "completed" || update.status === "failed") {
         this.emit({

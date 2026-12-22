@@ -317,6 +317,7 @@ export const ToolRow = memo(function ToolRow({
             <TerminalBlock
               {...terminalBody.card}
               copyText={copyOutput}
+              {...(outputText !== null && outputText !== "" ? { output: outputText } : {})}
               maxLines={Infinity}
               labels={terminalLabels}
               className={css.terminalBody}

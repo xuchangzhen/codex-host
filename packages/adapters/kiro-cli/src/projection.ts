@@ -396,6 +396,16 @@ export function projectKiroToolCall(
       }
       if (typeof toolCall.rawOutput.output === "string") {
         output = toolCall.rawOutput.output;
+      } else if (
+        typeof toolCall.rawOutput.stdout === "string" ||
+        typeof toolCall.rawOutput.stderr === "string"
+      ) {
+        output = [
+          typeof toolCall.rawOutput.stdout === "string" ? toolCall.rawOutput.stdout : "",
+          typeof toolCall.rawOutput.stderr === "string" ? toolCall.rawOutput.stderr : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
       }
     } else if (typeof toolCall.rawOutput === "string") {
       output = toolCall.rawOutput;

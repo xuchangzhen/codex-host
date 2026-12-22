@@ -8,6 +8,7 @@ import {
   GROUP_ROOMS_CAPABILITY,
   GROUP_TURN_NOTIFICATIONS_CAPABILITY,
   HARNESS_ACCOUNTS_CHANGED_CAPABILITY,
+  LIVE_DELTA_CAPABILITY,
   RELATED_THREADS_CHANGED_CAPABILITY,
   EXTENSION_AUTO_STAR_GET_METHOD,
   EXTENSION_AUTO_STAR_SET_METHOD,
@@ -112,6 +113,7 @@ export async function serveChClientGateway(
         url.searchParams.get(HARNESS_ACCOUNTS_CHANGED_CAPABILITY) === "1";
       const supportsRelatedThreadsChanged =
         url.searchParams.get(RELATED_THREADS_CHANGED_CAPABILITY) === "1";
+      const supportsLiveDelta = url.searchParams.get(LIVE_DELTA_CAPABILITY) === "1";
       let lastCursor: { epoch: string; sequence: number } | undefined;
       const writeFrame = (frame: unknown): void => {
         if (response.destroyed || response.writableEnded) return;
@@ -126,37 +128,43 @@ export async function serveChClientGateway(
         }
         response.write(JSON.stringify(frame) + "\n");
       };
-      const stop = channel.subscribe((event) => {
-        if (event.type === "connection") {
-          if (!event.online && !response.writableEnded && !response.destroyed) {
-            if (!response.headersSent)
-              response
-                .writeHead(503, {
-                  "content-type": "application/json; charset=utf-8",
-                  "cache-control": "no-store",
-                })
-                .end(JSON.stringify({ error: { code: -32090, message: "CH is reconnecting" } }));
-            else response.end();
+      const stop = channel.subscribe(
+        (event) => {
+          if (event.type === "connection") {
+            if (!event.online && !response.writableEnded && !response.destroyed) {
+              if (!response.headersSent)
+                response
+                  .writeHead(503, {
+                    "content-type": "application/json; charset=utf-8",
+                    "cache-control": "no-store",
+                  })
+                  .end(JSON.stringify({ error: { code: -32090, message: "CH is reconnecting" } }));
+              else response.end();
+            }
+            return;
           }
-          return;
-        }
-        lastCursor = event.cursor;
-        // Legacy clients still need to advance the cursor for hidden capability-gated events.
-        const hidden =
-          (event.type === "sections-changed" && !supportsSections) ||
-          (event.type === "groups-changed" && !supportsGroups) ||
-          (event.type === "roles-changed" && !supportsRoles) ||
-          (event.type === "group-turn-notification" && !supportsGroupTurnNotifications) ||
-          (event.type === "harness-accounts-changed" && !supportsHarnessAccountsChanged) ||
-          event.type === "watch-sets-changed" ||
-          (event.type === "related-threads-changed" && !supportsRelatedThreadsChanged);
-        const frame = !hidden
-          ? event
-          : event.type === "related-threads-changed" || event.type === "watch-sets-changed"
-            ? { type: "projects-changed", cursor: event.cursor }
-            : { type: "hello", version: 1, cursor: event.cursor, reset: true };
-        writeFrame(frame);
-      }, after);
+          if (event.type !== "item-delta") {
+            lastCursor = event.cursor;
+          }
+          // Legacy clients still need to advance the cursor for hidden capability-gated events.
+          const hidden =
+            (event.type === "sections-changed" && !supportsSections) ||
+            (event.type === "groups-changed" && !supportsGroups) ||
+            (event.type === "roles-changed" && !supportsRoles) ||
+            (event.type === "group-turn-notification" && !supportsGroupTurnNotifications) ||
+            (event.type === "harness-accounts-changed" && !supportsHarnessAccountsChanged) ||
+            event.type === "watch-sets-changed" ||
+            (event.type === "related-threads-changed" && !supportsRelatedThreadsChanged);
+          const frame = !hidden
+            ? event
+            : event.type === "related-threads-changed" || event.type === "watch-sets-changed"
+              ? { type: "projects-changed", cursor: event.cursor }
+              : { type: "hello", version: 1, cursor: event.cursor, reset: true };
+          writeFrame(frame);
+        },
+        after,
+        supportsLiveDelta ? { liveDelta: true } : undefined,
+      );
       const stopWorkspaces = subscribeLocalWorkspaces?.(() => {
         if (lastCursor !== undefined) {
           writeFrame({ type: "projects-changed", cursor: lastCursor });

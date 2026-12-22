@@ -247,4 +247,38 @@ describe("CodeBuddy / WorkBuddy streamed message boundaries", () => {
       ]);
     },
   );
+
+  it("streams terminal_output_chunk live without duplicating output on completion", () => {
+    const { output, events, finish } = fixture();
+    const bashStart = {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "bash-1",
+      status: "in_progress",
+      rawInput: { command: "echo hi" },
+      _meta: { "codebuddy.ai/toolName": "Bash", "codebuddy.ai/toolArgumentsComplete": true },
+    };
+    output.update(bashStart);
+    output.update({
+      sessionUpdate: "terminal_output_chunk",
+      toolCallId: "bash-1",
+      text: "hello ",
+    });
+    output.update({
+      sessionUpdate: "terminal_output_chunk",
+      toolCallId: "bash-1",
+      text: "world\n",
+    });
+    output.update({
+      ...bashStart,
+      status: "completed",
+      rawOutput: { output: "hello world\ndone\n", exitCode: 0 },
+    });
+    finish();
+    const appends = events.flatMap((event) =>
+      event.type === "item.updated" && event.update.type === "output.append"
+        ? [event.update.text]
+        : [],
+    );
+    expect(appends).toEqual(["hello ", "world\n", "done\n"]);
+  });
 });

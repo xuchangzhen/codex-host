@@ -239,6 +239,7 @@ export class QoderSession implements HarnessSession {
   readonly #usageTracker: QoderUsageTracker;
   readonly #pendingInteractions = new Map<string, PendingInteraction>();
   readonly #activeTools = new Map<string, ActiveTool>();
+  readonly #emittedToolProgress = new Map<string, string>();
   readonly #emittedUsageRequestIds = new Set<string>();
   readonly #query: QoderQuery;
   readonly #sessionId: string;
@@ -360,6 +361,7 @@ export class QoderSession implements HarnessSession {
       ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
       ...(options.resume ? { resume: options.resume } : {}),
       includePartialMessages: true,
+      includeShellProgress: true,
       canUseTool: this.#handleCanUseTool.bind(this),
     };
 
@@ -441,6 +443,16 @@ export class QoderSession implements HarnessSession {
         break;
       case "user":
         this.#handleUserMessage(message as SDKUserMessage);
+        break;
+      case "tool_progress":
+        this.#handleToolProgressMessage(
+          message as unknown as {
+            tool_use_id?: unknown;
+            parent_tool_use_id?: unknown;
+            output?: unknown;
+            preview_truncated?: unknown;
+          },
+        );
         break;
       case "result":
         this.#handleResultMessage(message as SDKResultMessage);
@@ -962,6 +974,33 @@ export class QoderSession implements HarnessSession {
     }
   }
 
+  #handleToolProgressMessage(message: {
+    tool_use_id?: unknown;
+    parent_tool_use_id?: unknown;
+    output?: unknown;
+    preview_truncated?: unknown;
+  }): void {
+    if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) return;
+    if (typeof message.tool_use_id !== "string" || typeof message.output !== "string") return;
+    if (message.output.length === 0) return;
+    const activeTool = this.#activeTools.get(message.tool_use_id);
+    if (!activeTool || !this.#activeTurn) return;
+    if (this.#emittedToolProgress.get(message.tool_use_id) === message.output) return;
+    this.#emittedToolProgress.set(message.tool_use_id, message.output);
+    this.#emitEvent({
+      type: "item.updated",
+      turnId: this.#activeTurn.turnId,
+      itemId: activeTool.itemId,
+      update: {
+        type: "output.replace",
+        output: {
+          content: [{ type: "text", text: message.output }],
+          ...(message.preview_truncated === true ? { truncated: true } : {}),
+        },
+      },
+    });
+  }
+
   #handleUserMessage(message: SDKUserMessage): void {
     const content = message.message?.content;
     if (!Array.isArray(content)) return;
@@ -1015,6 +1054,7 @@ export class QoderSession implements HarnessSession {
             },
           });
           this.#activeTools.delete(toolResult.tool_use_id);
+          this.#emittedToolProgress.delete(toolResult.tool_use_id);
         }
       }
     }

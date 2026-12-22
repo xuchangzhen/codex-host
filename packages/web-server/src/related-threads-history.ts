@@ -512,7 +512,7 @@ function projectTurnWithMainView(
       }
       return mapped;
     };
-    const stableEvents = view.log.events.map((rawEvent) => {
+    const stableEvents: Record<string, unknown>[] = view.log.events.map((rawEvent) => {
       const ev = rawEvent as unknown as Record<string, unknown>;
       const seqNum = typeof ev.seq === "number" ? ev.seq : 0;
       const rawData = isRecord(ev.data) ? { ...ev.data } : undefined;
@@ -536,6 +536,62 @@ function projectTurnWithMainView(
         ...(rawData !== undefined ? { data: rawData } : {}),
       };
     });
+    const activeAttempt = view.log.activeAttempt;
+    if (activeAttempt && activeAttempt.stream.length > 0) {
+      const blocks = new Map<number, { type: "reasoning" | "text"; text: string }>();
+      for (const frame of activeAttempt.stream) {
+        const chunk = frame.chunk;
+        if (!isRecord(chunk) || typeof chunk.index !== "number") continue;
+        if (
+          chunk.type === "block-start" &&
+          (chunk.blockType === "reasoning" || chunk.blockType === "text")
+        ) {
+          if (!blocks.has(chunk.index)) {
+            blocks.set(chunk.index, { type: chunk.blockType, text: "" });
+          }
+        } else if (
+          (chunk.type === "reasoning-delta" || chunk.type === "text-delta") &&
+          typeof chunk.text === "string"
+        ) {
+          const blockType = chunk.type === "reasoning-delta" ? "reasoning" : "text";
+          const existing = blocks.get(chunk.index) ?? { type: blockType, text: "" };
+          existing.text += chunk.text;
+          blocks.set(chunk.index, existing);
+        }
+      }
+      const liveContent = [...blocks.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, block]) => block)
+        .filter((block) => block.text.length > 0)
+        .map((block) =>
+          block.type === "reasoning"
+            ? { type: "reasoning", text: block.text }
+            : { type: "text", text: block.text },
+        );
+      if (liveContent.length > 0) {
+        const nextSeq =
+          (stableEvents.reduce(
+            (max, ev) => (typeof ev.seq === "number" && ev.seq > max ? ev.seq : max),
+            0,
+          ) || 0) + 1;
+        stableEvents.push({
+          type: "assistant/message",
+          seq: nextSeq,
+          time: anchorTs,
+          data: {
+            turn: activeAttempt.turn,
+            step: activeAttempt.step,
+            attemptId: stableAttemptId(activeAttempt.attemptId),
+            message: {
+              id: `rt-msg:${turn.id}:live:${String(nextSeq)}`,
+              role: "assistant",
+              timestamp: anchorTs,
+              content: liveContent,
+            },
+          },
+        });
+      }
+    }
     return {
       events: stableEvents,
       ...(turnTime ? { turnTime } : {}),
@@ -650,8 +706,9 @@ export async function projectReadOnlyTurn(
         const command = String(item.command ?? "");
         if (
           command === REASONING_TRANSCRIPT_COMMAND &&
-          itemId.endsWith("-transcript") &&
-          reasoningPreviewIds.has(itemId.slice(0, -"-transcript".length))
+          (reasoningPreviewIds.has(itemId) ||
+            (itemId.endsWith("-transcript") &&
+              reasoningPreviewIds.has(itemId.slice(0, -"-transcript".length))))
         ) {
           break;
         }

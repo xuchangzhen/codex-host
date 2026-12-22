@@ -168,6 +168,61 @@ export class CopilotItems {
         }
         break;
       }
+      case "tool.shell_output": {
+        const { toolCallId, text } = event.data;
+        if (!text) break;
+        const item = this.active.get(toolCallId);
+        if (item?.type === "commandExecution") {
+          const current = item.output ?? "";
+          const remaining = OUTPUT_LIMIT - current.length;
+          if (remaining > 0) {
+            const delta = text.slice(0, remaining);
+            item.output = current + delta;
+            if (text.length > remaining) item.outputTruncated = true;
+            this.emit({
+              type: "item.updated",
+              turnId: this.turnId,
+              itemId: item.itemId,
+              update: { type: "output.append", text: delta },
+            });
+          } else {
+            item.outputTruncated = true;
+          }
+        } else if (item?.type === "toolExecution") {
+          const current =
+            item.output?.content[0]?.type === "text" ? item.output.content[0].text : "";
+          const combined = current + text;
+          item.output = {
+            content: [{ type: "text", text: clip(combined) }],
+            truncated: combined.length > OUTPUT_LIMIT,
+          };
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: item.itemId,
+            update: { type: "output.replace", output: item.output },
+          });
+        }
+        break;
+      }
+      case "tool.execution_progress": {
+        const { toolCallId, progressMessage } = event.data;
+        if (!progressMessage) break;
+        const item = this.active.get(toolCallId);
+        if (item?.type === "toolExecution") {
+          item.output = {
+            content: [{ type: "text", text: clip(progressMessage) }],
+            truncated: progressMessage.length > OUTPUT_LIMIT,
+          };
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: item.itemId,
+            update: { type: "output.replace", output: item.output },
+          });
+        }
+        break;
+      }
       case "tool.execution_complete": {
         const data = event.data;
         const item = this.active.get(data.toolCallId);
@@ -177,8 +232,10 @@ export class CopilotItems {
         if (!output && data.result?.structuredContent !== undefined)
           output = JSON.stringify(data.result.structuredContent);
         if (item?.type === "commandExecution") {
-          item.output = clip(output);
-          item.outputTruncated = output.length > OUTPUT_LIMIT;
+          const streamed = item.output ?? "";
+          const finalOutput = clip(output);
+          item.output = finalOutput;
+          item.outputTruncated = output.length > OUTPUT_LIMIT || Boolean(item.outputTruncated);
           if (data.shellExecution) item.exitCode = data.shellExecution.exitCode;
           const exit = data.result?.contents?.find((block) => block.type === "shell_exit");
           if (exit) {
@@ -186,12 +243,20 @@ export class CopilotItems {
             if (exit.cwd) item.cwd = exit.cwd;
             if (exit.outputTruncated) item.outputTruncated = true;
           }
-          this.emit({
-            type: "item.updated",
-            turnId: this.turnId,
-            itemId: item.itemId,
-            update: { type: "output.append", text: item.output },
-          });
+          const delta =
+            streamed.length === 0
+              ? finalOutput
+              : finalOutput.startsWith(streamed)
+                ? finalOutput.slice(streamed.length)
+                : "";
+          if (delta.length > 0 || streamed.length === 0) {
+            this.emit({
+              type: "item.updated",
+              turnId: this.turnId,
+              itemId: item.itemId,
+              update: { type: "output.append", text: delta },
+            });
+          }
         } else if (item?.type === "toolExecution") {
           item.output = {
             content: [{ type: "text", text: clip(output) }],
@@ -263,6 +328,34 @@ export class CopilotItems {
             );
         }
         break;
+      default: {
+        const raw = event as {
+          type?: string;
+          data?: { toolCallId?: string; partialOutput?: string };
+        };
+        if (
+          raw.type === "tool.execution_partial_result" &&
+          typeof raw.data?.toolCallId === "string" &&
+          typeof raw.data.partialOutput === "string" &&
+          raw.data.partialOutput.length > 0
+        ) {
+          const item = this.active.get(raw.data.toolCallId);
+          if (item?.type === "toolExecution") {
+            const text = raw.data.partialOutput;
+            item.output = {
+              content: [{ type: "text", text: clip(text) }],
+              truncated: text.length > OUTPUT_LIMIT,
+            };
+            this.emit({
+              type: "item.updated",
+              turnId: this.turnId,
+              itemId: item.itemId,
+              update: { type: "output.replace", output: item.output },
+            });
+          }
+        }
+        break;
+      }
     }
   }
 }

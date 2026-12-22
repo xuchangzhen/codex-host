@@ -741,6 +741,16 @@ export class TurnProjector {
       });
     } else if (update.type === "subagents.replace" && tool.item.type === "subagentDelegation") {
       tool.item = { ...tool.item, subagents: update.subagents };
+      const summary = update.subagents
+        .map((subagent) => {
+          const head = `${subagent.description} (${subagent.status})`;
+          return subagent.resultSummary ? `${head}: ${subagent.resultSummary}` : head;
+        })
+        .join("\n");
+      if (summary !== tool.output) {
+        tool.output = summary;
+        this.options.onToolOutput?.(tool.callId, summary);
+      }
     }
   }
 

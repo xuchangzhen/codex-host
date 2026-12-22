@@ -1025,6 +1025,40 @@ class OpenCodeHarnessSession implements HarnessSession, OpenCodeTransportListene
       this.#event({ type: "item.started", turnId: active.turnId, item });
     }
     if (live.item.type !== "toolExecution" || live.completed) return;
+    if (part.state.status === "running") {
+      const meta = part.state.metadata;
+      if (meta && typeof meta === "object") {
+        const liveText =
+          typeof meta.output === "string"
+            ? meta.output
+            : typeof meta.stdout === "string" || typeof meta.stderr === "string"
+              ? [
+                  typeof meta.stdout === "string" ? meta.stdout : "",
+                  typeof meta.stderr === "string" ? meta.stderr : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : typeof meta.preview === "string"
+                ? meta.preview
+                : "";
+        if (liveText) {
+          const output = boundedOutput(liveText, this.#toolOutputLimit);
+          const previousText =
+            live.item.output?.content[0]?.type === "text" ? live.item.output.content[0].text : "";
+          const nextText = output?.content[0]?.type === "text" ? output.content[0].text : "";
+          if (output && nextText !== previousText) {
+            live.item = { ...live.item, output };
+            this.#event({
+              type: "item.updated",
+              turnId: active.turnId,
+              itemId: live.item.itemId,
+              update: { type: "output.replace", output },
+            });
+          }
+        }
+      }
+      return;
+    }
     if (part.state.status === "completed") {
       const output = boundedOutput(part.state.output, this.#toolOutputLimit);
       live.item = {

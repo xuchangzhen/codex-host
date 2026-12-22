@@ -25,7 +25,12 @@ export function contentText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map(contentText).join("");
   const item = record(value);
-  return text(item.text) || (item.type === "content" ? contentText(item.content) : "");
+  const direct = text(item.text) || text(item.output);
+  if (direct) return direct;
+  const stdout = text(item.stdout);
+  const stderr = text(item.stderr);
+  if (stdout || stderr) return [stdout, stderr].filter(Boolean).join("\n");
+  return item.type === "content" ? contentText(item.content) : "";
 }
 
 export function toolItem(callId: string, name: string, input: unknown, cwd: string): HostItem {
@@ -188,6 +193,57 @@ export class CodeBuddyTurnOutput {
       });
       return;
     }
+    if (kind === "terminal_output_chunk") {
+      const callId = text(update.toolCallId) || text(update.callId);
+      const chunk =
+        text(update.text) ||
+        text(update.output) ||
+        text(update.chunk) ||
+        contentText(update.content);
+      if (!chunk) return;
+      let target: HostItem | undefined = callId
+        ? this.#items.get(`tool-${callId}`)?.item
+        : undefined;
+      if (!target && !callId) {
+        for (const entry of this.#items.values()) {
+          if (entry.item.type === "commandExecution" && !this.#finished.has(entry.item.itemId)) {
+            target = entry.item;
+          }
+        }
+      }
+      if (!target || this.#finished.has(target.itemId)) return;
+      if (target.type === "commandExecution") {
+        const current = target.output ?? "";
+        const remaining = OUTPUT_LIMIT - current.length;
+        if (remaining > 0) {
+          const delta = chunk.slice(0, remaining);
+          target.output = current + delta;
+          if (chunk.length > remaining) target.outputTruncated = true;
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: target.itemId,
+            update: { type: "output.append", text: delta },
+          });
+        } else {
+          target.outputTruncated = true;
+        }
+      } else if (target.type === "toolExecution") {
+        const current = contentText(target.output?.content ?? "");
+        const combined = current + chunk;
+        target.output = {
+          content: [{ type: "text", text: combined.slice(0, OUTPUT_LIMIT) }],
+          truncated: combined.length > OUTPUT_LIMIT,
+        };
+        this.emit({
+          type: "item.updated",
+          turnId: this.turnId,
+          itemId: target.itemId,
+          update: { type: "output.replace", output: target.output },
+        });
+      }
+      return;
+    }
     if (kind !== "tool_call" && kind !== "tool_call_update") return;
     const callId = text(update.toolCallId);
     if (!callId || this.#finished.has(`tool-${callId}`)) return;
@@ -212,28 +268,83 @@ export class CodeBuddyTurnOutput {
       item = toolItem(callId, name, merged.rawInput, this.cwd);
       this.#start(item);
     }
-    if (!terminal) return;
-    const output = toolOutput(merged.rawOutput ?? merged.content);
-    if (item.type === "commandExecution") {
-      item.output = contentText(output.content);
-      item.outputTruncated = Boolean(output.truncated);
-      const exitCode = record(merged.rawOutput).exitCode;
-      if (typeof exitCode === "number") item.exitCode = exitCode;
-      this.emit({
-        type: "item.updated",
-        turnId: this.turnId,
-        itemId: item.itemId,
-        update: { type: "output.append", text: item.output },
-      });
-    } else if (item.type === "toolExecution") {
-      item.output = output;
-      this.emit({
-        type: "item.updated",
-        turnId: this.turnId,
-        itemId: item.itemId,
-        update: { type: "output.replace", output },
-      });
+    const rawOutputPayload =
+      merged.rawOutput !== undefined
+        ? merged.rawOutput
+        : update.status === "in_progress" || terminal
+          ? merged.content
+          : undefined;
+    if (rawOutputPayload !== undefined) {
+      const output = toolOutput(rawOutputPayload);
+      const nextText = contentText(output.content);
+      if (item.type === "commandExecution") {
+        const previousOutput = item.output ?? "";
+        if (terminal) {
+          item.output = nextText;
+          item.outputTruncated = Boolean(output.truncated) || Boolean(item.outputTruncated);
+          const exitCode = record(merged.rawOutput).exitCode;
+          if (typeof exitCode === "number") item.exitCode = exitCode;
+          const delta =
+            previousOutput.length === 0
+              ? nextText
+              : nextText.startsWith(previousOutput)
+                ? nextText.slice(previousOutput.length)
+                : "";
+          if (delta.length > 0 || previousOutput.length === 0) {
+            this.emit({
+              type: "item.updated",
+              turnId: this.turnId,
+              itemId: item.itemId,
+              update: { type: "output.append", text: delta },
+            });
+          }
+        } else if (nextText.startsWith(previousOutput) && nextText.length > previousOutput.length) {
+          const delta = nextText.slice(previousOutput.length);
+          item.output = nextText;
+          item.outputTruncated = Boolean(output.truncated) || Boolean(item.outputTruncated);
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: item.itemId,
+            update: { type: "output.append", text: delta },
+          });
+        }
+      } else if (item.type === "toolExecution") {
+        const previousText = contentText(item.output?.content ?? "");
+        if (terminal || (nextText.length > 0 && nextText !== previousText)) {
+          item.output = output;
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: item.itemId,
+            update: { type: "output.replace", output },
+          });
+        }
+      }
+    } else if (terminal) {
+      const output = toolOutput(undefined);
+      if (item.type === "commandExecution") {
+        const previousOutput = item.output ?? "";
+        if (previousOutput.length === 0) {
+          item.output = "";
+          this.emit({
+            type: "item.updated",
+            turnId: this.turnId,
+            itemId: item.itemId,
+            update: { type: "output.append", text: "" },
+          });
+        }
+      } else if (item.type === "toolExecution") {
+        item.output = output;
+        this.emit({
+          type: "item.updated",
+          turnId: this.turnId,
+          itemId: item.itemId,
+          update: { type: "output.replace", output },
+        });
+      }
     }
+    if (!terminal) return;
     this.#finish(item, toolOutcome(update.status, this.profile));
     if (update.status === "completed" && !this.#diffs.has(callId)) {
       const changes: Extract<HostItem, { type: "fileChange" }>["changes"] = [];

@@ -979,6 +979,7 @@ export class PeerHostClient {
           [c.GROUP_TURN_NOTIFICATIONS_CAPABILITY]: "1",
           [c.HARNESS_ACCOUNTS_CHANGED_CAPABILITY]: "1",
           [c.RELATED_THREADS_CHANGED_CAPABILITY]: "1",
+          [c.LIVE_DELTA_CAPABILITY]: "1",
         });
         if (this.cursor) {
           query.set("epoch", this.cursor.epoch);
@@ -1066,7 +1067,9 @@ export class PeerHostClient {
               this.initialConnection.resolve(undefined);
               this.publish(event);
             } else if (receivedHello) {
-              this.cursor = event.cursor;
+              if (event.type !== "item-delta") {
+                this.cursor = event.cursor;
+              }
               delay = 1000;
               if (event.type === "projects-changed") {
                 scheduleManifestRefresh();

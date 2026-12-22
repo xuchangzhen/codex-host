@@ -521,6 +521,7 @@ function projectMcpToolCall(
       status === "completed"
         ? { content: mcpResultContent(item.output), structuredContent: null, _meta: null }
         : null,
+    ...(status === "inProgress" && outputText ? { codexhostLiveOutput: outputText } : {}),
     error: status === "failed" ? { message: outputText || failure } : null,
     durationMs: item.durationMs ?? null,
   };
@@ -901,7 +902,10 @@ function applyUpdate(item: HostItem, update: HostItemUpdate): HostItem {
   if (item.type === "commandExecution" && update.type === "output.append") {
     return { ...item, output: (item.output ?? "") + update.text };
   }
-  if (item.type === "toolExecution" && update.type === "output.replace") {
+  if (
+    (item.type === "toolExecution" || item.type === "mcpToolCall") &&
+    update.type === "output.replace"
+  ) {
     return { ...item, output: update.output };
   }
   if (item.type === "fileChange" && update.type === "fileChanges.replace") {
@@ -1515,7 +1519,8 @@ export class CodexTurnProjector {
         if (text) {
           const previousText =
             previous.type === "toolExecution" ? (toolOutputText(previous) ?? "") : "";
-          const delta = text.startsWith(previousText) ? text.slice(previousText.length) : text;
+          const canAppend = previousText === "" || text.startsWith(previousText);
+          const delta = canAppend ? text.slice(previousText.length) : "";
           if (delta.length > 0) {
             projected.streamedCommandOutput = true;
             messages.push({

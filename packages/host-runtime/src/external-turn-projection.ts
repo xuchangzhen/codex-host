@@ -210,6 +210,7 @@ export interface ExternalTurnProjectionHost {
   >;
   onTurnCompleted?(thread: ExternalThread, turn: JsonObject): void;
   onThreadCompacted?(thread: ExternalThread): void;
+  notifyThreadChanged?(threadId: string, method: string): void;
   readonly queue: Pick<ExternalThreadQueue, "pause">;
   /** Turns started by an explicit /compact command, announced when compaction begins. */
   readonly manualCompactionTurns: WeakMap<ExternalThread, HostTurnId>;
@@ -517,6 +518,13 @@ export class ExternalTurnProjection {
         thread.livePlan = params;
       }
       await this.#host.writeJson(message);
+    }
+    if (
+      result.messages.length === 0 &&
+      event.type === "item.updated" &&
+      event.update.type === "output.replace"
+    ) {
+      this.#host.notifyThreadChanged?.(thread.id, "codexhost/item/toolOutput/updated");
     }
     if (event.type === "turn.completed") {
       const turn = completedTurnSnapshot ?? thread.turns.at(-1);

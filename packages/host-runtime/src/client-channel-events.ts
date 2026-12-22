@@ -42,7 +42,48 @@ const DEFAULT_DELTA_COALESCE_MS = 100;
 const MAX_LIVE_DELTA_BYTES = 64 * 1024;
 
 function isStreamingDeltaMethod(method: string): boolean {
-  return method.endsWith("/delta") || method.endsWith("Delta");
+  return (
+    method.endsWith("/delta") ||
+    method.endsWith("Delta") ||
+    method === "codexhost/item/toolOutput/updated"
+  );
+}
+
+function splitUtf8Chunks(text: string, maxBytes: number): string[] {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return [text];
+  const chunks: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    // At most 3 UTF-8 bytes per BMP code unit (4 per surrogate pair), so start conservatively.
+    let end = Math.min(text.length, start + Math.max(1, Math.floor(maxBytes / 3)));
+    while (end < text.length) {
+      let next = Math.min(
+        text.length,
+        end +
+          Math.max(
+            1,
+            Math.floor((maxBytes - Buffer.byteLength(text.slice(start, end), "utf8")) / 3),
+          ),
+      );
+      if (next === end) next = end + 1;
+      if (next < text.length) {
+        const code = text.charCodeAt(next - 1);
+        if (code >= 0xd800 && code <= 0xdbff) next += 1;
+      }
+      if (Buffer.byteLength(text.slice(start, next), "utf8") > maxBytes) break;
+      end = next;
+    }
+    if (end < text.length) {
+      const code = text.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        if (end - 1 > start) end -= 1;
+        else end += 1;
+      }
+    }
+    chunks.push(text.slice(start, end));
+    start = end;
+  }
+  return chunks;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -143,28 +184,27 @@ export class ClientChannelEvents {
    */
   emitItemDelta(input: ItemDeltaInput): void {
     if (this.liveDeltaListenerCount === 0 || input.delta.length === 0) return;
-    if (
-      input.delta.length > MAX_LIVE_DELTA_BYTES ||
-      Buffer.byteLength(input.delta, "utf8") > MAX_LIVE_DELTA_BYTES
-    ) {
-      return;
-    }
-    const event: Extract<ClientChannelEvent, { type: "item-delta" }> = {
-      type: "item-delta",
-      cursor: { epoch: this.epoch, sequence: this.sequence },
-      threadId: input.threadId,
-      turnId: input.turnId,
-      itemId: input.itemId,
-      kind: input.kind,
-      offset: input.offset,
-      delta: input.delta,
-    };
-    for (const [listener, opts] of this.listeners) {
-      if (!opts.liveDelta) continue;
-      try {
-        listener(event);
-      } catch {
-        this.removeListener(listener);
+    const chunks = splitUtf8Chunks(input.delta, MAX_LIVE_DELTA_BYTES);
+    let offset = input.offset;
+    for (const chunk of chunks) {
+      const event: Extract<ClientChannelEvent, { type: "item-delta" }> = {
+        type: "item-delta",
+        cursor: { epoch: this.epoch, sequence: this.sequence },
+        threadId: input.threadId,
+        turnId: input.turnId,
+        itemId: input.itemId,
+        kind: input.kind,
+        offset,
+        delta: chunk,
+      };
+      offset += chunk.length;
+      for (const [listener, opts] of this.listeners) {
+        if (!opts.liveDelta) continue;
+        try {
+          listener(event);
+        } catch {
+          this.removeListener(listener);
+        }
       }
     }
   }

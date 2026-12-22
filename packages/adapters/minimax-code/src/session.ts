@@ -168,6 +168,7 @@ type Turn = {
   questionnaireCalls: Map<string, string>;
   submittedQuestionnaires: Set<string>;
   items: Map<string, HostItemSnapshot>;
+  completedItemIds: Set<string>;
   tools: Map<string, Record<string, unknown>>;
   settled?: boolean;
   cancel?: Promise<void>;
@@ -583,6 +584,7 @@ export class MiniMaxSession implements HarnessSession {
       questionnaireCalls: new Map(),
       submittedQuestionnaires: new Set(),
       items: new Map(),
+      completedItemIds: new Set(),
       tools: new Map(),
     };
     this.#active = turn;
@@ -742,8 +744,11 @@ export class MiniMaxSession implements HarnessSession {
         /* Wait for verified durable history before publishing the Session ref. */
       }
     }
-    for (const snapshot of turn.items.values())
+    for (const [id, snapshot] of turn.items.entries()) {
+      if (turn.completedItemIds.has(id)) continue;
+      turn.completedItemIds.add(id);
       this.#event({ type: "item.completed", turnId: turn.id, snapshot });
+    }
     this.#subagents.finish(turn.id);
     this.#active = undefined;
     this.#event({
@@ -916,24 +921,47 @@ export class MiniMaxSession implements HarnessSession {
         : status === "completed"
           ? { status: "succeeded" }
           : { status: "cancelled" };
+    const isAskUser = toolName === "ask_user" || current.name === "ask_user";
+    const toolTerminal = !isAskUser && (status === "completed" || status === "failed");
     for (const item of toolItems(id, current, this.cwd)) {
+      if (turn.completedItemIds.has(item.itemId)) continue;
       const previousItem = turn.items.get(item.itemId)?.item;
       turn.items.set(item.itemId, { item, outcome });
-      if (!previousItem) this.#event({ type: "item.started", turnId: turn.id, item });
-      else if (item.type === "toolExecution" && item.output)
+      if (!previousItem) {
+        this.#event({ type: "item.started", turnId: turn.id, item });
+      } else if (
+        item.type === "commandExecution" &&
+        item.output &&
+        previousItem.type === "commandExecution"
+      ) {
+        const previousOutput = previousItem.output ?? "";
+        if (item.output.startsWith(previousOutput) && item.output.length > previousOutput.length) {
+          this.#event({
+            type: "item.updated",
+            turnId: turn.id,
+            itemId: item.itemId,
+            update: { type: "output.append", text: item.output.slice(previousOutput.length) },
+          });
+        }
+      } else if (item.type === "toolExecution" && item.output) {
         this.#event({
           type: "item.updated",
           turnId: turn.id,
           itemId: item.itemId,
           update: { type: "output.replace", output: item.output },
         });
-      else if (item.type === "fileChange")
+      } else if (item.type === "fileChange") {
         this.#event({
           type: "item.updated",
           turnId: turn.id,
           itemId: item.itemId,
           update: { type: "fileChanges.replace", changes: item.changes },
         });
+      }
+      if (toolTerminal) {
+        turn.completedItemIds.add(item.itemId);
+        this.#event({ type: "item.completed", turnId: turn.id, snapshot: { item, outcome } });
+      }
     }
     if (toolChanged || subagentChanged) this.#progress(turn);
   }

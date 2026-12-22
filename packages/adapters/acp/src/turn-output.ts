@@ -57,13 +57,36 @@ function mergeTool(state: ToolCallUpdate | undefined, update: ToolCallUpdate): T
   return next;
 }
 
+function rawOutputText(rawOutput: unknown): string | undefined {
+  if (typeof rawOutput === "string") return rawOutput.length > 0 ? rawOutput : undefined;
+  if (rawOutput === null || rawOutput === undefined) return undefined;
+  if (typeof rawOutput === "object" && !Array.isArray(rawOutput)) {
+    const obj = rawOutput as Record<string, unknown>;
+    const stdout = typeof obj.stdout === "string" ? obj.stdout : "";
+    const stderr = typeof obj.stderr === "string" ? obj.stderr : "";
+    if (stdout || stderr) return [stdout, stderr].filter(Boolean).join("\n");
+    for (const key of ["output", "text", "content", "result", "message"] as const) {
+      const value = obj[key];
+      if (typeof value === "string" && value.length > 0) return value;
+    }
+  }
+  try {
+    const serialized = JSON.stringify(rawOutput);
+    return serialized && serialized !== "{}" && serialized !== "[]" ? serialized : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function nativeOutput(state: AcpToolState): string | undefined {
-  return state.content
+  const fromContent = state.content
     ?.flatMap((entry) => {
       if (entry.type === "diff") return [`${entry.path}\n${entry.newText}`];
       return entry.type === "content" && entry.content.type === "text" ? [entry.content.text] : [];
     })
     .join("\n");
+  if (fromContent !== undefined && fromContent.length > 0) return fromContent;
+  return rawOutputText(state.rawOutput) ?? fromContent;
 }
 
 function updateProjection(
@@ -199,7 +222,7 @@ export class AcpTurnOutput {
       previous?.item,
       emittedOutput,
       state,
-      update.content != null,
+      update.content != null || update.rawOutput != null,
     );
     item = updated.item;
     emittedOutput = updated.emittedOutput;

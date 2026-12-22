@@ -565,17 +565,23 @@ export const GroupLiveStack = memo(function GroupLiveStack({
           rawStreamingText !== undefined ? formatLiveProgressPreview(rawStreamingText) : "";
         const hasLiveStreamingUpdate =
           rawStreamingText !== undefined && liveStreamingPreview.length > 0;
+        const liveToolOutputPreview =
+          activity.phase === "tool" && activity.toolOutputPreview ? activity.toolOutputPreview : "";
+        const hasLiveToolOutput = !hasLiveStreamingUpdate && liveToolOutputPreview.length > 0;
         const totalProgressCount = archivedUpdates.length + (hasLiveStreamingUpdate ? 1 : 0);
         const lastArchivedUpdate =
           archivedUpdates.length > 0 ? archivedUpdates[archivedUpdates.length - 1] : undefined;
         const previewText = hasLiveStreamingUpdate
           ? liveStreamingPreview
-          : lastArchivedUpdate !== undefined
-            ? formatLiveProgressPreview(lastArchivedUpdate.text)
-            : "";
-        const hasProgress = totalProgressCount > 0 && previewText.length > 0;
+          : hasLiveToolOutput
+            ? liveToolOutputPreview
+            : lastArchivedUpdate !== undefined
+              ? formatLiveProgressPreview(lastArchivedUpdate.text)
+              : "";
+        const hasProgress = (totalProgressCount > 0 || hasLiveToolOutput) && previewText.length > 0;
+        const canExpandProgress = totalProgressCount > 0;
         const isExpanded =
-          hasProgress && expandedByMemberId.get(member.memberId) === activity.startedAtMs;
+          canExpandProgress && expandedByMemberId.get(member.memberId) === activity.startedAtMs;
 
         return (
           <div
@@ -618,7 +624,7 @@ export const GroupLiveStack = memo(function GroupLiveStack({
                 <span className={css.liveElapsed}>{elapsed}</span>
               </div>
               <div className={css.liveActions}>
-                {hasProgress && renderProgressToggle(totalProgressCount, isExpanded)}
+                {canExpandProgress && renderProgressToggle(totalProgressCount, isExpanded)}
                 {renderStopButton()}
                 <button
                   type="button"
@@ -630,7 +636,7 @@ export const GroupLiveStack = memo(function GroupLiveStack({
               </div>
             </div>
 
-            {hasProgress && !isExpanded && (
+            {hasProgress && !isExpanded && canExpandProgress && (
               <button
                 type="button"
                 className={css.liveProgressPreview}
@@ -645,14 +651,26 @@ export const GroupLiveStack = memo(function GroupLiveStack({
               >
                 <span className={css.liveProgressPreviewText}>
                   {previewText}
-                  {hasLiveStreamingUpdate && (
+                  {(hasLiveStreamingUpdate || hasLiveToolOutput) && (
                     <span className={css.liveInlineCursor} aria-hidden="true" />
                   )}
                 </span>
               </button>
             )}
 
-            {hasProgress && isExpanded && (
+            {hasProgress && !isExpanded && !canExpandProgress && (
+              <div
+                className={css.liveProgressPreview}
+                data-group-live-progress-preview={member.memberId}
+              >
+                <span className={css.liveProgressPreviewText}>
+                  {previewText}
+                  <span className={css.liveInlineCursor} aria-hidden="true" />
+                </span>
+              </div>
+            )}
+
+            {canExpandProgress && isExpanded && (
               <div
                 id={progressPanelId}
                 className={css.liveProgressTimeline}

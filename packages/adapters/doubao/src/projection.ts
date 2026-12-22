@@ -126,7 +126,7 @@ export class DoubaoTurnProjection {
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
       const previous = this.#tools.get(update.toolCallId);
       const state: ToolCallUpdate = { ...previous, toolCallId: update.toolCallId };
-      for (const field of ["kind", "status", "locations", "content"] as const)
+      for (const field of ["kind", "status", "locations", "content", "rawOutput"] as const)
         if (update[field] != null) Object.assign(state, { [field]: update[field] });
       this.#tools.set(update.toolCallId, state);
       this.#tool = state;

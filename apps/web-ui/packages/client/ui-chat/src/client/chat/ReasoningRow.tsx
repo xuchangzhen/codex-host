@@ -162,9 +162,11 @@ export const ReasoningRow = memo(function ReasoningRow({
   const { expanded, toggle } = useDisclosure();
   const labels = useMemo(() => markdownLabels(t), [t]);
   const summaryTrackerRef = useRef<ReasoningSummaryTracker | null>(null);
-  const summaryText = running
+  const completedSummary = running
     ? (summaryTrackerRef.current ??= new ReasoningSummaryTracker()).update(text)
     : firstLine(text);
+  const summaryText =
+    running && completedSummary === "" ? firstLine(text).trim() : completedSummary;
   const summary = useMemo(() => summaryText.replaceAll("**", ""), [summaryText]);
   const preview = usePresentation(
     (policy) => !expanded && summary !== "" && (running || policy.settledReasoningPreview),

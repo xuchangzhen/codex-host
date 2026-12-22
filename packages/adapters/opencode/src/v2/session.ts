@@ -35,7 +35,11 @@ import {
   type HarnessSessionCapabilities,
 } from "@codexhost/harness-adapter";
 import { sessionImportTitle } from "@codexhost/harness-adapter/session-import";
-import type { HarnessModelCatalog, HostTurnId } from "@codexhost/shared-contracts";
+import {
+  hostItemIdSchema,
+  type HarnessModelCatalog,
+  type HostTurnId,
+} from "@codexhost/shared-contracts";
 import {
   decodeOpenCodeModelRef,
   decodeOpenCodeVariant,
@@ -426,6 +430,50 @@ export class V2Session implements HarnessSession {
       if (active.admitted)
         this.#projectItem(active, { item, outcome: { status: "succeeded" } }, false);
     }
+    if (event.type === "session.tool.progress" && active.admitted) {
+      const toolItemId = hostItemIdSchema.parse(
+        `${event.data.assistantMessageID}:tool:${event.data.id}`,
+      );
+      const liveTool = active.live.get(toolItemId);
+      const meta = event.data.metadata;
+      if (liveTool?.type === "toolExecution" && meta && typeof meta === "object") {
+        const progressText =
+          typeof meta.output === "string"
+            ? meta.output
+            : typeof meta.stdout === "string" || typeof meta.stderr === "string"
+              ? [
+                  typeof meta.stdout === "string" ? meta.stdout : "",
+                  typeof meta.stderr === "string" ? meta.stderr : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : typeof meta.progress === "string"
+                ? meta.progress
+                : typeof meta.message === "string"
+                  ? meta.message
+                  : "";
+        if (progressText) {
+          const clipped = progressText.slice(0, this.limit);
+          const previousText =
+            liveTool.output?.content[0]?.type === "text" ? liveTool.output.content[0].text : "";
+          if (clipped !== previousText) {
+            const output = {
+              content: [{ type: "text" as const, text: clipped }],
+              ...(progressText.length > this.limit ? { truncated: true } : {}),
+            };
+            const updatedTool = { ...liveTool, output };
+            active.live.set(toolItemId, updatedTool);
+            this.#emit({
+              type: "item.updated",
+              turnId: active.turnId,
+              itemId: toolItemId,
+              update: { type: "output.replace", output },
+            });
+          }
+        }
+      }
+      return;
+    }
     // Read the durable projection for tool state and terminals, including events missed during admission.
     if (!event.type.endsWith(".delta")) void this.#refresh();
   }
@@ -573,10 +621,13 @@ export class V2Session implements HarnessSession {
     const item = snapshot.item;
     if (active.completedItems.has(item.itemId)) return;
     const old = active.live.get(item.itemId);
+    const terminalTool =
+      item.type === "toolExecution" &&
+      (snapshot.outcome.status === "succeeded" || snapshot.outcome.status === "failed");
     if (!old) {
       active.live.set(item.itemId, item);
       this.#emit({ type: "item.started", turnId: active.turnId, item });
-      if (isTerminalCompaction(snapshot)) this.#completeItem(active, snapshot);
+      if (isTerminalCompaction(snapshot) || terminalTool) this.#completeItem(active, snapshot);
       return;
     }
     if (isTerminalCompaction(snapshot)) {
@@ -614,6 +665,9 @@ export class V2Session implements HarnessSession {
       });
     }
     active.live.set(item.itemId, item);
+    if (terminalTool) {
+      this.#completeItem(active, snapshot);
+    }
   }
 
   #completeItem(active: ActiveTurn, snapshot: HostItemSnapshot) {

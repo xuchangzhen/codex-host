@@ -165,3 +165,45 @@ test("command output does not emit stale append deltas after a non-prefix replac
     snapshot: { item: { type: "commandExecution", output: "xy" } },
   });
 });
+
+test("streams intermediate rawOutput updates for commands and generic tools", () => {
+  const events: HostEvent[] = [];
+  const output = new AcpTurnOutput({
+    turnId,
+    emit: (event) => events.push(event),
+    classifyTool: defaultClassifyAcpTool,
+  });
+  output.update(
+    toolUpdate({ toolCallId: "cmd", kind: "execute", title: "Run", status: "in_progress" }),
+  );
+  output.update(toolUpdate({ toolCallId: "cmd", rawOutput: { stdout: "line 1\n" } }));
+  output.update(toolUpdate({ toolCallId: "cmd", rawOutput: { stdout: "line 1\nline 2\n" } }));
+  output.update(
+    toolUpdate({
+      toolCallId: "cmd",
+      status: "completed",
+      rawOutput: { stdout: "line 1\nline 2\n" },
+    }),
+  );
+  output.update(
+    toolUpdate({ toolCallId: "search", kind: "search", title: "Search", status: "in_progress" }),
+  );
+  output.update(toolUpdate({ toolCallId: "search", rawOutput: { output: "partial hits" } }));
+  output.update(
+    toolUpdate({ toolCallId: "search", status: "completed", rawOutput: { output: "final hits" } }),
+  );
+  output.finish({ status: "succeeded" });
+
+  const appends = events.flatMap((event) =>
+    event.type === "item.updated" && event.update.type === "output.append"
+      ? [event.update.text]
+      : [],
+  );
+  const replaces = events.flatMap((event) =>
+    event.type === "item.updated" && event.update.type === "output.replace"
+      ? [event.update.output.content[0]?.type === "text" ? event.update.output.content[0].text : ""]
+      : [],
+  );
+  expect(appends).toEqual(["line 1\n", "line 2\n"]);
+  expect(replaces).toEqual(["partial hits", "final hits"]);
+});

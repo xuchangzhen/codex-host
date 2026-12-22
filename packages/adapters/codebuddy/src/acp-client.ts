@@ -15,7 +15,8 @@ import { codeBuddyInvocation } from "./command.js";
 import { bounded, CodeBuddyError, record } from "./common.js";
 import { terminateWindowsProcessTree } from "./process-termination.js";
 
-const sessionEndCarrier = "codexhost.codebuddy/sessionEnd";
+const customUpdateCarrier = "codexhost.codebuddy/customUpdate";
+const CARRIED_UPDATES = new Set(["session_end", "terminal_output_chunk"]);
 
 /**
  * Starting the native CLI in `--acp` mode loads its headless bundle; measured cold starts on
@@ -29,30 +30,31 @@ export const CODEBUDDY_STARTUP_TIMEOUT_MS = 45_000;
 export const CODEBUDDY_AVAILABILITY_TIMEOUT_MS = 60_000;
 
 /**
- * Native `session_end` is not an ACP SDK 1.3 update variant, so the SDK rejects it before the
- * handler. Carry it inside an accepted update; it keeps its place among the other updates.
+ * Native `session_end` and `terminal_output_chunk` are not ACP SDK 1.3 update variants, so the
+ * SDK rejects them before the handler. Carry them inside an accepted update to keep wire order.
  */
 function carrySessionEnd(message: AnyMessage): AnyMessage {
   if (!("method" in message) || message.method !== "session/update") return message;
   const params = record(message.params);
   const update = record(params.update);
-  if (update.sessionUpdate !== "session_end") return message;
+  if (typeof update.sessionUpdate !== "string" || !CARRIED_UPDATES.has(update.sessionUpdate))
+    return message;
   return {
     ...message,
     params: {
       ...params,
-      update: { sessionUpdate: "session_info_update", _meta: { [sessionEndCarrier]: update } },
+      update: { sessionUpdate: "session_info_update", _meta: { [customUpdateCarrier]: update } },
     },
   };
 }
 
 function restoreSessionEnd(notification: SessionNotification): SessionNotification {
   const update = notification.update;
-  if (update.sessionUpdate !== "session_info_update" || !update._meta?.[sessionEndCarrier])
+  if (update.sessionUpdate !== "session_info_update" || !update._meta?.[customUpdateCarrier])
     return notification;
   return {
     ...notification,
-    update: update._meta[sessionEndCarrier] as SessionNotification["update"],
+    update: update._meta[customUpdateCarrier] as SessionNotification["update"],
   };
 }
 

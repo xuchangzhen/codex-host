@@ -817,9 +817,9 @@ export class AntigravityToolTracker {
       state.item.output &&
       previous.type === "commandExecution"
     ) {
-      const delta = state.item.output.startsWith(previous.output ?? "")
-        ? state.item.output.slice(previous.output?.length ?? 0)
-        : state.item.output;
+      const canAppend =
+        previous.output === undefined || state.item.output.startsWith(previous.output);
+      const delta = canAppend ? state.item.output.slice(previous.output?.length ?? 0) : "";
       if (delta)
         this.#emit({
           type: "item.updated",

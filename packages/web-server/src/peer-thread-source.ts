@@ -31,7 +31,7 @@ import { EventHub, RpcError, isMethodUnavailableError } from "./transport.ts";
 import { WebHarnessPreferences } from "./harness-preferences.ts";
 
 const MAX_CATALOG_PAGES = 100;
-const REMOTE_THREAD_DEBOUNCE_MS = 450;
+const REMOTE_THREAD_DEBOUNCE_MS = 150;
 const legacyListPageSchema = z.object({
   data: z.array(remoteThreadRowSchema),
   nextCursor: z.string().nullable(),
@@ -222,6 +222,13 @@ export class PeerThreadSource {
       {
         thread: async (threadId) => {
           await options.onThreadChanged(threadId);
+        },
+        delta: (event) => {
+          if (this.closed) return false;
+          if (this.epoch && event.cursor.epoch !== this.epoch) return false;
+          const view = this.histories.get(event.threadId);
+          if (!view || !view.isLoaded) return false;
+          return view.applyItemDelta(event);
         },
         interaction: async (threadId) => {
           await options.onThreadInteraction?.(threadId);

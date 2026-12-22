@@ -31,6 +31,7 @@ const ToolCall = memo(function ToolCall({
   inspectCall,
   loadImage,
   useDisclosure,
+  useProjection,
   t,
   children,
 }: Pick<
@@ -41,6 +42,7 @@ const ToolCall = memo(function ToolCall({
   | "inspectCall"
   | "loadImage"
   | "useDisclosure"
+  | "useProjection"
   | "t"
   | "readToolOutput"
 > & {
@@ -76,11 +78,11 @@ const ToolCall = memo(function ToolCall({
   const previews = call.phase === "result" ? webToolOutputPreviews(call.block.meta) : [];
   const render = (value: ToolCallOwnerProps) =>
     autoReviewDenied ? (
-      <GenericToolCard {...value} t={t} />
+      <GenericToolCard {...value} useProjection={useProjection} t={t} />
     ) : (
       renderSlot("tool.call.toolview", value, {
         entryKey: toolName,
-        fallback: <GenericToolCard {...value} t={t} />,
+        fallback: <GenericToolCard {...value} useProjection={useProjection} t={t} />,
       })
     );
   return (
@@ -116,6 +118,7 @@ const ToolCallBranch = memo(function ToolCallBranch({
   inspectCall,
   loadImage,
   useDisclosure,
+  useProjection,
   t,
 }: Pick<
   ToolTreeProps,
@@ -125,6 +128,7 @@ const ToolCallBranch = memo(function ToolCallBranch({
   | "inspectCall"
   | "loadImage"
   | "useDisclosure"
+  | "useProjection"
   | "t"
   | "readToolOutput"
 > & {
@@ -144,6 +148,7 @@ const ToolCallBranch = memo(function ToolCallBranch({
       home={home}
       inspectCall={inspectCall}
       useDisclosure={useDisclosure}
+      useProjection={useProjection}
       loadImage={loadImage}
       t={t}
     >
@@ -160,6 +165,7 @@ const ToolCallBranch = memo(function ToolCallBranch({
               openFile={openFile}
               inspectCall={inspectCall}
               useDisclosure={useDisclosure}
+              useProjection={useProjection}
               loadImage={loadImage}
               t={t}
             />
@@ -185,6 +191,7 @@ export function ToolCallTree({
   inspectCall,
   loadImage,
   useDisclosure,
+  useProjection,
   useHostInfo,
   t,
 }: ToolTreeProps) {
@@ -199,6 +206,7 @@ export function ToolCallTree({
       openFile={openFile}
       inspectCall={inspectCall}
       useDisclosure={useDisclosure}
+      useProjection={useProjection}
       loadImage={loadImage}
       t={t}
     />

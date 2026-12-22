@@ -162,16 +162,46 @@ function hasFileChangePath(item: Extract<HostItem, { type: "fileChange" }>): boo
   return item.changes.some((change) => change.path.trim() !== "");
 }
 
-/** The text an MCP result or error carries; non-text blocks keep their JSON form. */
+/** The text an MCP result, live output, or error carries; non-text blocks keep their JSON form. */
 function mcpResultText(item: ChItem): string {
   if (isRecord(item.error) && typeof item.error.message === "string") return item.error.message;
-  if (!isRecord(item.result) || !Array.isArray(item.result.content)) return "";
-  return item.result.content
-    .map((block) =>
-      isRecord(block) && block.type === "text" && typeof block.text === "string"
-        ? block.text
-        : JSON.stringify(block),
-    )
+  if (isRecord(item.result) && Array.isArray(item.result.content)) {
+    return item.result.content
+      .map((block) =>
+        isRecord(block) && block.type === "text" && typeof block.text === "string"
+          ? block.text
+          : JSON.stringify(block),
+      )
+      .join("\n");
+  }
+  if (typeof item.codexhostLiveOutput === "string" && item.codexhostLiveOutput.length > 0) {
+    return item.codexhostLiveOutput;
+  }
+  return "";
+}
+
+function dynamicToolResultText(item: ChItem): string {
+  if (item.result !== undefined && item.result !== null) {
+    return typeof item.result === "string" ? item.result : JSON.stringify(item.result);
+  }
+  if (Array.isArray(item.contentItems) && item.contentItems.length > 0) {
+    const parts = item.contentItems.map((entry) =>
+      isRecord(entry) &&
+      (entry.type === "inputText" || entry.type === "text") &&
+      typeof entry.text === "string"
+        ? entry.text
+        : JSON.stringify(entry),
+    );
+    return parts.join("\n");
+  }
+  return "";
+}
+
+function toolOutputTextOf(output: Extract<HostItem, { type: "toolExecution" }>["output"]): string {
+  if (!output) return "";
+  return output.content
+    .filter((part): part is { type: "text"; text: string } => part.type === "text")
+    .map((part) => part.text)
     .join("\n");
 }
 
@@ -347,16 +377,19 @@ function itemOf(
         text: `![${markdownImageAlt(path)}](${markdownImageDestination(path)})`,
       };
     }
-    case "dynamicToolCall":
+    case "dynamicToolCall": {
+      const outputText = dynamicToolResultText(item);
       return {
         type: "toolExecution",
         itemId,
         toolName: String(item.tool ?? item.name ?? item.type),
+        ...(typeof item.namespace === "string" && item.namespace
+          ? { namespace: item.namespace }
+          : {}),
         arguments: item.arguments ?? {},
-        output: {
-          content: [{ type: "text", text: JSON.stringify(item.result ?? item.contentItems ?? {}) }],
-        },
+        ...(outputText ? { output: { content: [{ type: "text", text: outputText }] } } : {}),
       };
+    }
     case "fileChange":
       return {
         type: "fileChange",
@@ -877,13 +910,24 @@ export class ChThreadView {
       return false;
     }
     if (event.kind === "text") {
-      if (
-        existing.type !== "agentMessage" ||
-        this.hasProjectText ||
-        view.deltaBlockedItems.has(event.itemId)
-      ) {
+      if (existing.type !== "agentMessage" || view.deltaBlockedItems.has(event.itemId)) {
         this.flushPendingDeltas();
         return false;
+      }
+      if (this.hasProjectText) {
+        const pendingForItem = this.pendingDeltas.get(`${event.turnId}\0${event.itemId}`);
+        const pendingTail = pendingForItem ? pendingForItem.chunks.join("").slice(-32) : "";
+        const boundary = `${existing.text.slice(-32)}${pendingTail}${event.delta}`;
+        if (
+          this.projectText(boundary) !== boundary ||
+          boundary.includes("thread:") ||
+          boundary.includes("subagent:") ||
+          boundary.includes("://") ||
+          boundary.includes("[@")
+        ) {
+          this.flushPendingDeltas();
+          return false;
+        }
       }
       // Reconcile possible native directives from a snapshot before publishing any prefix.
       const startsCommentary = existing.phase === "commentary" && event.offset === 0;
@@ -1478,6 +1522,8 @@ export class ChThreadView {
           projector.itemStarted(projected);
           if (projected.type === "commandExecution" && projected.output)
             projector.itemUpdated(item.id, { type: "output.append", text: projected.output });
+          else if (projected.type === "toolExecution" && toolOutputTextOf(projected.output) !== "")
+            projector.itemUpdated(item.id, { type: "output.replace", output: projected.output! });
           view.started.add(item.id);
         } else if (
           (projected.type === "agentMessage" || projected.type === "reasoning") &&
@@ -1511,6 +1557,19 @@ export class ChThreadView {
               output: { content: [{ type: "text", text: output }] },
             });
         } else if (
+          projected.type === "toolExecution" &&
+          old !== undefined &&
+          old.type === "toolExecution"
+        ) {
+          const nextOutput = toolOutputTextOf(projected.output);
+          const prevOutput = toolOutputTextOf(old.output);
+          if (nextOutput !== prevOutput && nextOutput !== "") {
+            projector.itemUpdated(item.id, {
+              type: "output.replace",
+              output: projected.output!,
+            });
+          }
+        } else if (
           projected.type === "fileChange" &&
           old?.type === "fileChange" &&
           JSON.stringify(old.changes) !== JSON.stringify(projected.changes)
@@ -1518,6 +1577,16 @@ export class ChThreadView {
           projector.itemUpdated(item.id, {
             type: "fileChanges.replace",
             changes: projected.changes,
+          });
+        } else if (
+          projected.type === "subagentDelegation" &&
+          old !== undefined &&
+          old.type === "subagentDelegation" &&
+          JSON.stringify(old.subagents) !== JSON.stringify(projected.subagents)
+        ) {
+          projector.itemUpdated(item.id, {
+            type: "subagents.replace",
+            subagents: projected.subagents,
           });
         }
         view.items.set(item.id, projected);

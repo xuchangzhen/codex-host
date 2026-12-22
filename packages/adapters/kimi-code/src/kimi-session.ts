@@ -686,6 +686,8 @@ export class KimiSession implements HarnessSession {
       );
     };
 
+    const emittedToolOutput = new Map<string, string>();
+
     const getActiveTool = (
       event: Extract<KimiTransportEvent, { type: "tool.call" | "tool.update" }>,
     ) => {
@@ -760,6 +762,60 @@ export class KimiSession implements HarnessSession {
                 kind: "event",
                 event: { type: "item.started", turnId, item },
               });
+              if (item.type === "commandExecution" && item.output) {
+                emittedToolOutput.set(event.toolCallId, item.output);
+              } else if (item.type === "toolExecution" && item.output) {
+                const initialText = item.output.content
+                  .filter((part): part is { type: "text"; text: string } => part.type === "text")
+                  .map((part) => part.text)
+                  .join("\n");
+                if (initialText) emittedToolOutput.set(event.toolCallId, initialText);
+              }
+            } else if (
+              state.itemStartedEmitted &&
+              event.status !== "completed" &&
+              event.status !== "failed" &&
+              (event.rawOutput !== undefined || event.content !== undefined)
+            ) {
+              const item = createHostItemFromToolState(state, this.#cwd);
+              const previousOutput = emittedToolOutput.get(event.toolCallId) ?? "";
+              if (item.type === "commandExecution" && item.output) {
+                if (
+                  item.output.startsWith(previousOutput) &&
+                  item.output.length > previousOutput.length
+                ) {
+                  this.#channel.emit({
+                    kind: "event",
+                    event: {
+                      type: "item.updated",
+                      turnId,
+                      itemId: item.itemId,
+                      update: {
+                        type: "output.append",
+                        text: item.output.slice(previousOutput.length),
+                      },
+                    },
+                  });
+                  emittedToolOutput.set(event.toolCallId, item.output);
+                }
+              } else if (item.type === "toolExecution" && item.output) {
+                const nextText = item.output.content
+                  .filter((part): part is { type: "text"; text: string } => part.type === "text")
+                  .map((part) => part.text)
+                  .join("\n");
+                if (nextText && nextText !== previousOutput) {
+                  this.#channel.emit({
+                    kind: "event",
+                    event: {
+                      type: "item.updated",
+                      turnId,
+                      itemId: item.itemId,
+                      update: { type: "output.replace", output: item.output },
+                    },
+                  });
+                  emittedToolOutput.set(event.toolCallId, nextText);
+                }
+              }
             }
 
             if (event.status === "completed" || event.status === "failed") {

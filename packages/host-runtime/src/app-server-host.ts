@@ -2394,6 +2394,9 @@ export class AppServerHost {
       onThreadCompacted: (thread) => {
         this.#groups.threadCompacted(thread.id);
       },
+      notifyThreadChanged: (threadId, method) => {
+        this.clientEvents.changed(threadId, method);
+      },
       onTurnCompleted: (thread, turn) => {
         if (typeof turn.id !== "string" || turn.id.length === 0) return;
         const turnId = hostTurnIdSchema.parse(turn.id);
