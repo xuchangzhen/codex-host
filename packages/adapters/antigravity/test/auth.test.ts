@@ -345,6 +345,143 @@ describe("Antigravity auth storage & Keyring codecs", () => {
     }
   });
 
+  it("falls back to the 0o600 token file on Linux with D-Bus when secret-tool is missing, Secret Service is unavailable, or SSH is active", async () => {
+    const home = await makeTempDir("cx-agy-linux-fallback-");
+    const slotsDir = await makeTempDir("cx-agy-linux-fallback-slots-");
+    const payloadA: AntigravityOAuthTokenPayload = {
+      id_token_email: "linux-fallback@example.com",
+      token: { refresh_token: "ref-fallback-a" },
+    };
+    const payloadB: AntigravityOAuthTokenPayload = {
+      id_token_email: "linux-fallback-b@example.com",
+      token: { refresh_token: "ref-fallback-b" },
+    };
+    const enoentRunner: AntigravityProcessRunner = async () => {
+      const error = new Error("spawn secret-tool ENOENT") as NodeJS.ErrnoException;
+      error.code = "ENOENT";
+      throw error;
+    };
+
+    // 1. Missing secret-tool (ENOENT) on systemd/D-Bus Linux falls back cleanly for read/write/delete.
+    const enoentStorage = new AntigravityAuthStorage(
+      { HOME: home, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/0/bus" },
+      {
+        platform: "linux",
+        homeDirectory: home,
+        isWsl: async () => false,
+        runCommand: enoentRunner,
+      },
+    );
+    expect(await enoentStorage.readLiveCredential()).toBeNull();
+    await enoentStorage.writeLiveCredential(payloadA);
+    expect(await enoentStorage.readLiveCredential()).toEqual(payloadA);
+
+    const controller = new AntigravityAuthController({
+      environment: { HOME: home, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/0/bus" },
+      authSlotsDir: slotsDir,
+      hasActiveTurn: () => false,
+      closeIdleSessions: async () => undefined,
+      onAuthChanged: () => undefined,
+      dependencies: {
+        storage: {
+          platform: "linux",
+          homeDirectory: home,
+          isWsl: async () => false,
+          runCommand: enoentRunner,
+        },
+      },
+    });
+    try {
+      const status = await controller.handle({ harnessId: agyId, action: "status" });
+      expect(status.authenticated).toBe(true);
+      expect(status.error).toBeUndefined();
+      expect(status.accounts).toHaveLength(1);
+      expect(status.accounts[0]).toMatchObject({
+        email: "linux-fallback@example.com",
+        provider: "google",
+        active: true,
+      });
+    } finally {
+      await controller.dispose();
+    }
+
+    // 2. Installed secret-tool with no Secret Service daemon falls back to reading/writing the token file.
+    const noServiceRunner: AntigravityProcessRunner = async () => ({
+      exitCode: 1,
+      stdout: "",
+      stderr:
+        "secret-tool: The name org.freedesktop.secrets was not provided by any .service files",
+    });
+    const noServiceStorage = new AntigravityAuthStorage(
+      { HOME: home, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/0/bus" },
+      {
+        platform: "linux",
+        homeDirectory: home,
+        isWsl: async () => false,
+        runCommand: noServiceRunner,
+      },
+    );
+    expect(await noServiceStorage.readLiveCredential()).toEqual(payloadA);
+    await noServiceStorage.writeLiveCredential(payloadB);
+    expect(await noServiceStorage.readLiveCredential()).toEqual(payloadB);
+
+    // 3. Working secret-tool that returns not-found still falls back to an existing token file.
+    const emptyKeyringRunner: AntigravityProcessRunner = async () => ({
+      exitCode: 1,
+      stdout: "",
+      stderr: "",
+    });
+    const emptyKeyringStorage = new AntigravityAuthStorage(
+      { HOME: home, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/0/bus" },
+      {
+        platform: "linux",
+        homeDirectory: home,
+        isWsl: async () => false,
+        runCommand: emptyKeyringRunner,
+      },
+    );
+    expect(await emptyKeyringStorage.readLiveCredential()).toEqual(payloadB);
+
+    // 4. SSH session on Linux with D-Bus bypasses secret-tool completely.
+    const unexpectedRunner = vi.fn<AntigravityProcessRunner>(async () => {
+      throw new Error("secret-tool should not be invoked in SSH sessions");
+    });
+    const sshStorage = new AntigravityAuthStorage(
+      {
+        HOME: home,
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/0/bus",
+        SSH_CONNECTION: "10.0.0.1 12345 10.0.0.2 22",
+      },
+      {
+        platform: "linux",
+        homeDirectory: home,
+        isWsl: async () => false,
+        runCommand: unexpectedRunner,
+      },
+    );
+    expect(await sshStorage.readLiveCredential()).toEqual(payloadB);
+    await sshStorage.deleteLiveCredential();
+    expect(unexpectedRunner).not.toHaveBeenCalled();
+    expect(await noServiceStorage.readLiveCredential()).toBeNull();
+
+    // 5. Non-unavailable secret-tool error (e.g. locked keyring) still surfaces when no fallback file exists.
+    const lockedRunner: AntigravityProcessRunner = async () => ({
+      exitCode: 1,
+      stdout: "",
+      stderr: "secret-tool: Cannot unlock keyring collection",
+    });
+    const lockedStorage = new AntigravityAuthStorage(
+      { HOME: home, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/0/bus" },
+      {
+        platform: "linux",
+        homeDirectory: home,
+        isWsl: async () => false,
+        runCommand: lockedRunner,
+      },
+    );
+    await expect(lockedStorage.readLiveCredential()).rejects.toThrow(AntigravityKeyringError);
+  });
+
   it("detects env overrides and scans active non-empty .db-wal files while filtering size === 0 and stale WALs", async () => {
     expect(
       detectAntigravityEnvOverrides({

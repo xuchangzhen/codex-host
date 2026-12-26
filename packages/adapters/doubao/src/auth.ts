@@ -145,7 +145,7 @@ export function parseDoubaoQrLine(line: string): {
   return {};
 }
 
-function parseDoubaoStatusLabel(stdout: string): string {
+export function parseDoubaoStatusLabel(stdout: string): string {
   const clean = stripAnsi(stdout).trim();
   if (!clean) return "Doubao";
   try {
@@ -160,12 +160,31 @@ function parseDoubaoStatusLabel(stdout: string): string {
         return value.trim().slice(0, 128);
       }
     }
+    for (const key of ["user_id", "userId", "uid"]) {
+      const value = user[key];
+      if (typeof value === "string" && value.trim()) {
+        return `UID ${value.trim()}`.slice(0, 128);
+      }
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return `UID ${String(value)}`.slice(0, 128);
+      }
+    }
   } catch {
-    // Plain text output (for example, `已登录`).
+    // Plain text output (for example, `已登录` or `用户 ID：...`).
   }
-  const accountMatch = /(?:账号|用户|account|user)\s*[:：]\s*([^\r\n]+)/iu.exec(clean);
+  const accountMatch =
+    /(?:昵称|邮箱|用户名|账号|用户|nickname|email|username|account|user)[ \t]*[:：][ \t]*([^\r\n]+)/iu.exec(
+      clean,
+    );
   if (accountMatch?.[1]?.trim()) {
     return accountMatch[1].trim().slice(0, 128);
+  }
+  const userIdMatch =
+    /(?:用户[ \t]*ID|账号[ \t]*ID|user[ \t_-]*id|account[ \t_-]*id|uid)[ \t]*[:：][ \t]*([^\r\n]+)/iu.exec(
+      clean,
+    );
+  if (userIdMatch?.[1]?.trim()) {
+    return `UID ${userIdMatch[1].trim()}`.slice(0, 128);
   }
   return "Doubao";
 }

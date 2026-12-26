@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { harnessAuthStatusSchema, harnessIdSchema } from "@codexhost/shared-contracts";
 
 import { DoubaoAdapter, doubaoAllowedQrRoots, parseDoubaoQrLine } from "../src/index.js";
+import { parseDoubaoStatusLabel } from "../src/auth.js";
 import { alive } from "./helpers.js";
 
 const DOUBAO_ID = harnessIdSchema.parse("doubao");
@@ -164,6 +165,19 @@ describe("Doubao auth helpers", () => {
     expect(roots).toContain(path.resolve(os.tmpdir()));
     expect(roots).toContain(path.resolve("/Users/example/.doubao"));
     expect(roots).toContain(path.resolve("/Users/example/Library/Application Support/doubao"));
+  });
+
+  it("extracts account names and user IDs from doubao auth status output", () => {
+    expect(
+      parseDoubaoStatusLabel(
+        "登录成功，账号已通过验证\n用户 ID：2931744133361216\n设备 ID：2020223398468698\n",
+      ),
+    ).toBe("UID 2931744133361216");
+    expect(parseDoubaoStatusLabel("已登录 账号: Alice\n用户 ID：2931744133361216\n")).toBe("Alice");
+    expect(parseDoubaoStatusLabel('{"user":{"user_id":"99887766"}}')).toBe("UID 99887766");
+    expect(parseDoubaoStatusLabel("账号:\n用户 ID：2931744133361216\n")).toBe(
+      "UID 2931744133361216",
+    );
   });
 });
 

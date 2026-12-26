@@ -155,6 +155,7 @@ export const DETACHED_TOOL_CALL_IDLE_TTL_MS = 10 * 60_000;
 export const EMPTY_MODEL_CATALOG_RETRY_DELAY_MS = 400;
 const QUOTA_BACKOFF_MAX_EXPONENT = 4;
 const QUOTA_SEVERE_ERROR_PATTERN = /\b(?:429|403)\b|RESOURCE_EXHAUSTED|PERMISSION_DENIED/iu;
+const PLAN_PROBE_INSPECT_WAIT_MS = 2_500;
 const COMPACTION_SYNC_DEBOUNCE_MS = 120;
 
 export const antigravitySessionCapabilities: HarnessSessionCapabilities = {
@@ -195,6 +196,25 @@ function emptyModelCatalogError(): AntigravityTransportError {
     "Antigravity did not return model configuration (upstream network or service may be temporarily unavailable)",
   );
 }
+async function waitForPlanWithBudget(
+  promise: Promise<string | undefined>,
+  timeoutMs: number,
+): Promise<string | undefined> {
+  if (timeoutMs <= 0) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function waitWithAbort(delayMs: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return false;
   if (delayMs <= 0) return true;
@@ -2751,6 +2771,7 @@ export class AntigravityAdapter implements HarnessAdapter {
   #quotaRefreshForce = false;
   #quotaCwd = process.cwd();
   #activePlan: string | undefined;
+  #activePlanEmail: string | undefined;
   #planProbe: Promise<string | undefined> | undefined;
   readonly #activeProbes = new Set<{ abort: AbortController; done: Promise<void> }>();
   constructor(readonly options: AntigravityAdapterOptions = {}) {
@@ -2812,6 +2833,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     this.#quotaFailureCount = 0;
     this.#quotaRefreshForce = false;
     this.#activePlan = undefined;
+    this.#activePlanEmail = undefined;
     this.#planProbe = undefined;
     for (const probe of this.#activeProbes) {
       probe.abort.abort();
@@ -3242,15 +3264,36 @@ export class AntigravityAdapter implements HarnessAdapter {
   async inspectAccount(input?: InspectHarnessAccountInput) {
     const force = input?.refresh === true;
     const activeTurn = [...this.#sessions].some((session) => session.hasActiveTurn);
-    const [quota, activeProfile] = await Promise.all([
-      this.#refreshQuota(force, force ? undefined : { activeTurn }),
-      this.auth.readActiveSlotProfile(),
+    const previousEmail = this.#activePlanEmail;
+    let planPromise: Promise<string | undefined> | undefined;
+    const profilePromise = this.auth.readActiveSlotProfile().then((profile) => {
+      if (this.#closed) return { profile, accountChanged: false };
+      const normalizedEmail = profile.email?.toLowerCase();
+      const accountChanged = previousEmail !== undefined && normalizedEmail !== previousEmail;
+      if (accountChanged) {
+        this.#invalidateAuthCaches();
+      }
+      this.#activePlanEmail = normalizedEmail;
+      const knownPlan = profile.plan ?? this.#activePlan;
+      if (profile.email && (force || accountChanged || !knownPlan)) {
+        planPromise = this.#resolveActivePlan(force || accountChanged, profile.plan).catch(
+          () => knownPlan,
+        );
+      }
+      return { profile, accountChanged };
+    });
+    const initialQuotaPromise = this.#refreshQuota(force, force ? undefined : { activeTurn });
+    const [{ profile: activeProfile, accountChanged }, initialQuota] = await Promise.all([
+      profilePromise,
+      initialQuotaPromise,
     ]);
+    const quota = accountChanged ? await this.#refreshQuota(true) : initialQuota;
     const credits = quota ? projectAntigravityQuota(quota) : null;
     if (!credits) return null;
-    const plan = activeProfile.plan ?? this.#activePlan;
-    if (activeProfile.email && (force || !plan)) {
-      void this.#resolveActivePlan(force, activeProfile.plan).catch(() => undefined);
+    let plan = activeProfile.plan ?? this.#activePlan;
+    if (planPromise && (force || accountChanged || !plan)) {
+      const probedPlan = await waitForPlanWithBudget(planPromise, PLAN_PROBE_INSPECT_WAIT_MS);
+      if (probedPlan) plan = probedPlan;
     }
     const projectedCredits = {
       usedPercent: credits.usedPercent,
@@ -3280,6 +3323,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     this.#quotaFailureCount = 0;
     this.#quotaRefreshForce = false;
     this.#activePlan = undefined;
+    this.#activePlanEmail = undefined;
     this.#planProbe = undefined;
     await Promise.resolve(this.auth.dispose?.()).catch(() => undefined);
     await Promise.all([

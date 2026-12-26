@@ -3985,6 +3985,100 @@ describe("inspection and errors", () => {
       await adapter.close();
     },
   );
+  it.skipIf(process.platform === "win32")(
+    "syncs live account email and probes plan on cold-start inspectAccount and external account switches",
+    async () => {
+      const home = await mkdtemp(path.join(os.tmpdir(), "agy-cold-inspect-"));
+      const slotsDir = await mkdtemp(path.join(os.tmpdir(), "agy-cold-slots-"));
+      directories.push(home, slotsDir);
+      const tokenDir = path.join(home, ".gemini", "antigravity-cli");
+      await mkdir(tokenDir, { recursive: true });
+      const tokenFile = path.join(tokenDir, "antigravity-oauth-token");
+      await writeFile(
+        tokenFile,
+        JSON.stringify({
+          id_token_email: "alice@example.com",
+          token: { refresh_token: "ref-alice" },
+        }),
+      );
+
+      const scriptPath = path.join(home, "fake-agy.mjs");
+      const command = path.join(home, "agy");
+      await writeFile(
+        scriptPath,
+        [
+          'import { readFileSync } from "node:fs";',
+          'import readline from "node:readline";',
+          `const tokenFile = ${JSON.stringify(tokenFile)};`,
+          "const readEmail = () => JSON.parse(readFileSync(tokenFile, 'utf8')).id_token_email;",
+          'if (process.argv[2] === "usage") {',
+          "  const email = readEmail();",
+          '  const remaining = email === "bob@example.com" ? 0.6 : 0.8;',
+          "  process.stdout.write(JSON.stringify({",
+          '    event: "command_result",',
+          "    command: {",
+          '      name: "usage",',
+          '      data: { groups: [{ name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: remaining }] }] },',
+          "    },",
+          '  }) + "\\n");',
+          "  process.exit(0);",
+          "}",
+          'if (process.argv[2] === "acp") {',
+          "  const email = readEmail();",
+          '  const tier = email === "bob@example.com" ? { id: "free-tier", name: "Free" } : { id: "g1-pro-tier", name: "Google AI Pro" };',
+          "  const rl = readline.createInterface({ input: process.stdin });",
+          '  rl.on("line", (line) => {',
+          "    const msg = JSON.parse(line);",
+          "    if (msg.id === 1) {",
+          '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { agentCapabilities: { _meta: { antigravity: { tier: true } } } } }) + "\\n");',
+          "    } else if (msg.id === 2) {",
+          '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { _meta: { antigravity: { tier } } } }) + "\\n");',
+          "      process.exit(0);",
+          "    }",
+          "  });",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      await writeFile(command, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`);
+      await chmod(command, 0o755);
+
+      const { adapter } = fixture({
+        command,
+        environment: { HOME: home },
+        authSlotsDir: slotsDir,
+        authDependencies: {
+          storage: { platform: "linux", homeDirectory: home, isWsl: async () => true },
+        },
+      });
+      try {
+        // Cold start without any prior harnessAuth(status) call returns email, plan, and quota.
+        const first = await adapter.inspectAccount();
+        expect(first).toMatchObject({
+          email: "alice@example.com",
+          plan: "AI Pro",
+          credits: { usedPercent: 20, periodType: "five_hour" },
+        });
+
+        // External `agy login` switches live credentials to Bob while Alice's quota is still cached.
+        await writeFile(
+          tokenFile,
+          JSON.stringify({
+            id_token_email: "bob@example.com",
+            token: { refresh_token: "ref-bob" },
+          }),
+        );
+        const switched = await adapter.inspectAccount();
+        expect(switched).toMatchObject({
+          email: "bob@example.com",
+          plan: "Free",
+          credits: { usedPercent: 40, periodType: "five_hour" },
+        });
+      } finally {
+        await adapter.close();
+      }
+    },
+  );
 });
 
 describe("Antigravity foreground native commits", () => {

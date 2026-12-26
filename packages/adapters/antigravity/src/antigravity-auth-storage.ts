@@ -95,6 +95,29 @@ function trimmedString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function isSshSession(environment: NodeJS.ProcessEnv): boolean {
+  return Boolean(
+    trimmedString(environment.SSH_CONNECTION) ||
+    trimmedString(environment.SSH_CLIENT) ||
+    trimmedString(environment.SSH_TTY),
+  );
+}
+
+function isSecretToolSpawnUnavailableError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "EACCES" || code === "ENOTDIR";
+}
+
+function isSecretServiceUnavailableOutput(output: AntigravityCommandOutput): boolean {
+  const text = `${output.stderr}\n${output.stdout}`;
+  return (
+    /org\.freedesktop\.secrets/iu.test(text) ||
+    /ServiceUnknown|not provided by any \.service/iu.test(text) ||
+    /Cannot autolaunch D-Bus|Unable to autolaunch a dbus-daemon/iu.test(text) ||
+    /Failed to connect to socket|Connection refused|No such file or directory/iu.test(text)
+  );
+}
+
 /**
  * Detects environment variables that override Antigravity's Keyring OAuth credentials.
  * Returns the list of active overriding variable names.
@@ -513,7 +536,20 @@ export class AntigravityAuthStorage {
   async #linuxUsesSecretTool(): Promise<boolean> {
     if (this.#platform !== "linux") return false;
     if (!trimmedString(this.#environment.DBUS_SESSION_BUS_ADDRESS)) return false;
+    if (isSshSession(this.#environment)) return false;
     return !(await this.#isWsl());
+  }
+
+  async #writeFallbackFileCredential(
+    payload: AntigravityOAuthTokenPayload,
+    unified: boolean,
+  ): Promise<void> {
+    const serialized = JSON.stringify(payload);
+    const targetPath = unified ? this.unifiedFallbackTokenFilePath : this.fallbackTokenFilePath;
+    const stalePath = unified ? this.fallbackTokenFilePath : this.unifiedFallbackTokenFilePath;
+    await atomicWriteFile0600(this.#platform, targetPath, `${serialized}\n`);
+    await this.#syncUnifiedSessionMarker(unified);
+    await rm(stalePath, { force: true });
   }
 
   async #windowsKeyring(
@@ -522,7 +558,11 @@ export class AntigravityAuthStorage {
     account: string,
     payload?: AntigravityOAuthTokenPayload,
   ): Promise<AntigravityOAuthTokenPayload | null> {
-    const root = process.env.SystemRoot;
+    const root =
+      this.#environment.SystemRoot ??
+      this.#environment.SYSTEMROOT ??
+      process.env.SystemRoot ??
+      process.env.SYSTEMROOT;
     if (!root || !path.win32.isAbsolute(root)) {
       throw new AntigravityKeyringError("Windows SystemRoot is unavailable");
     }
@@ -649,32 +689,56 @@ export class AntigravityAuthStorage {
 
   async readLiveCredential(): Promise<AntigravityOAuthTokenPayload | null> {
     if (this.#platform === "darwin" || this.#platform === "win32") {
+      const sshSession = isSshSession(this.#environment);
+      if (sshSession) {
+        const fileCredential = await this.readIsolatedHomeCredential(this.#homeDirectory);
+        if (fileCredential) return fileCredential;
+      }
       for (const account of await this.#liveKeyringAccountsToRead()) {
         const found = await this.#readKeychain(ANTIGRAVITY_KEYRING_SERVICE, account);
         if (found) return found;
       }
-      return null;
+      return sshSession ? null : this.readIsolatedHomeCredential(this.#homeDirectory);
     }
     if (this.#platform === "linux") {
       if (await this.#linuxUsesSecretTool()) {
+        let secretToolError: Error | undefined;
         for (const account of await this.#liveKeyringAccountsToRead()) {
-          const output = await this.#runCommand(
-            "secret-tool",
-            ["lookup", "service", ANTIGRAVITY_KEYRING_SERVICE, "username", account],
-            { env: this.#environment },
-          );
+          let output: AntigravityCommandOutput;
+          try {
+            output = await this.#runCommand(
+              "secret-tool",
+              ["lookup", "service", ANTIGRAVITY_KEYRING_SERVICE, "username", account],
+              { env: this.#environment },
+            );
+          } catch (error) {
+            if (isSecretToolSpawnUnavailableError(error)) {
+              secretToolError = undefined;
+              break;
+            }
+            secretToolError = error instanceof Error ? error : new Error(String(error));
+            break;
+          }
           if (output.exitCode === 1 && !output.stdout.trim() && !output.stderr.trim()) {
             continue;
           }
           if (output.exitCode !== 0) {
+            if (isSecretServiceUnavailableOutput(output)) {
+              secretToolError = undefined;
+              break;
+            }
             const detail = output.stderr.trim() || `exit code ${output.exitCode}`;
-            throw new AntigravityKeyringError(
+            secretToolError = new AntigravityKeyringError(
               `Linux secret-tool lookup failed: ${detail}`,
               output.exitCode,
             );
+            break;
           }
           return decodeAntigravityKeyringPayload(output.stdout);
         }
+        const fallback = await this.readIsolatedHomeCredential(this.#homeDirectory);
+        if (fallback) return fallback;
+        if (secretToolError) throw secretToolError;
         return null;
       }
       return this.readIsolatedHomeCredential(this.#homeDirectory);
@@ -694,24 +758,39 @@ export class AntigravityAuthStorage {
       await this.#writeKeychain(ANTIGRAVITY_KEYRING_SERVICE, account, payload);
       await this.#syncUnifiedSessionMarker(unified);
       await this.#deleteKeychain(ANTIGRAVITY_KEYRING_SERVICE, staleAccount);
+      await rm(this.unifiedFallbackTokenFilePath, { force: true });
+      await rm(this.fallbackTokenFilePath, { force: true });
       return;
     }
     if (this.#platform === "linux") {
       const serialized = JSON.stringify(payload);
       if (await this.#linuxUsesSecretTool()) {
-        const output = await this.#runCommand(
-          "secret-tool",
-          [
-            "store",
-            "--label=Antigravity",
-            "service",
-            ANTIGRAVITY_KEYRING_SERVICE,
-            "username",
-            account,
-          ],
-          { env: this.#environment, stdin: serialized },
-        );
+        let output: AntigravityCommandOutput;
+        try {
+          output = await this.#runCommand(
+            "secret-tool",
+            [
+              "store",
+              "--label=Antigravity",
+              "service",
+              ANTIGRAVITY_KEYRING_SERVICE,
+              "username",
+              account,
+            ],
+            { env: this.#environment, stdin: serialized },
+          );
+        } catch (error) {
+          if (isSecretToolSpawnUnavailableError(error)) {
+            await this.#writeFallbackFileCredential(payload, unified);
+            return;
+          }
+          throw error;
+        }
         if (output.exitCode !== 0) {
+          if (isSecretServiceUnavailableOutput(output)) {
+            await this.#writeFallbackFileCredential(payload, unified);
+            return;
+          }
           const detail = output.stderr.trim() || `exit code ${output.exitCode}`;
           throw new AntigravityKeyringError(
             `Linux secret-tool store failed: ${detail}`,
@@ -731,13 +810,11 @@ export class AntigravityAuthStorage {
             clearOutput.exitCode,
           );
         }
+        await rm(this.unifiedFallbackTokenFilePath, { force: true });
+        await rm(this.fallbackTokenFilePath, { force: true });
         return;
       }
-      const targetPath = unified ? this.unifiedFallbackTokenFilePath : this.fallbackTokenFilePath;
-      const stalePath = unified ? this.fallbackTokenFilePath : this.unifiedFallbackTokenFilePath;
-      await atomicWriteFile0600(this.#platform, targetPath, `${serialized}\n`);
-      await this.#syncUnifiedSessionMarker(unified);
-      await rm(stalePath, { force: true });
+      await this.#writeFallbackFileCredential(payload, unified);
       return;
     }
     throw new AntigravityKeyringError(
@@ -751,17 +828,30 @@ export class AntigravityAuthStorage {
       for (const account of accounts) {
         await this.#deleteKeychain(ANTIGRAVITY_KEYRING_SERVICE, account);
       }
+      await rm(this.unifiedFallbackTokenFilePath, { force: true });
+      await rm(this.fallbackTokenFilePath, { force: true });
       return;
     }
     if (this.#platform === "linux") {
       if (await this.#linuxUsesSecretTool()) {
         for (const account of accounts) {
-          const output = await this.#runCommand(
-            "secret-tool",
-            ["clear", "service", ANTIGRAVITY_KEYRING_SERVICE, "username", account],
-            { env: this.#environment },
-          );
+          let output: AntigravityCommandOutput;
+          try {
+            output = await this.#runCommand(
+              "secret-tool",
+              ["clear", "service", ANTIGRAVITY_KEYRING_SERVICE, "username", account],
+              { env: this.#environment },
+            );
+          } catch (error) {
+            if (isSecretToolSpawnUnavailableError(error)) {
+              break;
+            }
+            throw error;
+          }
           if (output.exitCode !== 0 && output.exitCode !== 1) {
+            if (isSecretServiceUnavailableOutput(output)) {
+              break;
+            }
             const detail = output.stderr.trim() || `exit code ${output.exitCode}`;
             throw new AntigravityKeyringError(
               `Linux secret-tool clear failed: ${detail}`,
@@ -769,7 +859,6 @@ export class AntigravityAuthStorage {
             );
           }
         }
-        return;
       }
       await rm(this.unifiedFallbackTokenFilePath, { force: true });
       await rm(this.fallbackTokenFilePath, { force: true });

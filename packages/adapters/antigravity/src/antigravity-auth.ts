@@ -413,17 +413,24 @@ export class AntigravityAuthController implements HarnessAuthCapability {
     }
   }
 
-  /** Reads persisted identity & subscription tier for the currently active slot, if known. */
+  /**
+   * Resolves identity & subscription tier for the active live credential, adopting a newly
+   * signed-in or externally switched credential into the slot index when needed.
+   */
   async readActiveSlotProfile(): Promise<{ email?: string; plan?: string }> {
-    if (this.#disposed) return {};
+    if (this.#disposed || detectAntigravityEnvOverrides(this.#environment).length > 0) return {};
     try {
+      const { live } = await this.#syncLiveKeyringIntoIndex();
+      if (!live) return {};
+      const liveEmail = extractAntigravityEmail(live);
       const index = await this.#slotStore.readIndex();
-      if (!index.activeSlotId) return {};
-      const slot = index.slots.find((entry) => entry.id === index.activeSlotId);
-      if (!slot) return {};
+      const slot = index.activeSlotId
+        ? index.slots.find((entry) => entry.id === index.activeSlotId)
+        : undefined;
+      const email = slot?.email ?? liveEmail;
       return {
-        ...(slot.email ? { email: slot.email } : {}),
-        ...(slot.plan ? { plan: slot.plan } : {}),
+        ...(email ? { email } : {}),
+        ...(slot?.plan ? { plan: slot.plan } : {}),
       };
     } catch {
       return {};
@@ -735,18 +742,26 @@ export class AntigravityAuthController implements HarnessAuthCapability {
           updatedAt: nowIso,
         });
         index.activeSlotId = slotId;
+        await this.#slotStore.writeIndex(index);
       } else {
-        const updated: AuthSlotMetadata = {
-          ...matched,
-          label: labelFromPayload(live!),
-          ...(email ? { email } : {}),
-          updatedAt: nowIso,
-        };
-        const pos = index.slots.findIndex((slot) => slot.id === matched!.id);
-        if (pos >= 0) index.slots[pos] = updated;
-        index.activeSlotId = matched.id;
+        const nextLabel = labelFromPayload(live!);
+        const changed =
+          index.activeSlotId !== matched.id ||
+          matched.label !== nextLabel ||
+          (email !== undefined && matched.email !== email);
+        if (changed) {
+          const updated: AuthSlotMetadata = {
+            ...matched,
+            label: nextLabel,
+            ...(email ? { email } : {}),
+            updatedAt: nowIso,
+          };
+          const pos = index.slots.findIndex((slot) => slot.id === matched!.id);
+          if (pos >= 0) index.slots[pos] = updated;
+          index.activeSlotId = matched.id;
+          await this.#slotStore.writeIndex(index);
+        }
       }
-      await this.#slotStore.writeIndex(index);
     });
 
     return { live };
